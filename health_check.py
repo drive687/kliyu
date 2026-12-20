@@ -40,6 +40,10 @@ else:
 STATE = Path(os.environ.get("KY_HEALTH_STATE") or (HERE / "data" / "health_state.json"))
 THROTTLE_H = 6
 UA = "kliyu-health/1.0"
+try:
+    CERT_WARN_DAYS = int(os.environ.get("KY_HEALTH_CERT_MIN_DAYS") or "14")
+except ValueError:
+    CERT_WARN_DAYS = 14
 
 
 def http(url, timeout=20):
@@ -141,7 +145,7 @@ def check():
     for h in CERT_HOSTS:
         try:
             days = cert_days(h)
-            if days < 14:
+            if days < CERT_WARN_DAYS:
                 add("cert_" + h, "%s 证书只剩 %d 天" % (h, days))
         except Exception as e:
             add("cert_err_" + h, "%s 证书检查失败: %s" % (h, str(e)[:80]))

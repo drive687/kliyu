@@ -21,7 +21,7 @@ if [ "$ENV" = "staging" ]; then
   fi
   git push origin dev
   echo "→ 测试环境拉 dev 并重启"
-  ssh -o ConnectTimeout=15 wuxian "set -e; cd /opt/kliyu-staging && git pull --ff-only -q && systemctl restart kliyu-staging.service && sleep 1 && KY_HEALTH_SITE=$STAGING_URL KY_HEALTH_SERVICE=kliyu-staging.service /usr/bin/python3 /opt/kliyu-staging/health_check.py --json"
+  ssh -o ConnectTimeout=15 wuxian "set -e; cd /opt/kliyu-staging && git pull --ff-only -q && systemctl restart kliyu-staging.service && sleep 1 && KY_HEALTH_SITE=$STAGING_URL KY_HEALTH_SERVICE=kliyu-staging.service KY_HEALTH_CERT_MIN_DAYS=3 /usr/bin/python3 /opt/kliyu-staging/health_check.py --json"
   echo "→ 测试环境公网检查"
   curl -sS -m 20 "$STAGING_URL/api/health" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("staging:", d["build"], "upstream", d["upstream_configured"])'
 elif [ "$ENV" = "prod" ]; then
