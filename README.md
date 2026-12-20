@@ -185,17 +185,20 @@ kuayulingyu/
 3. 成人向模型路由
 4. 审核 / 年龄核验 / 其他上线前的事（后面再说）
 
-## 香港部署（2026-12-20，等域名）
+## 香港部署 / git
 
-- 服务器：`43.103.0.49`（和 gacc-forum 同机，独立目录 `/opt/kliyu`）。
-- 进程：systemd `kliyu.service`，监听 `172.31.0.1:8781`。只给 Docker 网段走（UFW 放行 `172.31.0.0/24 → 8781`）；不暴露公网端口。
-- 数据库：`/opt/kliyu/data/kuayulingyu.db`（已迁本地 7 个角色 + 对话）。
-- 域名：`kliyu.cn`（待买，阿里云）。解析 `@ A 43.103.0.49`；`www` 可选。
-- HTTPS：在 `/opt/gacc-forum/Caddyfile` 里追加 `kliyu.cn` 的站点块，reload Caddy（Caddy 会自动签 Let's Encrypt 证书）；不动论坛原有站点块。
+- 正式地址：**https://kliyu.cn**（`www.kliyu.cn` 同站），Caddy → `172.31.0.1:8781`，HTTPS 已签。
+- 服务器：`43.103.0.49`，独立目录 `/opt/kliyu`，systemd `kliyu.service`。只监听 Docker 网段，不暴露公网端口。
+- 代码仓库：<https://github.com/drive687/kliyu>，分支 `main`。`/opt/kliyu` 现在是 git checkout；本机 remote 用 SSH 别名 `github-kliyu`（专用 key，不与无限共用）。
+- 改完之后的发布方式（跟无限一样）：
 
-```caddyfile
-kliyu.cn {
-    encode zstd gzip
-    reverse_proxy 172.31.0.1:8781
-}
-```
+  ```bash
+  git add -A && git commit -m "说明"
+  bash deploy/deploy.sh
+  ```
+
+  `deploy/deploy.sh` 会 push → 香港 `git pull --ff-only` → `systemctl restart kliyu.service` → `health_check.py --json` → 公网 `/api/health` 复查。
+- 数据 `/opt/kliyu/data/kuayulingyu.db`、`app.env`（新上游 key）、备份 `app.env.bak.*` 都不进仓库；在服务器本机保存。
+- 2026-12-20 切 git 之前的备份：`/opt/kliyu.pre-git-20261220-162557.tar.gz` 和对应目录。
+- 体检 cron：每 5 分钟 `/usr/bin/python3 /opt/kliyu/health_check.py >> /var/log/kliyu_health.log 2>&1`。
+- 服务器上另有一把只给 kliyu 的 SSH deploy key（`github-kliyu` 别名），用于 `git pull`。
