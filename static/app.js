@@ -1521,6 +1521,7 @@
       ? '<p class="auth-warn">刚才的验证邮件没发出去。可以点下面重新发送。</p>'
       : (state.verifyMailSent === true ? '<p class="muted small">验证邮件已发出，去收件箱看看，也看一下垃圾箱。</p>' : "");
     state.verifyMailSent = null;
+    var pageSeq = state.renderSeq;
     app.innerHTML = '<div class="page auth-page">' + topbarHTML() +
       '<main class="auth-main"><section class="auth-card">' +
         '<p class="eyebrow">还差一步</p>' +
@@ -1528,6 +1529,8 @@
         '<p class="lede">验证邮件发到了 <strong>' + esc(state.user.email) + "</strong>，48 小时内有效。" +
           "验证后会送你 6 个示例角色。</p>" +
         mailNote +
+        '<p class="muted small">如果已经在手机或另一个浏览器点过邮件里的链接，这个页面几秒内会自动跳到角色列表；也可以点下面手动刷新。</p>' +
+        '<button type="button" class="btn btn-ghost auth-submit" id="verify-check" style="margin-top:10px">我已点过验证，刷新状态</button>' +
         '<button type="button" class="btn btn-ink auth-submit" id="verify-resend">重新发送验证邮件</button>' +
         '<button type="button" class="btn btn-ghost auth-submit" id="verify-logout" style="margin-top:10px">退出登录</button>' +
         '<p class="auth-alt"><a href="#/login">用另一个账号登录</a></p>' +
@@ -1544,6 +1547,32 @@
       }).catch(function (err) {
         btn.disabled = false;
         showToast(err.message || "发送失败。", 4200);
+      });
+    });
+    var checkVerified = function () {
+      return api("/api/me").then(function (d) {
+        if (pageSeq !== state.renderSeq) return true;
+        if (d && d.user && d.user.verified) {
+          state.user = d.user;
+          showToast("邮箱验证成功了，欢迎回来。", 4200);
+          location.hash = "#/";
+          return true;
+        }
+        return false;
+      }).catch(function () { return false; });
+    };
+    var poll = setInterval(function () {
+      if (pageSeq !== state.renderSeq) { clearInterval(poll); return; }
+      checkVerified();
+    }, 2500);
+    $("#verify-check").addEventListener("click", function () {
+      var btn = this;
+      btn.disabled = true;
+      checkVerified().then(function (ok) {
+        if (!ok && pageSeq === state.renderSeq) {
+          btn.disabled = false;
+          showToast("还没看到验证完成。再等几秒，或者重新发送邮件。", 4200);
+        }
       });
     });
     $("#verify-logout").addEventListener("click", function () {
