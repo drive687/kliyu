@@ -48,6 +48,7 @@ Gemini 用的不是最强的 Gemini 4 Neon；选 Carbon 是因为实测快（约
 - 管理员首页/充值页/我的：`#/admin`、`#/recharge`、`#/me`、`#/login`；`GET /api/me`, `/api/pricing`, `/api/orders`, `/api/ledger`；`POST /api/orders`, `/api/orders/mark-paid`, `/api/redeem`, `/api/admin/codes`, `/api/admin/order-review`。
 - 邮箱验证 / 找回密码：`POST /api/verify`（token 来自邮件）、`/api/resend-verify`、`/api/forgot`、`/api/reset`；页面 `#/verify`、`#/forgot`、`#/reset`。验证前不能新建/聊天/充值（403），验证后送 6 个示例角色。重置 token 30 分钟有效；忘记密码页无论邮箱是否存在都统一返回成功。
 - 邮件走和无限同一套 SMTP（`KY_SMTP_HOST/PORT/USER/PASS` 从无限 env 复制），发件显示「跨领域」、主题带【跨领域】。本地 `KY_SITE_URL` 用本机地址，服务器是 `https://kliyu.cn`。
+- 通用支付回调（非支付宝/微信官方签名）：`POST /api/payments/callback`，header `X-KY-Callback-Token` = `KY_PAY_CALLBACK_TOKEN`，body `{"order_id","amount_cents","transaction_id"}`；金额必须等于 `pay_cents`，通过则自动到账、写入 `pay_ref`、幂等。官方支付宝/微信自动回调还需要官方商户 AppID/商户号、私钥/证书等，当前仍保留站长人工审核。
 - 服务器 `/opt/kliyu/app.env` 里设置 `KY_ADMIN_EMAIL`、`KY_ADMIN_PASSWORD`、`KY_COOKIE_SECURE=1`。本地开发可以放 `.env`（不进仓库）。
 
 ## 现在能做什么
@@ -72,7 +73,7 @@ Gemini 用的不是最强的 Gemini 4 Neon；选 Carbon 是因为实测快（约
 - 只能上传文本；`.docx / .pdf / PNG 角色卡` 还没做。
 - 角色卡可以看，不能改；改的话需要重建或以后补编辑。
 - 没有多对话分支、重新生成、重新编辑消息、停止生成。
-- 充值到账靠站长人工确认；没有接支付宝/微信支付商户自动回调。
+- 支付宝/微信官方自动回调还没接（需要官方商户凭证）；现有通用 `/api/payments/callback` 接口 + 站长人工审核。
 
 ## 看一眼
 

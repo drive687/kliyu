@@ -190,6 +190,7 @@ except ValueError:
 MAIL_FROM_NAME = "跨领域"
 VERIFY_TTL_H = 48
 RESET_TTL_MIN = 30
+PAY_CALLBACK_TOKEN = os.environ.get("KY_PAY_CALLBACK_TOKEN", "").strip()
 
 _throttle_hits: Dict[str, list] = {}
 _throttle_lock = threading.Lock()
@@ -524,7 +525,8 @@ CREATE TABLE IF NOT EXISTS orders (
     proof_url TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     paid_at TEXT NOT NULL DEFAULT '',
-    reviewed_at TEXT NOT NULL DEFAULT ''
+    reviewed_at TEXT NOT NULL DEFAULT '',
+    pay_ref TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS codes (
@@ -576,6 +578,9 @@ def init_db() -> None:
         if "owner_id" not in cols:
             conn.execute("ALTER TABLE personas ADD COLUMN owner_id INTEGER NOT NULL DEFAULT 0")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_personas_owner ON personas(owner_id, updated_at DESC)")
+        ocols = {r[1] for r in conn.execute("PRAGMA table_info(orders)").fetchall()}
+        if "pay_ref" not in ocols:
+            conn.execute("ALTER TABLE orders ADD COLUMN pay_ref TEXT NOT NULL DEFAULT ''")
         ucols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
         was_unverified = "verified" not in ucols
         for col, ddl in (
@@ -1460,6 +1465,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_login()
         if path == "/api/logout":
             return self.api_logout()
+        if path == "/api/payments/callback":
+            return self.api_pay_callback()
         if path == "/api/verify":
             return self.api_verify_email()
         if path == "/api/resend-verify":
@@ -1817,6 +1824,52 @@ class Handler(BaseHTTPRequestHandler):
                 "FROM codes ORDER BY created_at DESC LIMIT 200"
             ).fetchall()
         return self.send_json(200, {"items": [dict(x) for x in rows]})
+
+    def api_pay_callback(self) -> None:
+        """通用服务端回调：支付网关/巡检器确认某笔 KY 订单已到账时调用。
+
+        POST /api/payments/callback
+        Header: X-KY-Callback-Token: KY_PAY_CALLBACK_TOKEN
+        Body: {"order_id": "KY-...", "amount_cents": 101, "transaction_id": "..."}
+        幂等：同一订单重复回调不会重复入账。
+        """
+        token = (self.headers.get("X-KY-Callback-Token") or "").strip()
+        if not PAY_CALLBACK_TOKEN or not hmac.compare_digest(token, PAY_CALLBACK_TOKEN):
+            raise ApiError(403, "回调 token 不对。")
+        body = self.read_json()
+        oid = str(body.get("order_id") or body.get("id") or "").strip()
+        try:
+            amount = int(body.get("amount_cents") or 0)
+        except (TypeError, ValueError):
+            raise ApiError(400, "金额不合法。")
+        if not oid or amount <= 0:
+            raise ApiError(400, "缺少 order_id 或 amount_cents。")
+        tx = clean_text(body.get("transaction_id"), 200)
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
+        with _db_lock, db() as conn:
+            expire_orders(conn)
+            row = conn.execute("SELECT * FROM orders WHERE id = ?", (oid,)).fetchone()
+            if not row:
+                raise ApiError(404, "订单不存在。")
+            if row["status"] == "approved":
+                return self.send_json(200, {"ok": True, "id": oid, "duplicate": True})
+            if row["status"] != "pending":
+                raise ApiError(400, "订单已失效或已处理。")
+            if amount != int(row["pay_cents"]):
+                raise ApiError(400, "金额和应付金额不一致。")
+            conn.execute(
+                "UPDATE orders SET status = 'approved', reviewed_at = ?, "
+                "paid_at = CASE WHEN paid_at = '' THEN ? ELSE paid_at END, pay_ref = ? WHERE id = ?",
+                (now, now, tx, oid),
+            )
+            credit = int(row["pay_cents"])
+            conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                         (credit, row["user_id"]))
+            bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?",
+                                   (row["user_id"],)).fetchone()[0])
+            add_ledger(conn, row["user_id"], "topup", credit, bal,
+                       "充值到账（自动回调）", oid)
+        return self.send_json(200, {"ok": True, "id": oid, "amount_cents": credit})
 
     def api_admin_codes_create(self) -> None:
         u = self.require_user()
