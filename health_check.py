@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""跨领域 · 站点体检（cron 用）
+
+用法：
+  python3 health_check.py          # 有问题才告警；正常打印 OK
+  python3 health_check.py --json   # 只输出 JSON（不推送）
+
+检查：/api/health、首页与静态资源、模型目录、角色接口、HTTPS 证书、
+systemd 服务、磁盘 / 可用内存、SQLite 可读性。
+
+和无限一样：同一问题 6 小时内只告警一次。推送通过环境变量
+KY_ALERT_WEBHOOK（企业微信群机器人 webhook）可选启用；没配就只写日志。
+"""
+import datetime
+import json
+import os
+import re
+import shutil
+import socket
+import sqlite3
+import ssl
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SITE = "https://kliyu.cn"
+STATE = Path(os.environ.get("KY_HEALTH_STATE") or (HERE / "data" / "health_state.json"))
+THROTTLE_H = 6
+UA = "kliyu-health/1.0"
+
+
+def http(url, timeout=20):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.status, r.read()
+
+
+def http_json(url, timeout=20):
+    st, body = http(url, timeout=timeout)
+    return st, json.loads(body.decode("utf-8", "replace"))
+
+
+def cert_days(host):
+    ctx = ssl.create_default_context()
+    with socket.create_connection((host, 443), timeout=10) as s:
+        with ctx.wrap_socket(s, server_hostname=host) as ss:
+            der = ss.getpeercert()["notAfter"]
+    exp = datetime.datetime.strptime(der, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=datetime.timezone.utc)
+    return (exp - datetime.datetime.now(datetime.timezone.utc)).days
+
+
+def local_build():
+    try:
+        m = re.search(r'^BUILD = "([^"]+)"', (HERE / "app.py").read_text(encoding="utf-8"), re.M)
+        return m.group(1) if m else ""
+    except Exception:
+        return ""
+
+
+def check():
+    issues = []
+
+    def add(key, msg):
+        issues.append((key, msg))
+
+    # 1. 站点的 /api/health 与本地代码 build 一致
+    health = None
+    try:
+        st, health = http_json(SITE + "/api/health")
+        if st != 200:
+            add("health_http", "/api/health HTTP %s" % st)
+        if not health.get("ok"):
+            add("health_ok", "/api/health ok 不是 true")
+        if not health.get("upstream_configured"):
+            add("health_upstream", "upstream_configured 不是 true —— key 可能没配上")
+        lb = local_build()
+        if lb and health.get("build") != lb:
+            add(
+                "build_mismatch",
+                "服务 build=%s，本地代码 build=%s —— 可能部署后没重启" % (health.get("build"), lb),
+            )
+    except Exception as e:
+        add("health_down", "https://kliyu.cn 访问失败: %s" % str(e)[:120])
+
+    # 2. 首页与静态资源
+    for path, must in (("/", "跨领域"), ("/static/app.js", "model-btn"), ("/static/styles.css", "--bg")):
+        try:
+            st, body = http(SITE + path)
+            if st != 200:
+                add("page" + path, "%s HTTP %s" % (path, st))
+            elif must.encode() not in body:
+                add("page_content" + path, "%s 内容里找不到 %s" % (path, must))
+        except Exception as e:
+            add("page_err" + path, "%s 访问失败: %s" % (path, str(e)[:100]))
+
+    # 3. 模型目录 + 角色接口
+    try:
+        st, d = http_json(SITE + "/api/models")
+        items = d.get("items") or []
+        if not items:
+            add("models_empty", "/api/models 没有模型")
+        elif d.get("default") and not any(x.get("id") == d.get("default") for x in items):
+            add("models_default", "默认模型 %s 不在可选列表里" % d.get("default"))
+    except Exception as e:
+        add("models_err", "/api/models 失败: %s" % str(e)[:100])
+    try:
+        st, d = http_json(SITE + "/api/personas")
+        if not d.get("items"):
+            add("personas_empty", "/api/personas 没有角色")
+    except Exception as e:
+        add("personas_err", "/api/personas 失败: %s" % str(e)[:100])
+
+    # 4. 证书
+    for h in ("kliyu.cn", "www.kliyu.cn"):
+        try:
+            days = cert_days(h)
+            if days < 14:
+                add("cert_" + h, "%s 证书只剩 %d 天" % (h, days))
+        except Exception as e:
+            add("cert_err_" + h, "%s 证书检查失败: %s" % (h, str(e)[:80]))
+
+    # 5. systemd 服务（服务器本机跑时有效）
+    try:
+        r = subprocess.run(["systemctl", "is-active", "kliyu.service"], capture_output=True, timeout=5)
+        if r.returncode != 0:
+            add("service", "kliyu.service 不是 active")
+    except Exception:
+        pass
+
+    # 6. 磁盘 / 可用内存
+    try:
+        du = shutil.disk_usage("/")
+        pct = du.used / du.total * 100
+        if pct > 88:
+            add("disk", "磁盘使用 %.0f%%（剩 %.1fG）" % (pct, du.free / 1e9))
+    except Exception as e:
+        add("disk_err", "磁盘检查失败: %s" % str(e)[:80])
+    try:
+        mem = {}
+        with open("/proc/meminfo") as f:
+            for line in f:
+                k, v = line.split(":", 1)
+                mem[k] = int(v.strip().split()[0])
+        available_mb = mem.get("MemAvailable", 0) / 1024
+        if available_mb < 150:
+            add("mem", "可用内存只剩 %.0f MB" % available_mb)
+    except Exception as e:
+        add("mem_err", "内存检查失败: %s" % str(e)[:80])
+
+    # 7. 数据库能读，quick_check 正常
+    try:
+        dbp = HERE / "data" / "kuayulingyu.db"
+        con = sqlite3.connect("file:%s?mode=ro" % dbp, uri=True, timeout=5)
+        q = con.execute("PRAGMA quick_check").fetchone()[0]
+        pcount = con.execute("SELECT COUNT(*) FROM personas").fetchone()[0]
+        con.close()
+        if q != "ok":
+            add("db_check", "SQLite quick_check: %s" % q)
+        if pcount < 1:
+            add("db_empty", "personas 表是空的")
+    except Exception as e:
+        add("db_err", "数据库检查失败: %s" % str(e)[:100])
+
+    return issues
+
+
+def _send_alert(text):
+    hook = os.environ.get("KY_ALERT_WEBHOOK", "").strip()
+    if not hook.startswith("http"):
+        return False
+    try:
+        payload = json.dumps({"msgtype": "markdown", "markdown": {"content": text}}, ensure_ascii=False).encode()
+        req = urllib.request.Request(
+            hook, data=payload, headers={"Content-Type": "application/json"}, method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=15) as r:
+            reply = r.read().decode(errors="replace")
+        return '"errcode":0' in reply or '"errcode": 0' in reply
+    except Exception:
+        return False
+
+
+def main():
+    as_json = "--json" in sys.argv
+    issues = check()
+    if as_json:
+        print(json.dumps([{"key": k, "msg": m} for k, m in issues], ensure_ascii=False, indent=2))
+        return 0 if not issues else 1
+
+    if not issues:
+        print(time.strftime("%F %T"), "OK")
+        try:
+            STATE.parent.mkdir(parents=True, exist_ok=True)
+            STATE.write_text("{}", encoding="utf-8")
+        except Exception:
+            pass
+        return 0
+
+    # 同一问题 6 小时只告警一次；恢复后清掉
+    state = {}
+    try:
+        state = json.loads(STATE.read_text(encoding="utf-8"))
+        if not isinstance(state, dict):
+            state = {}
+    except Exception:
+        pass
+    now = time.time()
+    fresh, current = [], {}
+    for k, m in issues:
+        if now - float(state.get(k) or 0) > THROTTLE_H * 3600:
+            fresh.append((k, m))
+            current[k] = now
+        else:
+            current[k] = state[k]
+    try:
+        STATE.parent.mkdir(parents=True, exist_ok=True)
+        STATE.write_text(json.dumps(current), encoding="utf-8")
+    except Exception:
+        pass
+    print(time.strftime("%F %T"), "问题:", [k for k, _ in issues])
+    if fresh:
+        text = "**🚨 跨领域体检发现问题**\n\n" + "\n".join("- " + m for _, m in fresh)
+        if _send_alert(text):
+            print("sent alert")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

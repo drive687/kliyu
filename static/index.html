@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f1ede3">
+  <meta name="description" content="跨领域——把你想的那个人，带进来。上传人设，和 TA 聊天。">
+  <title>跨领域</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/styles.css?v=0.3.1">
+</head>
+<body>
+  <div id="app"></div>
+
+  <section id="gate" class="gate" role="dialog" aria-modal="true"
+           aria-labelledby="gate-title" aria-describedby="gate-desc" hidden>
+    <div class="gate-card">
+      <svg class="venn gate-venn" viewBox="0 0 118 128" aria-hidden="true">
+        <circle class="ring-ink" cx="44" cy="64" r="39"></circle>
+        <circle class="ring-accent" cx="74" cy="64" r="39"></circle>
+        <circle class="ring-dash" cx="59" cy="64" r="18"></circle>
+        <circle class="dot-accent" cx="59" cy="64" r="2.2"></circle>
+      </svg>
+      <p class="eyebrow">仅限成年人</p>
+      <h1 id="gate-title">这里只对<br>18 岁及以上的你开放。</h1>
+      <p id="gate-desc">跨领域面向成年人。这里的角色由 AI 扮演，对话由模型生成。</p>
+      <div class="gate-actions" id="gate-actions">
+        <button id="gate-yes" class="btn btn-ink" type="button">我已满 18 岁，进入</button>
+        <button id="gate-no" class="btn btn-ghost" type="button">我未满 18 岁</button>
+      </div>
+      <p id="gate-denied" class="gate-denied" hidden>本产品不向未满 18 岁的用户开放。请关闭此页面。</p>
+      <p class="gate-note">原型阶段为自述年龄；正式版本将接入年龄核验。</p>
+    </div>
+  </section>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <noscript>
+    <div class="loading">跨领域需要启用 JavaScript 才能使用。</div>
+  </noscript>
+
+  <script src="/static/app.js?v=0.3.1"></script>
+</body>
+</html>

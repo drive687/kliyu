@@ -1,0 +1,201 @@
+# 跨领域 · 第一步原型
+
+> 独立产品。暂名「跨领域」。
+> 2026-12-19 第一步：**把「上传人设 → 角色卡 → 聊天」这条最小闭环跑通。**
+> 2026-12-20：**同一个角色，玩家自己选聊天模型来试。**
+
+不挂在无限里，用自己的前端、自己的库、自己的数据表；只复用无限那套上游模型渠道。
+
+## 模型分工
+
+| 角色 | 模型 | 负责什么 |
+|---|---|---|
+| 整理 | Claude Sonnet 5.5（`claude-sonnet-5-5`） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
+| 创意 | Gemini 4 Carbon（`gemini-4-carbon`） | 只补空字段：一句话、开场白、当前场景、示例对话 |
+| 聊天（默认） | GPT-6.3 Astra（`gpt-6.3-astra`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
+| 备选 | DeepSeek Flash（`deepseek-flash`） | 玩家选的模型（或整理/创意的主模型）打不开或空回复时，自动顶上 |
+
+Gemini 用的不是最强的 Gemini 4 Neon；选 Carbon 是因为实测快（约 3 秒）且能出可用的创意句。全走无限那个上游，不是自部署模型。
+
+## 扮演执行层
+
+- 所有聊天模型（含 DeepSeek 备选）的 system prompt 最前面，拼的是 [`rules/扮演执行层-v1.0.md`](rules/扮演执行层-v1.0.md)。
+- 这个 v1.0 是 2026-12-20 按 v0.4 调研候选的勾选结果整合的：H1–H10 反AI细则、A1–A8 能动性、E1–E8 情感、O1–O3 人物魅力、反AI词库、文风与格式。
+- 改规则只需改这个文件（下一次请求就会重新读取），不用动 `app.py`、也不用重启。
+- 角色卡新增可选字段：`goal_now`、`secret`、`stake`、`stress_tell`、`attitude`、`body`。
+- 2026-12-20 追加：六张卡（顾沉舟、霍凛、林野、江驰、陈默、许阳）按 v0.4 §4.4 的补丁更新了「反差 / 专属例外 / 生活质感」与六个新字段；沈栖没动，`source_text` 原文没动。示例 JSON 和本地、香港数据库已同步。
+- v0.4 调研稿（来源、候选、我的理由）见上一级目录的 `跨领域-扮演执行层-v0.4-调研与候选.md`。
+
+### 玩家自选聊天模型
+
+同一个角色、同一张角色卡、同一份聊天记录——只换背后说话的模型。
+
+- 可选项来自无限 `/api/models` 的聊天模型目录（现在 13 个：GPT、Claude、Gemini、GLM、DeepSeek、MiMo、MiniMax…），带分组和介绍；缓存 5 分钟，连不上就用快照。
+- 新建角色的「确认」页可以直接选；创建后，聊天页右上角的模型按钮随时可换。
+- 选择存在 `personas.chat_model` 上，按角色记住；不复制角色、不改人设、不清对话。换了之后是在原来的对话上接着说。
+- 选的模型就是「主模型」；它打不开或空回复时，仍是 DeepSeek Flash 自动顶上（会提示这次是备选答的）。
+
+## 现在能做什么
+
+- **18+ 门**（原型阶段是自述年龄，不是实名核验）
+- **首页 / 我的角色**：角色卡片列表
+- **新建角色**：粘贴文字或上传 `.txt / .md / .json` → Claude 整理 + Gemini 补全空缺 → 可以逐项改 → 创建
+- **聊天**：流式回复，按角色卡的口吻说话；消息存在服务端 SQLite
+- **玩家选模型**：每个角色单独选聊天模型；创建前能选，聊天页右上角随时换
+- **自动备选**：选中的模型（或 Claude / Gemini / GPT 主模型）没回上来，换 DeepSeek Flash
+- **角色卡**：聊天里点顶部名字，看完整角色卡（性格、口吻、背景、原始设定……）
+- **删除角色**（连同对话）
+
+## 现在还没有（别误会）
+
+- 没有账号 / 登录。当前是单人本地原型，只绑 `127.0.0.1`。
+- 没有长记忆。只有最近的历史对话（约 6000 token 预算），没有摘要和记忆表。
+- **成人向模型路由没有接**。现在走的是通用向模型（GPT / Claude / Gemini / DeepSeek）；所有卡片标记为 `general`。
+- 没有内容审核；没有做上线、备案、实名、支付。
+- 还没有计费。换模型只是换模型，不扣无限余额、也不向用户收费。
+- 只能上传文本；`.docx / .pdf / PNG 角色卡` 还没做。
+- 角色卡可以看，不能改；改的话需要重建或以后补编辑。
+- 没有多对话分支、重新生成、重新编辑消息、停止生成。
+
+## 看一眼
+
+- [首页（手机）](screenshots/02-home-mobile.png) · [首页（桌面）](screenshots/06-home-desktop.png)
+- [整理后的角色卡草稿](screenshots/04-review-mobile.png)
+- [聊天（手机）](screenshots/05-chat-mobile.png)
+- [角色卡弹层](screenshots/09-card-dialog-mobile.png)
+- [玩家选聊天模型](screenshots/11-model-dialog.png) · [聊天页的模型按钮](screenshots/10-chat-model-btn.png) · [新建时也能选](screenshots/13-review-model-select.png)
+- [18+ 门](screenshots/01-gate-mobile.png)
+
+截图里用的是留在库里的样例角色「沈栖」。
+
+## 2026-12-20：Gemini 完善过的示例角色
+
+Gemini 4 Carbon 先按原型生成 6 张卡，编辑一遍后又修了重名、同质化场景和「卡与示例对不上」的地方。现在库里一共 7 个角色：
+
+| 类型 | 原型 | 角色 | 年龄 | 一眼记住 |
+|---|---|---|---|---|
+| 剧情向 | 稳重年上 | 顾沉舟 | 34 | 深秋午后的钟表修复师，递给你一杯热茶和修好的相机 |
+| 剧情向 | 偏执狼狗 | 霍凛 | 26 | 沉默寡言的保镖，视线永远锁死在你身上 |
+| 剧情向 | 年下弟弟 | 林野 | 21 | 暴雨夜敲门的修车铺学徒 |
+| 陪伴向 | 欢喜冤家 | 江驰 | 28 | 嘴上不饶人、心里全是你的损友 |
+| 陪伴向 | 温柔倾听 | 陈默 | 32 | 深夜修表匠，在滴答声里听你说话 |
+| 陪伴向 | 阳光直球 | 许阳 | 24 | 像正午阳光一样毫无保留地闯入你的生活 |
+
+源文件在 `samples/gemini-*.json`（第一版草稿在 `samples/v1/`，没入库）。
+
+- [7 个角色的列表（桌面）](screenshots/15-showcase-desktop-roster.png) · [手机](screenshots/18-showcase-roster-mobile.png)
+- [顾沉舟的开场](screenshots/16-showcase-gu-chenzhou-chat.png) · [霍凛的开场](screenshots/17-showcase-huo-lin-chat.png)
+
+## 怎么跑
+
+需要 Python 3.9+，无第三方依赖。
+
+```bash
+cd kuayulingyu
+
+# 用无限同一个上游 key（从 /opt/new-api/app.env 的 ZL_KEY 拿；不要写进代码）
+export KY_ZL_KEY='...'
+
+python3 app.py
+# → http://127.0.0.1:8781
+```
+
+或者直接 `bash run.sh`：没设 `KY_ZL_KEY` 时会从 `wuxian-cn` 的 `/opt/new-api/app.env` 里读 `ZL_KEY`（用 SSH，不落盘）。
+
+可选环境变量：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `KY_ZL_KEY` | 无（必须） | 上游 key；也兼容 `ZL_KEY` |
+| `KY_UPSTREAM_BASE` | `https://api.zhankaiai.cn` | 上游地址；兼容 `ZL_BASE` |
+| `KY_CHAT_MODEL` | `gpt-6.3-astra` | 聊天模型（旧变量 `KY_MODEL` 仍兼容） |
+| `KY_PARSE_MODEL` | `claude-sonnet-5-5` | 整理人设的模型 |
+| `KY_CREATIVE_MODEL` | `gemini-4-carbon` | 创意补全的模型 |
+| `KY_BACKUP_MODEL` | `deepseek-flash` | 备选；上面三个失败时自动兜底 |
+| `KY_MODEL_CATALOG_URL` | `https://mywuxian.com/api/models` | 玩家可选模型目录；取不到用快照 |
+| `KY_PORT` | `8781` | 端口 |
+| `KY_HOST` | `127.0.0.1` | 默认只听本机 |
+| `KY_DB` | `data/kuayulingyu.db` | SQLite 路径 |
+
+数据在 `data/kuayulingyu.db`。删掉这个文件就清空所有角色和对话。
+
+## 体检 / 自动化
+
+```bash
+python3 health_check.py --json   # 没问题 []、exit 0；有问题非空、exit 1
+python3 health_check.py          # 写日志式：OK 或打印问题（同一 key 6 小时只告警一次）
+```
+
+香港服务器已装 cron：`*/5 * * * * /usr/bin/python3 /opt/kliyu/health_check.py >> /var/log/kliyu_health.log 2>&1`。
+检查内容：`/api/health`（ok / upstream_configured / build 与本地 app.py 一致）、首页与静态资源、`/api/models`、`/api/personas`、HTTPS 证书（<14 天告警）、`kliyu.service`、磁盘、可用内存、SQLite `quick_check`。推送可选：在 `/opt/kliyu/app.env` 设 `KY_ALERT_WEBHOOK`（企业微信群机器人）。
+
+## 接口
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| GET | `/api/health` | build、模型、上游是否配置 |
+| GET | `/api/models` | 玩家可选的聊天模型清单（来自无限目录，缓存 5 分钟） |
+| GET | `/api/personas` | 角色列表 |
+| POST | `/api/personas/parse` | 文本 → Claude 整理 + Gemini 补全 → 角色卡草稿（不保存） |
+| POST | `/api/personas` | 创建角色 |
+| GET | `/api/personas/<id>` | 角色 + 消息 |
+| GET | `/api/personas/<id>/messages` | 只取消息 |
+| POST | `/api/personas/<id>/chat` | 发消息；SSE 流式返回 |
+| PATCH | `/api/personas/<id>` | `{"chat_model":"claude-sonnet-5-5"}`：给这个角色换聊天模型 |
+| DELETE | `/api/personas/<id>` | 删除角色和对话 |
+
+`/chat` 的 SSE：
+
+```
+data: {"delta":"不多。"}
+...
+data: {"done":true,"message_id":3,"model":"gpt-6.3-astra"}
+```
+
+失败时发 `{"error":"..."}`，服务端会撤回这条用户消息，前端会把输入框里的话还给你。
+
+## 文件
+
+```
+kuayulingyu/
+├── app.py                标准库 HTTP 服务 + SQLite + 上游调用
+├── model_catalog_fallback.json  玩家可选模型目录的快照
+├── data/                 SQLite 数据（运行时生成）
+├── static/
+│   ├── index.html        外壳 + 18+ 门
+│   ├── app.js            原生 JS：路由、三个页面、SSE
+│   ├── styles.css        暖纸 / 墨绿 / 宋体
+│   └── favicon.svg
+└── README.md
+```
+
+## 设计决定
+
+- **角色年龄必填且必须 ≥ 18**（前后端都验证；也认「二十九」这类中文数字）。这是「全面禁止未成年」在角色一侧的落点。
+- Claude 整理只提取不发挥；Gemini 只补空着的创意字段，不覆盖 Claude 已提取的内容；用户确认前不保存。`source_text` 原文完整保留，进系统提示词时是最终依据。
+- **模型只是角色背后的脑子。** 同一个角色卡可以换模型来试——换模型不复制角色、不改人设、不清对话；下一句由新模型接着演。
+- 每个角色是「玩家选的聊天模型 → DeepSeek Flash」的链。聊天如果打到一半断了，不会假装还有备选，会把这条用户消息撤掉并让用户重说。
+- 独立数据库，只共用上游渠道。未来接独立账号，不动无限的用户表。
+- `rating` 现在是 `general`。成人向要另起 `adult` 路由（允许成人内容的供应商或自部署模型），和本路由分开。
+
+## 下一步
+
+1. 记忆：摘要 + 用户事实，可看、可改、可删
+2. 账号（独立于无限）
+3. 成人向模型路由
+4. 审核 / 年龄核验 / 其他上线前的事（后面再说）
+
+## 香港部署（2026-12-20，等域名）
+
+- 服务器：`43.103.0.49`（和 gacc-forum 同机，独立目录 `/opt/kliyu`）。
+- 进程：systemd `kliyu.service`，监听 `172.31.0.1:8781`。只给 Docker 网段走（UFW 放行 `172.31.0.0/24 → 8781`）；不暴露公网端口。
+- 数据库：`/opt/kliyu/data/kuayulingyu.db`（已迁本地 7 个角色 + 对话）。
+- 域名：`kliyu.cn`（待买，阿里云）。解析 `@ A 43.103.0.49`；`www` 可选。
+- HTTPS：在 `/opt/gacc-forum/Caddyfile` 里追加 `kliyu.cn` 的站点块，reload Caddy（Caddy 会自动签 Let's Encrypt 证书）；不动论坛原有站点块。
+
+```caddyfile
+kliyu.cn {
+    encode zstd gzip
+    reverse_proxy 172.31.0.1:8781
+}
+```

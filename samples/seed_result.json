@@ -1,0 +1,44 @@
+[
+  {
+    "key": "companion_bickering_roommate",
+    "id": 6,
+    "name": "江驰",
+    "type": "companion",
+    "tagline": "欢喜冤家 · 嘴上不饶人，心里全是你的损友兼守护者"
+  },
+  {
+    "key": "companion_gentle_listener",
+    "id": 7,
+    "name": "陈默",
+    "type": "companion",
+    "tagline": "温柔倾听 · 深夜修表匠，习惯在滴答声中等待你的故事"
+  },
+  {
+    "key": "companion_sunny_direct",
+    "id": 8,
+    "name": "许阳",
+    "type": "companion",
+    "tagline": "阳光直球 · 像正午阳光一样毫无保留地闯入你的生活"
+  },
+  {
+    "key": "story_obsessive_wolf",
+    "id": 9,
+    "name": "霍凛",
+    "type": "story",
+    "tagline": "偏执狼狗 · 沉默寡言的保镖，视线永远锁死在你身上"
+  },
+  {
+    "key": "story_steady_older",
+    "id": 10,
+    "name": "顾沉舟",
+    "type": "story",
+    "tagline": "稳重年上 · 沉默可靠的修复师，在深秋午后递给你一杯热茶和修好的相机"
+  },
+  {
+    "key": "story_younger_brother",
+    "id": 11,
+    "name": "林野",
+    "type": "story",
+    "tagline": "年下弟弟 · 暴雨夜敲门的修车铺学徒，湿透的衬衫下藏着未说完的秘密"
+  }
+]

@@ -1,0 +1,18 @@
+# 密钥与配置（绝不入库）
+app.env
+.env
+app.env.*
+*.env.bak*
+.kliyu_upstream_key
+
+# 数据（对话、状态、体检状态）
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# 缓存与系统垃圾
+__pycache__/
+*.pyc
+.DS_Store
+._*
