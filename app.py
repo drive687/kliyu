@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import io
 import json
 import math
 import os
@@ -26,6 +27,8 @@ import time
 import traceback
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
 from contextlib import contextmanager
 from email.header import Header
 from email.mime.text import MIMEText
@@ -43,7 +46,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.7.3-2026-12-20"
+BUILD = "0.7.4-2026-12-20"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -172,6 +175,9 @@ def is_known_chat_model(model: str) -> bool:
 MAX_SOURCE_CHARS = 24000
 MAX_MESSAGE_CHARS = 4000
 HISTORY_TOKEN_BUDGET = 6000
+MAX_DOCX_BYTES = 5 * 1024 * 1024
+MAX_DOCX_XML_BYTES = 4 * 1024 * 1024
+MAX_DOCX_REQUEST_BYTES = 8_000_000
 
 # 账号、会话与计费
 COOKIE_NAME = "ky_session"
@@ -345,6 +351,52 @@ def approx_tokens(text: str) -> int:
         return 0
     cjk = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
     return max(1, int(cjk + (len(text) - cjk) / 3.2))
+
+
+DOCX_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def extract_docx_text(raw: bytes) -> str:
+    """从 .docx 的 word/document.xml 抽正文；只读文本，不执行文档里的任何内容。"""
+    if not raw:
+        raise ValueError("文件是空的。")
+    if len(raw) > MAX_DOCX_BYTES:
+        raise ValueError("这个 .docx 太大了（最大 5 MB）。")
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            try:
+                info = zf.getinfo("word/document.xml")
+            except KeyError:
+                raise ValueError("这个文件里找不到 Word 正文（word/document.xml）。")
+            if info.file_size > MAX_DOCX_XML_BYTES:
+                raise ValueError("这个 Word 文档的正文太大了。")
+            with zf.open(info) as fh:
+                xml = fh.read(MAX_DOCX_XML_BYTES + 1)
+    except zipfile.BadZipFile:
+        raise ValueError("这不是有效的 .docx 文件。")
+    if len(xml) > MAX_DOCX_XML_BYTES:
+        raise ValueError("这个 Word 文档的正文太大了。")
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        raise ValueError("Word 的正文解析失败了。")
+    paragraphs: List[str] = []
+    for para in root.iter(DOCX_NS + "p"):
+        buf: List[str] = []
+        for el in para.iter():
+            if el.tag == DOCX_NS + "t":
+                buf.append(el.text or "")
+            elif el.tag == DOCX_NS + "tab":
+                buf.append("\t")
+            elif el.tag in (DOCX_NS + "br", DOCX_NS + "cr"):
+                buf.append("\n")
+        text = clean_text("".join(buf))
+        if text:
+            paragraphs.append(text)
+    out = clean_text("\n".join(paragraphs))
+    if len(out) < 10:
+        raise ValueError("这个 Word 文档里几乎没读到文字。")
+    return out
 
 
 def hash_password(password: str, salt_hex: Optional[str] = None) -> Tuple[str, str]:
@@ -1514,6 +1566,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_admin_order_review()
         if path == "/api/admin/codes":
             return self.api_admin_codes_create()
+        if path == "/api/extract-docx":
+            return self.api_extract_docx()
         if path == "/api/personas/parse":
             return self.api_parse()
         if path == "/api/personas":
@@ -1944,6 +1998,29 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, {"ok": True, "batch": batch, "amount_cents": amount, "codes": made})
 
     # ---------- persona APIs ----------
+
+    def api_extract_docx(self) -> None:
+        """把上传的 .docx 里的文字抽出来，填进新建角色页的 textarea。"""
+        self.require_verified()
+        body = self.read_json(max_bytes=MAX_DOCX_REQUEST_BYTES)
+        data = str(body.get("data") or "").strip()
+        if data.startswith("data:"):
+            comma = data.find(",")
+            data = data[comma + 1:] if comma >= 0 else ""
+        if not data:
+            raise ApiError(400, "文件内容是空的。")
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except Exception:
+            raise ApiError(400, "文件内容不完整，请重新上传。")
+        try:
+            text = extract_docx_text(raw)
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        except Exception:
+            traceback.print_exc()
+            raise ApiError(400, "这个 .docx 读不出来，换一个文件或复制文字粘贴吧。")
+        return self.send_json(200, {"ok": True, "text": text, "chars": len(text)})
 
     def api_parse(self) -> None:
         u = self.require_verified()

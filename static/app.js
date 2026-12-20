@@ -352,8 +352,8 @@
         '"></textarea>' +
         '<div class="source-bar">' +
           '<div class="source-tools">' +
-            '<button type="button" class="btn btn-ghost btn-small" id="file-btn">上传 .txt / .md</button>' +
-            '<input type="file" id="file-input" accept=".txt,.md,.json,text/plain,text/markdown,application/json" hidden>' +
+            '<button type="button" class="btn btn-ghost btn-small" id="file-btn">上传 .txt / .md / .docx</button>' +
+            '<input type="file" id="file-input" accept=".txt,.md,.docx,.json,text/plain,text/markdown,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>' +
             '<span id="source-count" class="counter">0 字</span>' +
           "</div>" +
           '<button type="button" class="linklike" id="manual-btn">直接手填角色卡</button>' +
@@ -390,20 +390,49 @@
     fileInput.addEventListener("change", function () {
       var file = fileInput.files && fileInput.files[0];
       if (!file) return;
-      if (file.size > 300 * 1024) {
-        showToast("这个文件太大了（最多 300 KB）。");
-        fileInput.value = "";
-        return;
-      }
-      file.text().then(function (text) {
+      var isDocx = /\.docx$/i.test(file.name || "");
+      function finish(text) {
+        text = String(text || "").replace(/^\uFEFF/, "");
         ta.value = text;
         state.newSource = text;
         updateCount();
         showToast("已读入：" + file.name);
         fileInput.value = "";
-      }).catch(function () {
-        showToast("这个文件读不出来，换成 .txt / .md 试试。");
+      }
+      function fail(message) {
+        showToast(message || "这个文件读不出来，换成 .txt / .md 试试。");
         fileInput.value = "";
+      }
+      if (isDocx) {
+        if (file.size > 5 * 1024 * 1024) { fail("Word 文档太大了（最多 5 MB）。"); return; }
+        showToast("正在读取 Word 文档…");
+        var reader = new FileReader();
+        reader.onload = function () {
+          var dataUrl = String(reader.result || "");
+          var comma = dataUrl.indexOf(",");
+          var data = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+          api("/api/extract-docx", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ data: data })
+          }).then(function (d) {
+            finish(d && d.text);
+          }).catch(function (err) {
+            fail((err && err.message) || "Word 文档读不出来。");
+          });
+        };
+        reader.onerror = function () { fail("这个 Word 文档读不出来。"); };
+        reader.readAsDataURL(file);
+        return;
+      }
+      if (file.size > 300 * 1024) {
+        fail("这个文件太大了（最多 300 KB）。");
+        return;
+      }
+      file.text().then(function (text) {
+        finish(text);
+      }).catch(function () {
+        fail("这个文件读不出来，换成 .txt / .md 试试。");
       });
     });
 
