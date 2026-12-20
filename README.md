@@ -43,7 +43,8 @@ Gemini 用的不是最强的 Gemini 4 Neon；选 Carbon 是因为实测快（约
   - 金额 ¥1–¥5000；`pay_cents` 自动加 1–99 分尾数区分订单，不是手续费，全额到账。
   - 未标记付款 15 分钟失效；点了「我已付款」后 24 小时等站长审核。站长页面 `/admin` 可以「通过 / 拒绝」；通过后余额 = `pay_cents`（含尾数）。
   - 兑换码 `KY…`：站长生成，一次性使用；`/recharge` 可以兑。
-- 计价：`chat_prices.json` 是 2026-12-20 与无限同价的快照（输入/输出，分 / 百万 token），`/api/pricing` 可读。公式和无限一致：
+- 计价：`chat_prices.json` 是 2026-12-20 的价目快照（输入/输出，分 / 百万 token），`/api/pricing` 可读。
+  前端不再提“和无限同价”，只显示价格表和「按模型用量计费」。公式：
   `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。
 - 管理员首页/充值页/我的：`#/admin`、`#/recharge`、`#/me`、`#/login`；`GET /api/me`, `/api/pricing`, `/api/orders`, `/api/ledger`；`POST /api/orders`, `/api/orders/mark-paid`, `/api/redeem`, `/api/admin/codes`, `/api/admin/order-review`。
 - 邮箱验证 / 找回密码：`POST /api/verify`（token 来自邮件）、`/api/resend-verify`、`/api/forgot`、`/api/reset`；页面 `#/verify`、`#/forgot`、`#/reset`。验证前不能新建/聊天/充值（403），验证后送 6 个示例角色。重置 token 30 分钟有效；忘记密码页无论邮箱是否存在都统一返回成功。
@@ -59,7 +60,7 @@ Gemini 用的不是最强的 Gemini 4 Neon；选 Carbon 是因为实测快（约
 - **装到桌面（PWA）**：manifest + service worker + 图标；首页/登录页/「我的」有入口，`#/install` 分 iPhone / 安卓 / 电脑给安装步骤；Chrome 的 `beforeinstallprompt` 可一键安装
 - **独立账号**：邮箱 + 密码注册 / 登录；注册后验证邮箱 + 自动得到 6 个示例角色；账号、角色、对话和余额都与无限分开
 - **钱包 / 充值**：充值页、支付宝扫码（复用无限收款码）、微信加站长、KY- 开头的独立订单、兑换码、站长审核
-- **按量计费**：和无限同价，按模型输入 / 输出 token 扣费；聊天、角色整理和创意补全都扣；每次调用最低 1 分
+- **按量计费**：按模型输入 / 输出 token 扣费；聊天、角色整理和创意补全都扣；每次调用最低 1 分
 - **首页 / 我的角色**：角色卡片列表
 - **新建角色**：粘贴文字或上传 `.txt / .md / .json` → Claude 整理 + Gemini 补全空缺 → 可以逐项改 → 创建
 - **聊天**：流式回复，按角色卡的口吻说话；消息存在服务端 SQLite
@@ -215,6 +216,19 @@ kuayulingyu/
 - `#/install` 按 UA 给 iPhone Safari、安卓 Chrome、电脑 Chrome/Edge、Safari 17+ 的分步说明；有 `beforeinstallprompt` 时，登录页/首页出现「安装」浮条和「一键安装」按钮；「我的」和首页也有「装到桌面」入口。
 - service worker 不缓存 `/api/*`；页面与其他同源 GET 网络优先、失败回退缓存。
 - Chrome `Page.getAppManifest` 无错误，`Page.getInstallabilityErrors` = `[]`，service worker active scope `/`。
+
+## 测试环境（staging）
+
+- 地址：**https://staging.43.103.0.49.sslip.io**（临时 sslip 域名，`X-Robots-Tag: noindex, nofollow`）。如果以后在阿里云加 `staging.kliyu.cn` 的 A 记录，可以再换成短域名。
+- 香港目录 `/opt/kliyu-staging`，systemd **`kliyu-staging.service`**，监听 `172.31.0.1:8782`（UFW 只放行 Docker 网段）。
+- 数据库是 `/opt/kliyu-staging/data/kuayulingyu.db`（建环境时从正式 DB 备份复制）；`data/session_secret` 独立；`app.env` 从正式复制后改 `KY_PORT=8782`、`KY_DB`、`KY_SITE_URL`。
+- 分支：**`dev` → 测试环境；`main` → 正式环境**。日常改动都在 `dev`：
+  ```bash
+  bash deploy/deploy.sh            # 默认 staging：push dev → 测试环境拉取重启 + 体检
+  bash deploy/deploy.sh prod       # 确认测试 OK 后：ff dev→main → 正式环境拉取重启 + 体检
+  ```
+  正式环境只在手动执行 `prod` 时变；staging 只在 dev 分支上走。测试环境没有加 cron 推送，deploy 时会跑 `KY_HEALTH_SITE=... KY_HEALTH_SERVICE=kliyu-staging.service health_check.py --json`。
+- 测试环境的登录账号同测试 DB 的快照（含站长和用户）；发邮件也用同一 SMTP，但 `KY_SITE_URL` 是 staging 地址，链接会回测试站。
 
 ## 香港部署 / git
 
