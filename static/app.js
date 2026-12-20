@@ -1055,7 +1055,8 @@
         '<section class="auth-card">' +
           '<p class="eyebrow">' + (isReg ? "第一次来" : "欢迎回来") + "</p>" +
           "<h1>" + (isReg ? "先给自己留个位置。" : "回到你的角色身边。") + "</h1>" +
-          '<p class="lede">跨领域现在需要账号。邮箱只作登录名，不会发验证信。</p>' +
+          '<p class="lede">跨领域现在需要账号。邮箱是登录名，验证邮件会发到它，也是找回密码的地方。' +
+            "新用户验证邮箱后送 ¥3.88 余额和 6 个示例角色。</p>" +
           '<form id="auth-form" class="auth-form" novalidate>' +
             '<div class="field"><label for="auth-email">邮箱</label>' +
               '<input id="auth-email" type="email" autocomplete="email" placeholder="name@example.com" maxlength="200"></div>' +
@@ -1166,7 +1167,7 @@
   }
 
   function ledgerRowsHTML(items) {
-    var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", topup: "充值到账", redeem: "兑换码" };
+      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送" };
     if (!items || !items.length) return '<div class="empty">还没有账单。</div>';
     return items.map(function (x) {
       var amt = Number(x.amount_cents || 0);
@@ -1618,11 +1619,10 @@
         body: JSON.stringify({ token: token })
       }).then(function (data) {
         state.user = data.user;
-        if (data.seeded) {
-          showToast("邮箱验证成功，已加入 " + data.seeded + " 个示例角色。", 5200);
-        } else {
-          showToast("邮箱验证成功。");
-        }
+        var bits = [];
+        if (data.bonus_cents) bits.push(money(data.bonus_cents) + " 余额");
+        if (data.seeded) bits.push(data.seeded + " 个示例角色");
+        showToast(bits.length ? "邮箱验证成功，已到账：" + bits.join(" + ") + "。" : "邮箱验证成功。", 5200);
         location.hash = "#/";
       }).catch(function (err) {
         app.innerHTML = '<div class="page auth-page">' + topbarHTML() +
@@ -1646,7 +1646,7 @@
         '<p class="eyebrow">还差一步</p>' +
         "<h1>去邮箱里点一下那条链接。</h1>" +
         '<p class="lede">验证邮件发到了 <strong>' + esc(state.user.email) + "</strong>，48 小时内有效。" +
-          "验证后会送你 6 个示例角色。</p>" +
+          "验证后会送你 ¥3.88 余额和 6 个示例角色。</p>" +
         mailNote +
         '<p class="muted small">如果已经在手机或另一个浏览器点过邮件里的链接，这个页面几秒内会自动跳到角色列表；也可以点下面手动刷新。</p>' +
         '<button type="button" class="btn btn-ghost auth-submit" id="verify-check" style="margin-top:10px">我已点过验证，刷新状态</button>' +

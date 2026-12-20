@@ -43,7 +43,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.7.0-2026-12-20"
+BUILD = "0.7.1-2026-12-20"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -191,6 +191,10 @@ MAIL_FROM_NAME = "跨领域"
 VERIFY_TTL_H = 48
 RESET_TTL_MIN = 30
 PAY_CALLBACK_TOKEN = os.environ.get("KY_PAY_CALLBACK_TOKEN", "").strip()
+try:
+    REGISTER_BONUS_CENTS = int(os.environ.get("KY_REGISTER_BONUS_CENTS") or "388")
+except ValueError:
+    REGISTER_BONUS_CENTS = 388
 
 _throttle_hits: Dict[str, list] = {}
 _throttle_lock = threading.Lock()
@@ -493,7 +497,9 @@ CREATE TABLE IF NOT EXISTS users (
     verify_expires INTEGER NOT NULL DEFAULT 0,
     reset_token TEXT NOT NULL DEFAULT '',
     reset_expires INTEGER NOT NULL DEFAULT 0,
-    seed_done INTEGER NOT NULL DEFAULT 0
+    seed_done INTEGER NOT NULL DEFAULT 0,
+    signup_ip TEXT NOT NULL DEFAULT '',
+    bonus_cents INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS personas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -590,6 +596,8 @@ def init_db() -> None:
             ("reset_token", "ALTER TABLE users ADD COLUMN reset_token TEXT NOT NULL DEFAULT ''"),
             ("reset_expires", "ALTER TABLE users ADD COLUMN reset_expires INTEGER NOT NULL DEFAULT 0"),
             ("seed_done", "ALTER TABLE users ADD COLUMN seed_done INTEGER NOT NULL DEFAULT 0"),
+            ("signup_ip", "ALTER TABLE users ADD COLUMN signup_ip TEXT NOT NULL DEFAULT ''"),
+            ("bonus_cents", "ALTER TABLE users ADD COLUMN bonus_cents INTEGER NOT NULL DEFAULT 0"),
         ):
             if col not in ucols:
                 conn.execute(ddl)
@@ -1328,6 +1336,22 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(403, "请先验证邮箱：去邮箱点验证链接，或在验证页点重新发送。")
         return u
 
+    def client_ip(self) -> str:
+        """取客户端 IP。Caddy 会在 X-Forwarded-For 末尾追加真实来源，所以取最后一段。"""
+        ip = self.client_address[0]
+        try:
+            xff = self.headers.get("X-Forwarded-For") or ""
+            parts = [p.strip() for p in xff.split(",") if p.strip()]
+            if parts:
+                ip = parts[-1]
+            else:
+                real = (self.headers.get("X-Real-IP") or "").strip()
+                if real:
+                    ip = real
+        except Exception:
+            pass
+        return ip[:80]
+
     # ---------- dispatch ----------
 
     def do_GET(self) -> None:
@@ -1532,15 +1556,16 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "请勾选确认你已满 18 岁。")
         vtoken = secrets.token_urlsafe(32)
         vexp = now_ts() + VERIFY_TTL_H * 3600
+        signup_ip = self.client_ip()
         with _db_lock, db() as conn:
             if conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
                 raise ApiError(409, "这个邮箱已经注册过了，直接登录吧。")
             pwhash, salt = hash_password(password)
             cur = conn.execute(
                 "INSERT INTO users(email, pwhash, salt, balance_cents, is_admin, created_at, "
-                "verified, verify_token, verify_expires, seed_done) "
-                "VALUES (?, ?, ?, 0, 0, ?, 0, ?, ?, 0)",
-                (email, pwhash, salt, now_ts(), vtoken, vexp),
+                "verified, verify_token, verify_expires, seed_done, signup_ip) "
+                "VALUES (?, ?, ?, 0, 0, ?, 0, ?, ?, 0, ?)",
+                (email, pwhash, salt, now_ts(), vtoken, vexp, signup_ip),
             )
             uid = int(cur.lastrowid)
             row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
@@ -1548,7 +1573,7 @@ class Handler(BaseHTTPRequestHandler):
         body_text = (
             "你好，\n\n欢迎来到跨领域。\n\n"
             "点下面的链接验证邮箱（48 小时内有效）：\n%s\n\n"
-            "验证完成后会送你 6 个示例角色。\n"
+            "验证完成后会送你 ¥3.88 余额和 6 个示例角色。\n"
             "如果不是你注册的，忽略这封邮件即可。\n" % link
         )
         mailed = send_mail(email, "【跨领域】请验证你的邮箱", body_text)
@@ -1578,6 +1603,7 @@ class Handler(BaseHTTPRequestHandler):
         if not token:
             raise ApiError(400, "缺少验证 token。")
         seeded = 0
+        bonus = 0
         with _db_lock, db() as conn:
             u = conn.execute("SELECT * FROM users WHERE verify_token = ?", (token,)).fetchone()
             if not u:
@@ -1585,16 +1611,29 @@ class Handler(BaseHTTPRequestHandler):
             if not u["verified"]:
                 if int(u["verify_expires"] or 0) < now_ts():
                     raise ApiError(400, "验证链接过期了，请重新发送验证邮件。")
+                ip = (u["signup_ip"] or "").strip()
+                same_ip_used = False
+                if ip:
+                    same_ip_used = conn.execute(
+                        "SELECT 1 FROM users WHERE signup_ip = ? AND bonus_cents > 0 AND id <> ? LIMIT 1",
+                        (ip, u["id"]),
+                    ).fetchone() is not None
+                bonus = 0 if same_ip_used else REGISTER_BONUS_CENTS
+                bal_after = int(u["balance_cents"] or 0) + bonus
                 conn.execute(
-                    "UPDATE users SET verified = 1, verify_token = '', verify_expires = 0 WHERE id = ?",
-                    (u["id"],),
+                    "UPDATE users SET verified = 1, verify_token = '', verify_expires = 0, "
+                    "bonus_cents = ?, balance_cents = balance_cents + ? WHERE id = ?",
+                    (bonus, bonus, u["id"]),
                 )
+                if bonus:
+                    add_ledger(conn, int(u["id"]), "bonus", bonus, bal_after,
+                               "新用户邮箱验证礼", "")
                 if not u["seed_done"]:
                     seeded = seed_demo_personas(conn, int(u["id"]))
                     conn.execute("UPDATE users SET seed_done = 1 WHERE id = ?", (u["id"],))
             fresh = conn.execute("SELECT * FROM users WHERE id = ?", (u["id"],)).fetchone()
         return self.send_json(200, {
-            "ok": True, "user": user_payload(fresh), "seeded": seeded,
+            "ok": True, "user": user_payload(fresh), "seeded": seeded, "bonus_cents": bonus,
         }, [session_cookie_header(int(fresh["id"]))])
 
     def api_resend_verify(self) -> None:
@@ -1616,7 +1655,7 @@ class Handler(BaseHTTPRequestHandler):
             link = "%s/#/verify?token=%s" % (SITE_URL.rstrip("/"), token)
             body_text = (
                 "你好，\n\n这是重新发送的邮箱验证链接（48 小时内有效）：\n%s\n\n"
-                "验证完成后会送你 6 个示例角色。\n" % link
+                "验证完成后会送你 ¥3.88 余额和 6 个示例角色。\n" % link
             )
             mailed = send_mail(email, "【跨领域】请验证你的邮箱", body_text)
         return self.send_json(200, {"ok": True, "mail_sent": mailed})
@@ -1626,7 +1665,7 @@ class Handler(BaseHTTPRequestHandler):
         email = clean_text(body.get("email"), 200).lower()
         if not email:
             raise ApiError(400, "请填写邮箱。")
-        ip = self.client_address[0]
+        ip = self.client_ip()
         if throttle_hit("forgot:" + email, 3, 600) or throttle_hit("forgot-ip:" + ip, 20, 3600):
             raise ApiError(429, "请求太频繁，稍后再试。")
         token = secrets.token_urlsafe(32)
