@@ -1657,8 +1657,15 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
                              (parse_est, uid))
             raise ApiError(502, e.args[0] if e.args else "整理失败，请再试一次。")
+        except Exception:
+            with _db_lock, db() as conn:
+                conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                             (parse_est, uid))
+            raise
 
-        p_pt = int(p_usage.get("prompt_tokens") or 0) or (parse_est and approx_tokens(CARD_PARSE_PROMPT) + approx_tokens(text) + 100)
+        p_pt = int(p_usage.get("prompt_tokens") or 0)
+        if not p_pt:
+            p_pt = approx_tokens(CARD_PARSE_PROMPT) + approx_tokens(text) + 100
         p_ct = int(p_usage.get("completion_tokens") or 0) or max(1, approx_tokens(json.dumps(card, ensure_ascii=False)))
         p_actual = token_cost_cents(parse_used, p_pt, p_ct)
         with _db_lock, db() as conn:
@@ -1693,7 +1700,13 @@ class Handler(BaseHTTPRequestHandler):
                 c_hold = 0
         if c_hold:
             c_usage: Dict[str, int] = {}
-            card, filled, creative_used, creative_error = creative_fill(card, text, c_usage)
+            try:
+                card, filled, creative_used, creative_error = creative_fill(card, text, c_usage)
+            except Exception:
+                with _db_lock, db() as conn:
+                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                                 (c_hold, uid))
+                raise
             if creative_used:
                 c_pt = int(c_usage.get("prompt_tokens") or 0) or max(
                     1, approx_tokens(CREATIVE_FILL_PROMPT + json.dumps(card, ensure_ascii=False) + text) + 200)
