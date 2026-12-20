@@ -127,7 +127,9 @@ python3 health_check.py          # 写日志式：OK 或打印问题（同一 ke
 ```
 
 香港服务器已装 cron：`*/5 * * * * /usr/bin/python3 /opt/kliyu/health_check.py >> /var/log/kliyu_health.log 2>&1`。
-检查内容：`/api/health`（ok / upstream_configured / build 与本地 app.py 一致）、首页与静态资源、`/api/models`、`/api/personas`、HTTPS 证书（<14 天告警）、`kliyu.service`、磁盘、可用内存、SQLite `quick_check`。推送可选：在 `/opt/kliyu/app.env` 设 `KY_ALERT_WEBHOOK`（企业微信群机器人）。
+检查内容：`/api/health`（ok / upstream_configured / build 与本地 app.py 一致）、首页与静态资源、`/api/models`、`/api/personas`、HTTPS 证书（<14 天告警）、`kliyu.service`、磁盘、可用内存、SQLite `quick_check`。
+告警通过 SSH 调无限主机的 `notify.py`，**和无限共用同一个企业微信机器人**；跨领域消息首行始终带 `【跨领域】` 前缀，不会和无限的消息混。`KY_ALERT_WEBHOOK` 仍可作备用。
+香港 root 的 `~/.ssh/config` 里有 `Host wuxian-cn` → `8.148.252.221`（key `id_ed25519_cn`）；`health_check.py` 用它执行远端 `notify.send`。
 
 ## 接口
 
