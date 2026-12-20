@@ -55,6 +55,7 @@ Gemini 用的不是最强的 Gemini 4 Neon；选 Carbon 是因为实测快（约
 ## 现在能做什么
 
 - **18+ 门**（原型阶段是自述年龄，不是实名核验）
+- **装到桌面（PWA）**：manifest + service worker + 图标；首页/登录页/「我的」有入口，`#/install` 分 iPhone / 安卓 / 电脑给安装步骤；Chrome 的 `beforeinstallprompt` 可一键安装
 - **独立账号**：邮箱 + 密码注册 / 登录；注册后验证邮箱 + 自动得到 6 个示例角色；账号、角色、对话和余额都与无限分开
 - **钱包 / 充值**：充值页、支付宝扫码（复用无限收款码）、微信加站长、KY- 开头的独立订单、兑换码、站长审核
 - **按量计费**：和无限同价，按模型输入 / 输出 token 扣费；聊天、角色整理和创意补全都扣；每次调用最低 1 分
@@ -204,6 +205,15 @@ kuayulingyu/
 1. 记忆：摘要 + 用户事实，可看、可改、可删
 2. 成人向模型路由
 3. 审核 / 年龄核验 / 其他上线前的事（后面再说）
+
+## 装到桌面（PWA · 0.7.0）
+
+- `static/site.webmanifest` → `/manifest.webmanifest`；`static/sw.js` → `/sw.js`（scope `/`）。
+- 图标：`static/icon-32.png`、`icon-48.png`、`icon-192.png`、`icon-512.png`、`icon-maskable-512.png`、`apple-touch-icon.png`（和 favicon 同一套双圆标）。
+- index.html 里有 manifest / apple-touch-icon / apple-mobile-web-app* / theme-color，并在 load 后注册 service worker。
+- `#/install` 按 UA 给 iPhone Safari、安卓 Chrome、电脑 Chrome/Edge、Safari 17+ 的分步说明；有 `beforeinstallprompt` 时，登录页/首页出现「安装」浮条和「一键安装」按钮；「我的」和首页也有「装到桌面」入口。
+- service worker 不缓存 `/api/*`；页面与其他同源 GET 网络优先、失败回退缓存。
+- Chrome `Page.getAppManifest` 无错误，`Page.getInstallabilityErrors` = `[]`，service worker active scope `/`。
 
 ## 香港部署 / git
 

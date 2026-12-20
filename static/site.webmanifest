@@ -1,0 +1,16 @@
+{
+  "name": "跨领域",
+  "short_name": "跨领域",
+  "description": "把你想的那个人，带进来。AI 角色扮演与陪伴。",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f1ede3",
+  "theme_color": "#f1ede3",
+  "lang": "zh-CN",
+  "icons": [
+    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

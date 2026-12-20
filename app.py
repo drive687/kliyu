@@ -43,7 +43,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.6.1-2026-12-20"
+BUILD = "0.7.0-2026-12-20"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -1183,6 +1183,7 @@ MIME_TYPES = {
     ".png": "image/png",
     ".ico": "image/x-icon",
     ".json": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json; charset=utf-8",
 }
 
 _chat_locks: Dict[int, threading.Lock] = {}
@@ -1376,6 +1377,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_static("index.html")
         if path == "/favicon.ico":
             return self.send_static("favicon.svg")
+        if path == "/sw.js":
+            return self.send_static("sw.js")
+        if path == "/manifest.webmanifest":
+            return self.send_static("site.webmanifest")
         if path.startswith("/static/"):
             return self.send_static(path[len("/static/"):])
         if path == "/api/health":

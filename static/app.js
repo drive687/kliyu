@@ -23,6 +23,7 @@
     chat: null,
     user: null,
     verifyMailSent: null,
+    installPrompt: null,
     renderSeq: 0
   };
 
@@ -233,6 +234,7 @@
             '<p class="lede">上传一段人设。TA 会有自己的口吻、脾气，和开口说的第一句话。</p>' +
             '<div class="hero-actions">' +
               '<a class="btn btn-ink" href="#/new">＋ 新建角色</a>' +
+              '<a class="btn btn-ghost" href="#/install">装到桌面</a>' +
             "</div>" +
           "</div>" +
           '<div class="hero-art" aria-hidden="true">' +
@@ -1072,6 +1074,7 @@
           '<p class="auth-alt">' + (isReg
             ? '已经有账号？<a href="#/login">去登录</a>'
             : '第一次来？<a href="#/login/register">注册一个账号</a>') + "</p>" +
+          '<p class="auth-alt"><a href="#/install">安装到桌面</a></p>' +
         "</section>" +
       "</main></div>";
 
@@ -1126,6 +1129,7 @@
         '<section class="wallet-card"><p class="muted">跨领域的余额只能在这里用。角色和聊天记录归这个账号；不要把密码告诉别人。</p>' +
           '<div class="wallet-actions">' +
             (u.is_admin ? '<a class="btn btn-ghost" href="#/admin">站长审核</a>' : "") +
+            '<a class="btn btn-ghost" href="#/install">装到桌面</a>' +
             '<button type="button" class="btn btn-ghost" id="me-logout">退出登录</button>' +
           "</div></section>" +
       "</main></div>";
@@ -1469,6 +1473,121 @@
     });
   }
 
+  function isStandalone() {
+    return (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
+      window.navigator.standalone === true;
+  }
+
+  function showInstallChip() {
+    if (isStandalone() || !state.installPrompt || document.getElementById("install-chip")) return;
+    var p = parseHash(location.hash || "#/").path;
+    if (["#/", "#/login", "#/login/register", "#/verify", "#/install"].indexOf(p) < 0) return;
+    var b = document.createElement("button");
+    b.type = "button";
+    b.id = "install-chip";
+    b.className = "install-chip";
+    b.textContent = "安装「跨领域」到桌面";
+    b.addEventListener("click", function () {
+      var ev = state.installPrompt;
+      state.installPrompt = null;
+      if (b.parentNode) b.remove();
+      if (!ev) { location.hash = "#/install"; return; }
+      try { ev.prompt(); } catch (e) {}
+      if (ev.userChoice && ev.userChoice.then) {
+        ev.userChoice.then(function (r) {
+          if (r && r.outcome === "accepted") showToast("已经装到桌面了。");
+        }).catch(function () {});
+      }
+    });
+    document.body.appendChild(b);
+    setTimeout(function () { if (b.parentNode) b.remove(); }, 20000);
+  }
+
+  function renderInstall() {
+    ++state.renderSeq;
+    state.chat = null;
+    var ua = navigator.userAgent || "";
+    var ios = /iPhone|iPad|iPod/i.test(ua);
+    var android = /Android/i.test(ua);
+    var chrome = /Chrome\//.test(ua) && !/Edg|OPR|MiuiBrowser|HuaweiBrowser/i.test(ua);
+    var stand = isStandalone();
+    var main;
+    if (stand) {
+      main = '<p class="lede">已经装好了。下次从桌面的「跨领域」图标打开，就是现在这样没有地址栏。</p>';
+    } else if (ios) {
+      main = '<h2 class="install-h">iPhone / iPad · Safari</h2>' +
+        '<ol class="install-steps">' +
+          "<li>点 Safari 底部中间的「分享」按钮（方框带向上箭头）。</li>" +
+          "<li>往下滑，点「添加到主屏幕」。</li>" +
+          "<li>名称保持「跨领域」，点「添加」。</li>" +
+          "<li>回桌面点「跨领域」图标打开，就没有地址栏了。</li>" +
+        "</ol>" +
+        '<p class="muted small">如果在微信里打开，先点右上角「在浏览器打开」，再用 Safari 操作。</p>';
+    } else if (android) {
+      main = (chrome
+        ? '<h2 class="install-h">安卓 · Chrome</h2>' +
+          '<ol class="install-steps">' +
+            "<li>点右上角「⋮」菜单。</li>" +
+            "<li>选「安装应用」或「添加到主屏幕」。</li>" +
+            "<li>确认后，桌面会出现「跨领域」图标。</li>" +
+          "</ol>"
+        : '<h2 class="install-h">安卓（自带浏览器）</h2>' +
+          "<p>自带浏览器通常只能建网页快捷方式，打开后仍有地址栏。想要全屏，请先在应用商店装 Chrome，再用 Chrome 打开 https://kliyu.cn。</p>" +
+          '<p class="muted small">或者看下面：</p>' +
+          '<ol class="install-steps">' +
+            "<li>Chrome 打开 https://kliyu.cn。</li>" +
+            "<li>右上角「⋮」→「安装应用」。</li>" +
+          "</ol>");
+    } else {
+      main = '<h2 class="install-h">电脑 · Chrome / Edge</h2>' +
+        '<ol class="install-steps">' +
+          "<li>看地址栏右侧有没有「安装」小图标（屏幕加向下箭头），点它。</li>" +
+          "<li>或右上角菜单 →「安装跨领域」。</li>" +
+        "</ol>" +
+        '<p class="muted small">Safari 17+：菜单栏「文件」→「添加到程序坞」。</p>';
+    }
+    app.innerHTML = '<div class="page auth-page">' + topbarHTML() +
+      '<main class="auth-main"><section class="auth-card">' +
+        '<p class="eyebrow">安装到桌面</p>' +
+        "<h1>把它装到桌面上。</h1>" +
+        '<p class="lede">装成一个应用：从桌面图标打开，独立窗口，没有地址栏。</p>' +
+        main +
+        '<div class="wallet-actions">' +
+          (stand ? "" : '<button type="button" class="btn btn-ink" id="install-one">一键安装</button>') +
+          '<button type="button" class="btn btn-ghost" id="install-copy">复制网址</button>' +
+        "</div>" +
+        '<p class="muted small" style="margin-top:16px">网址：https://kliyu.cn</p>' +
+        '<p class="auth-alt"><a href="#/">回跨领域</a></p>' +
+      "</section></main></div>";
+    var one = $("#install-one");
+    if (one && state.installPrompt) {
+      one.addEventListener("click", function () {
+        var ev = state.installPrompt;
+        state.installPrompt = null;
+        one.disabled = true;
+        try { ev.prompt(); } catch (e) {}
+        ev.userChoice.then(function (r) {
+          if (r && r.outcome === "accepted") showToast("已经装到桌面了。");
+          else one.disabled = false;
+        }).catch(function () { one.disabled = false; });
+      });
+    } else if (one) {
+      one.addEventListener("click", function () {
+        showToast("这个浏览器没有一键安装，按上面的步骤手动添加。");
+      });
+    }
+    $("#install-copy").addEventListener("click", function () {
+      var url = "https://kliyu.cn";
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(url).then(function () {
+          showToast("已复制：" + url);
+        }).catch(function () { showToast(url); });
+      } else {
+        showToast(url);
+      }
+    });
+  }
+
   function parseHash(raw) {
     var hash = raw || "#/";
     var query = {};
@@ -1664,9 +1783,11 @@
   function route() {
     var parsed = parseHash(location.hash || "#/");
     var hash = parsed.path;
+    if (state.installPrompt) showInstallChip();
     if (hash === "#/verify") { renderVerify(parsed.query.token || ""); return; }
     if (hash === "#/reset") { renderReset(parsed.query.token || ""); return; }
     if (hash === "#/forgot") { renderForgot(); return; }
+    if (hash === "#/install") { renderInstall(); return; }
     if (hash === "#/login" || hash === "#/login/register") {
       if (state.user) {
         if (!state.user.verified) { location.hash = "#/verify"; return; }
@@ -1702,6 +1823,18 @@
       loadModels().catch(function () {});
     });
   }
+
+  window.addEventListener("beforeinstallprompt", function (event) {
+    event.preventDefault();
+    state.installPrompt = event;
+    showInstallChip();
+  });
+  window.addEventListener("appinstalled", function () {
+    state.installPrompt = null;
+    var chip = document.getElementById("install-chip");
+    if (chip) chip.remove();
+    showToast("跨领域已装到桌面。");
+  });
 
   if (sessionStorage.getItem(AGE_KEY) === "1") {
     boot();
