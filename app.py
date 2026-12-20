@@ -46,7 +46,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.7.6-2026-12-20"
+BUILD = "0.7.7-2026-12-20"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -65,6 +65,10 @@ CHAT_MODEL = (
     or os.environ.get("KY_MODEL")
     or "gpt-6.3-astra"
 )
+
+# 2026-12-20: Claude Opus 5.5 的上游 usage 把 prompt cache 读/写放大成 30 万+ prompt_tokens，
+# 单轮结算异常。先从前端可选聊天模型里下掉；等上游口径明确后再决定是否恢复。
+DISABLED_CHAT_MODELS = {"claude-opus-5-5"}
 
 
 def chain_for(primary: str) -> List[str]:
@@ -101,6 +105,8 @@ def _clean_model_items(raw_items: Any, allowed_ids: Optional[set] = None) -> Lis
             continue
         mid = clean_text(m.get("id"), 80)
         if not mid or (allowed_ids is not None and mid not in allowed_ids):
+            continue
+        if mid in DISABLED_CHAT_MODELS:
             continue
         out.append(
             {
@@ -165,6 +171,8 @@ def get_chat_models(force: bool = False) -> Dict[str, Any]:
 
 def is_known_chat_model(model: str) -> bool:
     if not model:
+        return False
+    if model in DISABLED_CHAT_MODELS:
         return False
     if model in (CHAT_MODEL, BACKUP_MODEL):
         return True
@@ -790,7 +798,9 @@ def effective_chat_model(row: sqlite3.Row) -> str:
         chosen = (row["chat_model"] or "").strip()
     except (IndexError, KeyError):
         chosen = ""
-    return chosen or CHAT_MODEL
+    if chosen and chosen not in DISABLED_CHAT_MODELS:
+        return chosen
+    return CHAT_MODEL
 
 
 def get_persona(conn: sqlite3.Connection, pid: int, owner_id: int) -> sqlite3.Row:
