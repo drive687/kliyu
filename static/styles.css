@@ -196,6 +196,40 @@ textarea {
   padding: 22px 24px;
 }
 
+.site-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0 0 18px;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--accent-soft);
+}
+
+.notice-tag {
+  flex: none;
+  padding-top: 1px;
+  color: var(--accent);
+  font-family: var(--serif);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+}
+
+.site-notice p {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+
+.notice-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .brand {
   display: inline-flex;
   align-items: center;
@@ -1110,6 +1144,14 @@ textarea {
   animation: caret 1s steps(1) infinite;
 }
 
+.msg-cost {
+  margin-top: 7px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
 @keyframes caret {
   50% {
     opacity: 0;
@@ -1391,6 +1433,13 @@ textarea {
   color: var(--ink-3);
   font-size: 12.5px;
   line-height: 1.55;
+}
+
+.model-row-turns {
+  color: var(--accent);
+  font-size: 11.5px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- 18+ 门 ---------- */
@@ -2108,12 +2157,22 @@ textarea {
 
 .price-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 14px;
   padding: 7px 0;
   border-top: 1px solid var(--line);
   color: var(--ink-2);
   font-size: 12.5px;
+}
+
+.price-turns {
+  flex-basis: 100%;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .price-row:first-child {

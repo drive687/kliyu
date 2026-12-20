@@ -44,6 +44,14 @@
     return "¥" + (Number(cents || 0) / 100).toFixed(2);
   }
 
+  function roundHintsForPrice(p) {
+    var pin = Number((p && p.in) || 0);
+    var pout = Number((p && p.out) || 0);
+    var shortCost = Math.max(1, Math.ceil((5000 * pin + 150 * pout) / 1000000));
+    var longCost = Math.max(1, Math.ceil((12000 * pin + 500 * pout) / 1000000));
+    return { short: Math.floor(1000 / shortCost), long: Math.floor(1000 / longCost) };
+  }
+
   function api(path, options) {
     var opts = Object.assign({}, options || {});
     if (opts.body && !opts.headers) {
@@ -182,6 +190,14 @@
     "</header>";
   }
 
+  function announcementHTML() {
+    return '<section class="site-notice" role="note" aria-label="公告">' +
+      '<span class="notice-tag">公告</span>' +
+      "<p>欢迎来到跨领域，带ta来到你的身边。制作不易，多多包涵。如有问题可" +
+        '<a class="notice-link" href="mailto:1311016941@qq.com">联系站长</a>，只要不找茬都会尽量做好。</p>' +
+    "</section>";
+  }
+
   function vennSvg(cls) {
     return '<svg class="venn ' + cls + '" viewBox="0 0 520 520" aria-hidden="true">' +
       '<circle class="ring-ink" cx="201" cy="260" r="150"/>' +
@@ -254,6 +270,7 @@
     return '<div class="page home">' +
       topbarHTML() +
       '<main class="home-main">' +
+        announcementHTML() +
         '<section class="hero">' +
           '<div class="hero-copy">' +
             '<p class="eyebrow">把设定带进来</p>' +
@@ -722,7 +739,19 @@
     text.className = "msg-text";
     text.textContent = m.content || "";
     wrap.appendChild(text);
+    if (m.role === "assistant") {
+      var costEl = messageCostEl(m.cost_cents);
+      if (costEl) wrap.appendChild(costEl);
+    }
     return wrap;
+  }
+
+  function messageCostEl(cents) {
+    if (typeof cents !== "number" || cents <= 0) return null;
+    var el = document.createElement("div");
+    el.className = "msg-cost";
+    el.textContent = "本轮花费 " + money(cents);
+    return el;
   }
 
   function rebuildThread() {
@@ -882,6 +911,9 @@
           (active ? '<span class="model-current">使用中</span>' : "") +
         "</span>" +
         (m.note ? '<span class="model-row-note">' + esc(m.note) + "</span>" : "") +
+        (typeof m.turns_short === "number"
+          ? '<span class="model-row-turns">¥10 ≈ 短 ' + esc(m.turns_short) + " 轮 / 长 " + esc(m.turns_long) + " 轮</span>"
+          : "") +
       "</button>";
     }).join("");
     return '<div class="card-sheet model-sheet">' +
@@ -889,7 +921,8 @@
         '<div><p class="eyebrow">聊天模型</p><h2 class="sheet-name">让谁来演 TA？</h2></div>' +
         '<button type="button" class="sheet-close" id="model-sheet-close" aria-label="关闭">×</button>' +
       "</div>" +
-      '<p class="model-sheet-note">选完，这个角色就用这个模型说话。它没接上时，DeepSeek Flash 会自动顶上。现在还没有计费。</p>' +
+      '<p class="model-sheet-note">选完，这个角色就用这个模型说话。它没接上时，DeepSeek Flash 会自动顶上。' +
+        "按 token 扣余额，每次最低 1 分。轮数按 ¥10 估：短对话约 5,000 token/轮，长对话约 12,000 token/轮；原文越长、聊得越久越费。</p>" +
       '<div class="model-list">' + rows + "</div>" +
     "</div>";
   }
@@ -986,6 +1019,19 @@
     var assistantContent = "";
     var failure = null;
     var doneEvent = null;
+    var paintQueued = false;
+    var paintStream = function () {
+      paintQueued = false;
+      if (assistantText.textContent === "……") assistantText.textContent = "";
+      assistantText.textContent = assistantContent;
+      if (nearBottom(scroller)) scrollBottom(scroller);
+    };
+    var queuePaint = function () {
+      if (paintQueued) return;
+      paintQueued = true;
+      if (window.requestAnimationFrame) window.requestAnimationFrame(paintStream);
+      else setTimeout(paintStream, 16);
+    };
     var handleBlock = function (block) {
       var lines = block.split("\n");
       for (var i = 0; i < lines.length; i++) {
@@ -996,10 +1042,8 @@
         var ev;
         try { ev = JSON.parse(payload); } catch (e) { continue; }
         if (ev.delta) {
-          if (assistantText.textContent === "……") assistantText.textContent = "";
           assistantContent += ev.delta;
-          assistantText.textContent = assistantContent;
-          if (nearBottom(scroller)) scrollBottom(scroller);
+          queuePaint();
         } else if (ev.error) {
           failure = ev.error;
         } else if (ev.done) {
@@ -1031,11 +1075,21 @@
             if (buf.trim()) handleBlock(buf);
             if (failure) throw new Error(failure);
             if (!assistantContent.trim()) throw new Error("TA 没有回答，再试一次。");
+            assistantText.textContent = assistantContent;
             assistantText.classList.remove("is-streaming");
             if (doneEvent && doneEvent.message_id) assistantEl.dataset.id = String(doneEvent.message_id);
+            if (doneEvent && typeof doneEvent.cost === "number") {
+              var costEl = messageCostEl(doneEvent.cost);
+              if (costEl) assistantEl.appendChild(costEl);
+            }
             if (state.chat === chat) {
               chat.messages.push({ role: "user", content: text });
-              chat.messages.push({ role: "assistant", content: assistantContent });
+              chat.messages.push({
+                id: doneEvent && doneEvent.message_id ? doneEvent.message_id : undefined,
+                role: "assistant",
+                content: assistantContent,
+                cost_cents: doneEvent && typeof doneEvent.cost === "number" ? doneEvent.cost : 0
+              });
             }
             if (doneEvent && typeof doneEvent.balance_cents === "number" && state.user) {
               state.user.balance_cents = doneEvent.balance_cents;
@@ -1109,6 +1163,7 @@
     var isReg = mode === "register";
     app.innerHTML = '<div class="page auth-page">' + topbarHTML() +
       '<main class="auth-main">' +
+        announcementHTML() +
         '<section class="auth-card">' +
           '<p class="eyebrow">' + (isReg ? "第一次来" : "欢迎回来") + "</p>" +
           "<h1>" + (isReg ? "先给自己留个位置。" : "回到你的角色身边。") + "</h1>" +
@@ -1244,9 +1299,11 @@
     if (!ids.length) return '<p class="muted">价格表还没载入。</p>';
     return '<div class="price-list">' + ids.map(function (id) {
       var p = chat[id] || {};
+      var hint = roundHintsForPrice(p);
       return '<div class="price-row"><span>' + esc(modelDisplayName(id)) +
         "</span><span>输入 " + esc(money(p.in)) + " / 输出 " + esc(money(p.out)) +
-        " · 每百万 token</span></div>";
+        " · 每百万 token</span>" +
+        '<span class="price-turns">¥10 ≈ 短 ' + esc(hint.short) + " 轮 / 长 " + esc(hint.long) + " 轮</span></div>";
     }).join("") + "</div>" +
       '<p class="muted small">计价 = 输入 token × 输入价 + 输出 token × 输出价，按百万 token 折算；每次调用最低 1 分。</p>';
   }

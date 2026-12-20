@@ -39,6 +39,11 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 from urllib.parse import urlparse
 
+try:
+    import requests
+except Exception:  # 本地精简运行时可能没有 requests；线上用它复用 HTTPS 连接。
+    requests = None
+
 
 HERE = Path(__file__).resolve().parent
 STATIC_DIR = HERE / "static"
@@ -46,7 +51,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.7.8-2026-12-20"
+BUILD = "0.8.0-2026-12-21"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -154,7 +159,7 @@ def get_chat_models(force: bool = False) -> Dict[str, Any]:
             kinds = (data.get("kinds") or {}).get("chat") if isinstance(data, dict) else None
             allowed = set(kinds) if isinstance(kinds, list) and kinds else None
             raw_items = catalog.get("chat") if isinstance(catalog, dict) else None
-            items = _clean_model_items(raw_items, allowed)
+            items = _attach_round_estimates(_clean_model_items(raw_items, allowed))
             if items:
                 cached.update({"at": now, "items": items, "source": "live"})
                 return {"items": items, "default": CHAT_MODEL, "source": "live"}
@@ -164,7 +169,7 @@ def get_chat_models(force: bool = False) -> Dict[str, Any]:
             # 无限暂时连不上：继续用上一份，不反复等超时
             cached["at"] = now
             return {"items": cached["items"], "default": CHAT_MODEL, "source": "cache"}
-        items = _fallback_chat_models()
+        items = _attach_round_estimates(_fallback_chat_models())
         cached.update({"at": now, "items": items, "source": "fallback"})
         return {"items": items, "default": CHAT_MODEL, "source": "fallback"}
 
@@ -270,6 +275,20 @@ def token_cost_cents(model: str, prompt_tokens: int, completion_tokens: int) -> 
     pin, pout = chat_price_for(model)
     raw = prompt_tokens / 1_000_000 * pin + completion_tokens / 1_000_000 * pout
     return max(1, int(math.ceil(raw - 1e-9)))
+
+
+def _attach_round_estimates(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """给可选模型附上「¥10 大概能聊几轮」的估算（短/长两种典型一轮）。"""
+    prices = load_chat_prices()
+    for item in items:
+        mid = item.get("id", "")
+        if mid not in prices:
+            continue
+        short_cents = token_cost_cents(mid, 5000, 150)
+        long_cents = token_cost_cents(mid, 12000, 500)
+        item["turns_short"] = 1000 // max(1, short_cents)
+        item["turns_long"] = 1000 // max(1, long_cents)
+    return items
 
 
 def expire_orders(conn: sqlite3.Connection) -> None:
@@ -586,7 +605,8 @@ CREATE TABLE IF NOT EXISTS messages (
     role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
     content TEXT NOT NULL,
     model TEXT NOT NULL DEFAULT '',
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    cost_cents INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_messages_persona ON messages(persona_id, id);
 CREATE TABLE IF NOT EXISTS orders (
@@ -673,6 +693,9 @@ def init_db() -> None:
         if was_unverified:
             # 这次迁移前已存在的账号（目前只有站长）默认已验证
             conn.execute("UPDATE users SET verified = 1")
+        mcols = {r[1] for r in conn.execute("PRAGMA table_info(messages)").fetchall()}
+        if "cost_cents" not in mcols:
+            conn.execute("ALTER TABLE messages ADD COLUMN cost_cents INTEGER NOT NULL DEFAULT 0")
         seed_admin(conn)
         conn.execute("PRAGMA journal_mode = WAL")
 
@@ -944,9 +967,18 @@ ROLEPLAY_LAYER_PATH = HERE / "rules" / "扮演执行层-v1.0.md"
 def load_roleplay_layer() -> str:
     """最高执行层正文。每次读文件，让改词表不需要改代码。"""
     try:
-        return ROLEPLAY_LAYER_PATH.read_text(encoding="utf-8").strip()
+        st = ROLEPLAY_LAYER_PATH.stat()
+        key = (st.st_mtime_ns, st.st_size)
+        if _ROLEPLAY_LAYER_CACHE.get("key") == key:
+            return _ROLEPLAY_LAYER_CACHE["text"]
+        text = ROLEPLAY_LAYER_PATH.read_text(encoding="utf-8").strip()
+        _ROLEPLAY_LAYER_CACHE.update(key=key, text=text)
+        return text
     except OSError:
         return ""
+
+
+_ROLEPLAY_LAYER_CACHE: Dict[str, Any] = {"key": None, "text": ""}
 
 
 SYSTEM_TEMPLATE = """【本局角色资料（事实设定）】
@@ -1050,11 +1082,27 @@ class UpstreamError(RuntimeError):
     pass
 
 
-def _upstream_message_from_error(err: urllib.error.HTTPError) -> str:
-    try:
-        raw = err.read().decode("utf-8", "replace")[:800]
-    except Exception:
-        raw = ""
+_UPSTREAM_SESSION = None
+_UPSTREAM_SESSION_LOCK = threading.Lock()
+
+
+def _get_upstream_session():
+    global _UPSTREAM_SESSION
+    if requests is None:
+        return None
+    if _UPSTREAM_SESSION is None:
+        with _UPSTREAM_SESSION_LOCK:
+            if _UPSTREAM_SESSION is None:
+                sess = requests.Session()
+                adapter = requests.adapters.HTTPAdapter(pool_connections=16, pool_maxsize=32, max_retries=0)
+                sess.mount("https://", adapter)
+                sess.mount("http://", adapter)
+                _UPSTREAM_SESSION = sess
+    return _UPSTREAM_SESSION
+
+
+def _upstream_message_from_text(raw: str) -> str:
+    raw = raw[:800]
     msg = raw
     try:
         j = json.loads(raw)
@@ -1067,6 +1115,14 @@ def _upstream_message_from_error(err: urllib.error.HTTPError) -> str:
     except Exception:
         pass
     return clean_text(msg, 240)
+
+
+def _upstream_message_from_error(err: urllib.error.HTTPError) -> str:
+    try:
+        raw = err.read().decode("utf-8", "replace")[:800]
+    except Exception:
+        raw = ""
+    return _upstream_message_from_text(raw)
 
 
 def upstream_open(
@@ -1087,16 +1143,25 @@ def upstream_open(
     }
     if stream:
         payload["stream"] = True
-    req = urllib.request.Request(
-        UPSTREAM_BASE + "/v1/chat/completions",
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        method="POST",
-        headers={
-            "Authorization": "Bearer " + UPSTREAM_KEY,
-            "Content-Type": "application/json",
-            "Accept": "text/event-stream" if stream else "application/json",
-        },
-    )
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    url = UPSTREAM_BASE + "/v1/chat/completions"
+    headers = {
+        "Authorization": "Bearer " + UPSTREAM_KEY,
+        "Content-Type": "application/json",
+        "Accept": "text/event-stream" if stream else "application/json",
+    }
+    sess = _get_upstream_session()
+    if sess is not None:
+        try:
+            resp = sess.post(url, data=body, headers=headers, stream=stream, timeout=(10, timeout))
+        except Exception as e:
+            raise UpstreamError("上游连接失败：%s" % str(e)[:160])
+        if resp.status_code >= 400:
+            text = resp.text
+            resp.close()
+            raise UpstreamError("上游 %s：%s" % (resp.status_code, _upstream_message_from_text(text)))
+        return resp
+    req = urllib.request.Request(url, data=body, method="POST", headers=headers)
     try:
         return urllib.request.urlopen(req, timeout=timeout)
     except urllib.error.HTTPError as e:
@@ -1117,7 +1182,7 @@ def upstream_text(
     )
     try:
         with resp:
-            raw = resp.read()
+            raw = resp.content if hasattr(resp, "content") else resp.read()
         data = json.loads(raw.decode("utf-8", "replace"))
         if usage is not None:
             u = data.get("usage") or {}
@@ -1302,7 +1367,8 @@ def chat_lock(pid: int) -> threading.Lock:
 
 def iter_sse_pieces(resp, usage: Optional[Dict[str, int]] = None) -> Iterator[str]:
     """从上游的 OpenAI 风格 SSE 流里逐个吐出正文片段。"""
-    for raw_line in resp:
+    lines = resp.iter_lines() if hasattr(resp, "iter_lines") else resp
+    for raw_line in lines:
         line = raw_line.decode("utf-8", "replace").strip()
         if not line.startswith("data:"):
             continue
@@ -1337,6 +1403,7 @@ def iter_sse_pieces(resp, usage: Optional[Dict[str, int]] = None) -> Iterator[st
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "Kuayulingyu/0.1"
+    disable_nagle_algorithm = True
 
     # ---------- response helpers ----------
 
@@ -1548,7 +1615,7 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 row = get_persona(conn, pid, int(u["id"]))
                 msgs = conn.execute(
-                    "SELECT id, role, content, created_at FROM messages WHERE persona_id = ? ORDER BY id",
+                    "SELECT id, role, content, created_at, cost_cents FROM messages WHERE persona_id = ? ORDER BY id",
                     (pid,),
                 ).fetchall()
                 return self.send_json(
@@ -1561,6 +1628,7 @@ class Handler(BaseHTTPRequestHandler):
                                 "role": x["role"],
                                 "content": x["content"],
                                 "created_at": x["created_at"],
+                                "cost_cents": x["cost_cents"],
                             }
                             for x in msgs
                         ],
@@ -1573,7 +1641,7 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 get_persona(conn, pid, int(u["id"]))
                 msgs = conn.execute(
-                    "SELECT id, role, content, created_at FROM messages WHERE persona_id = ? ORDER BY id",
+                    "SELECT id, role, content, created_at, cost_cents FROM messages WHERE persona_id = ? ORDER BY id",
                     (pid,),
                 ).fetchall()
                 return self.send_json(200, {"messages": [dict(x) for x in msgs]})
@@ -2416,8 +2484,9 @@ class Handler(BaseHTTPRequestHandler):
                     conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
                                  (charged_est - settled, uid))
                 cur = conn.execute(
-                    "INSERT INTO messages (persona_id, role, content, model, created_at) VALUES (?, 'assistant', ?, ?, ?)",
-                    (pid, content, chosen_model, now_ts()),
+                    "INSERT INTO messages (persona_id, role, content, model, created_at, cost_cents) "
+                    "VALUES (?, 'assistant', ?, ?, ?, ?)",
+                    (pid, content, chosen_model, now_ts(), settled),
                 )
                 aid = cur.lastrowid
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
