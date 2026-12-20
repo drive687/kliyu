@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ENV="${1:-staging}"
-STAGING_URL="https://staging.43.103.0.49.sslip.io"
+STAGING_URL="https://43.103.0.49"
 
 if [ -n "$(git status --porcelain)" ]; then
   echo "还有未提交的改动，先 commit："

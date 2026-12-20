@@ -220,7 +220,7 @@ kuayulingyu/
 
 ## 测试环境（staging）
 
-- 地址：**https://staging.43.103.0.49.sslip.io**（临时 sslip 域名，`X-Robots-Tag: noindex, nofollow`）。如果以后在阿里云加 `staging.kliyu.cn` 的 A 记录，可以再换成短域名。
+- 地址：**https://43.103.0.49**（直接 IP HTTPS，Let's Encrypt 的 shortlived IP 证书，`X-Robots-Tag: noindex, nofollow`）。如果以后在阿里云加 `staging.kliyu.cn` 的 A 记录，可以再换成短域名。
 - 香港目录 `/opt/kliyu-staging`，systemd **`kliyu-staging.service`**，监听 `172.31.0.1:8782`（UFW 只放行 Docker 网段）。
 - 数据库是 `/opt/kliyu-staging/data/kuayulingyu.db`（建环境时从正式 DB 备份复制）；`data/session_secret` 独立；`app.env` 从正式复制后改 `KY_PORT=8782`、`KY_DB`、`KY_SITE_URL`。
 - 分支：**`dev` → 测试环境；`main` → 正式环境**。日常改动都在 `dev`：
