@@ -19,6 +19,7 @@ import math
 import os
 import re
 import secrets
+import smtplib
 import sqlite3
 import threading
 import time
@@ -26,6 +27,9 @@ import traceback
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
+from email.header import Header
+from email.mime.text import MIMEText
+from email.utils import formataddr
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -36,9 +40,10 @@ from urllib.parse import urlparse
 HERE = Path(__file__).resolve().parent
 STATIC_DIR = HERE / "static"
 DATA_DIR = HERE / "data"
+SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.5.0-2026-12-20"
+BUILD = "0.6.0-2026-12-20"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -174,6 +179,51 @@ SESSION_DAYS = 30
 COOKIE_SECURE = os.environ.get("KY_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes")
 CHAT_PRICES_FILE = HERE / "chat_prices.json"
 ORDER_TTL_MIN = 15
+SITE_URL = os.environ.get("KY_SITE_URL") or "https://kliyu.cn"
+SMTP_HOST = os.environ.get("KY_SMTP_HOST") or os.environ.get("SMTP_HOST", "")
+SMTP_USER = os.environ.get("KY_SMTP_USER") or os.environ.get("SMTP_USER", "")
+SMTP_PASS = os.environ.get("KY_SMTP_PASS") or os.environ.get("SMTP_PASS", "")
+try:
+    SMTP_PORT = int(os.environ.get("KY_SMTP_PORT") or os.environ.get("SMTP_PORT") or "465")
+except ValueError:
+    SMTP_PORT = 465
+MAIL_FROM_NAME = "跨领域"
+VERIFY_TTL_H = 48
+RESET_TTL_MIN = 30
+
+_throttle_hits: Dict[str, list] = {}
+_throttle_lock = threading.Lock()
+
+
+def throttle_hit(key: str, limit: int, window: int) -> bool:
+    """返回 True 表示这个 key 已经超过窗口上限。内存级限流，同无限的味道。"""
+    now = time.time()
+    with _throttle_lock:
+        arr = [t for t in _throttle_hits.get(key, []) if now - t < window]
+        if len(arr) >= limit:
+            _throttle_hits[key] = arr
+            return True
+        arr.append(now)
+        _throttle_hits[key] = arr
+    return False
+
+
+def send_mail(to: str, subject: str, body: str) -> bool:
+    """用无限同一套 SMTP 发信。未配置就返回 False，不影响主流程。"""
+    if not (SMTP_HOST and SMTP_USER and SMTP_PASS):
+        return False
+    try:
+        msg = MIMEText(body, "plain", "utf-8")
+        msg["Subject"] = Header(subject, "utf-8")
+        msg["From"] = formataddr((str(Header(MAIL_FROM_NAME, "utf-8")), SMTP_USER))
+        msg["To"] = to
+        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=20) as sv:
+            sv.login(SMTP_USER, SMTP_PASS)
+            sv.sendmail(SMTP_USER, [to], msg.as_string())
+        return True
+    except Exception as e:
+        print("mail failed: %s" % str(e)[:160], flush=True)
+        return False
 
 
 def load_chat_prices() -> Dict[str, Dict[str, float]]:
@@ -355,6 +405,7 @@ def user_payload(row: sqlite3.Row) -> Dict[str, Any]:
         "email": row["email"],
         "balance_cents": int(row["balance_cents"] or 0),
         "is_admin": bool(row["is_admin"]),
+        "verified": bool(row["verified"]),
         "created_at": row["created_at"],
     }
 
@@ -435,7 +486,13 @@ CREATE TABLE IF NOT EXISTS users (
     salt TEXT NOT NULL,
     balance_cents INTEGER NOT NULL DEFAULT 0,
     is_admin INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    verified INTEGER NOT NULL DEFAULT 0,
+    verify_token TEXT NOT NULL DEFAULT '',
+    verify_expires INTEGER NOT NULL DEFAULT 0,
+    reset_token TEXT NOT NULL DEFAULT '',
+    reset_expires INTEGER NOT NULL DEFAULT 0,
+    seed_done INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS personas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -519,6 +576,21 @@ def init_db() -> None:
         if "owner_id" not in cols:
             conn.execute("ALTER TABLE personas ADD COLUMN owner_id INTEGER NOT NULL DEFAULT 0")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_personas_owner ON personas(owner_id, updated_at DESC)")
+        ucols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+        was_unverified = "verified" not in ucols
+        for col, ddl in (
+            ("verified", "ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0"),
+            ("verify_token", "ALTER TABLE users ADD COLUMN verify_token TEXT NOT NULL DEFAULT ''"),
+            ("verify_expires", "ALTER TABLE users ADD COLUMN verify_expires INTEGER NOT NULL DEFAULT 0"),
+            ("reset_token", "ALTER TABLE users ADD COLUMN reset_token TEXT NOT NULL DEFAULT ''"),
+            ("reset_expires", "ALTER TABLE users ADD COLUMN reset_expires INTEGER NOT NULL DEFAULT 0"),
+            ("seed_done", "ALTER TABLE users ADD COLUMN seed_done INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if col not in ucols:
+                conn.execute(ddl)
+        if was_unverified:
+            # 这次迁移前已存在的账号（目前只有站长）默认已验证
+            conn.execute("UPDATE users SET verified = 1")
         seed_admin(conn)
         conn.execute("PRAGMA journal_mode = WAL")
 
@@ -535,13 +607,12 @@ def seed_admin(conn: sqlite3.Connection) -> None:
     row = conn.execute("SELECT id, is_admin FROM users WHERE email = ?", (email,)).fetchone()
     if row:
         admin_id = int(row["id"])
-        if not row["is_admin"]:
-            conn.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (admin_id,))
+        conn.execute("UPDATE users SET is_admin = 1, verified = 1 WHERE id = ?", (admin_id,))
     else:
         pwhash, salt = hash_password(password)
         cur = conn.execute(
-            "INSERT INTO users(email, pwhash, salt, balance_cents, is_admin, created_at) "
-            "VALUES (?, ?, ?, 0, 1, ?)",
+            "INSERT INTO users(email, pwhash, salt, balance_cents, is_admin, created_at, verified) "
+            "VALUES (?, ?, ?, 0, 1, ?, 1)",
             (email, pwhash, salt, now_ts()),
         )
         admin_id = int(cur.lastrowid)
@@ -688,6 +759,39 @@ def list_personas(conn: sqlite3.Connection, owner_id: int) -> List[Dict[str, Any
             }
         )
     return out
+
+
+def seed_demo_personas(conn: sqlite3.Connection, owner_id: int) -> int:
+    """验证邮箱后，给新玩家复制 6 个 Gemini 示例角色（只复制角色卡，不复制别人的对话）。"""
+    if conn.execute("SELECT 1 FROM personas WHERE owner_id = ? LIMIT 1", (owner_id,)).fetchone():
+        return 0
+    made = 0
+    ts = now_ts()
+    for fp in sorted(SAMPLES_DIR.glob("gemini-*.json")):
+        try:
+            data = json.loads(fp.read_text(encoding="utf-8"))
+            card = normalize_card(data.get("card") or {})
+            name = clean_text(card.get("name"), 60)
+            if not name:
+                continue
+            source_text = clean_text(data.get("source_text"), MAX_SOURCE_CHARS)
+            cur = conn.execute(
+                "INSERT INTO personas(owner_id, name, card, source_text, chat_model, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (owner_id, name, json.dumps(card, ensure_ascii=False), source_text, CHAT_MODEL, ts, ts),
+            )
+            pid = int(cur.lastrowid)
+            greeting = clean_text(card.get("greeting"), 800)
+            if greeting:
+                conn.execute(
+                    "INSERT INTO messages(persona_id, role, content, model, created_at) "
+                    "VALUES (?, 'assistant', ?, 'greeting', ?)",
+                    (pid, greeting, ts),
+                )
+            made += 1
+        except Exception:
+            traceback.print_exc()
+    return made
 
 
 # ---------------------------------------------------------------------------
@@ -1212,6 +1316,12 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(401, "请先登录。")
         return u
 
+    def require_verified(self) -> sqlite3.Row:
+        u = self.require_user()
+        if not u["verified"]:
+            raise ApiError(403, "请先验证邮箱：去邮箱点验证链接，或在验证页点重新发送。")
+        return u
+
     # ---------- dispatch ----------
 
     def do_GET(self) -> None:
@@ -1350,6 +1460,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_login()
         if path == "/api/logout":
             return self.api_logout()
+        if path == "/api/verify":
+            return self.api_verify_email()
+        if path == "/api/resend-verify":
+            return self.api_resend_verify()
+        if path == "/api/forgot":
+            return self.api_forgot_password()
+        if path == "/api/reset":
+            return self.api_reset_password()
         if path == "/api/orders":
             return self.api_order_create()
         if path == "/api/orders/mark-paid":
@@ -1400,18 +1518,30 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "密码至少 8 位。")
         if not body.get("age_ok"):
             raise ApiError(400, "请勾选确认你已满 18 岁。")
+        vtoken = secrets.token_urlsafe(32)
+        vexp = now_ts() + VERIFY_TTL_H * 3600
         with _db_lock, db() as conn:
             if conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
                 raise ApiError(409, "这个邮箱已经注册过了，直接登录吧。")
             pwhash, salt = hash_password(password)
             cur = conn.execute(
-                "INSERT INTO users(email, pwhash, salt, balance_cents, is_admin, created_at) "
-                "VALUES (?, ?, ?, 0, 0, ?)",
-                (email, pwhash, salt, now_ts()),
+                "INSERT INTO users(email, pwhash, salt, balance_cents, is_admin, created_at, "
+                "verified, verify_token, verify_expires, seed_done) "
+                "VALUES (?, ?, ?, 0, 0, ?, 0, ?, ?, 0)",
+                (email, pwhash, salt, now_ts(), vtoken, vexp),
             )
             uid = int(cur.lastrowid)
             row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
-        return self.send_json(200, {"ok": True, "user": user_payload(row)},
+        link = "%s/#/verify?token=%s" % (SITE_URL.rstrip("/"), vtoken)
+        body_text = (
+            "你好，\n\n欢迎来到跨领域。\n\n"
+            "点下面的链接验证邮箱（48 小时内有效）：\n%s\n\n"
+            "验证完成后会送你 6 个示例角色。\n"
+            "如果不是你注册的，忽略这封邮件即可。\n" % link
+        )
+        mailed = send_mail(email, "【跨领域】请验证你的邮箱", body_text)
+        return self.send_json(200, {"ok": True, "user": user_payload(row),
+                                    "mail_sent": mailed},
                               [session_cookie_header(uid)])
 
     def api_login(self) -> None:
@@ -1430,6 +1560,103 @@ class Handler(BaseHTTPRequestHandler):
     def api_logout(self) -> None:
         return self.send_json(200, {"ok": True}, [clear_cookie_header()])
 
+    def api_verify_email(self) -> None:
+        body = self.read_json()
+        token = str(body.get("token") or "").strip()
+        if not token:
+            raise ApiError(400, "缺少验证 token。")
+        seeded = 0
+        with _db_lock, db() as conn:
+            u = conn.execute("SELECT * FROM users WHERE verify_token = ?", (token,)).fetchone()
+            if not u:
+                raise ApiError(400, "链接无效或已使用。")
+            if not u["verified"]:
+                if int(u["verify_expires"] or 0) < now_ts():
+                    raise ApiError(400, "验证链接过期了，请重新发送验证邮件。")
+                conn.execute(
+                    "UPDATE users SET verified = 1, verify_token = '', verify_expires = 0 WHERE id = ?",
+                    (u["id"],),
+                )
+                if not u["seed_done"]:
+                    seeded = seed_demo_personas(conn, int(u["id"]))
+                    conn.execute("UPDATE users SET seed_done = 1 WHERE id = ?", (u["id"],))
+            fresh = conn.execute("SELECT * FROM users WHERE id = ?", (u["id"],)).fetchone()
+        return self.send_json(200, {
+            "ok": True, "user": user_payload(fresh), "seeded": seeded,
+        }, [session_cookie_header(int(fresh["id"]))])
+
+    def api_resend_verify(self) -> None:
+        body = self.read_json()
+        email = clean_text(body.get("email"), 200).lower()
+        if not email:
+            raise ApiError(400, "请填写邮箱。")
+        if throttle_hit("verify:" + email, 3, 900):
+            raise ApiError(429, "刚发过，15 分钟后再试。")
+        token = secrets.token_urlsafe(32)
+        exp = now_ts() + VERIFY_TTL_H * 3600
+        with _db_lock, db() as conn:
+            u = conn.execute("SELECT id, verified FROM users WHERE email = ?", (email,)).fetchone()
+            if u and not u["verified"]:
+                conn.execute("UPDATE users SET verify_token = ?, verify_expires = ? WHERE id = ?",
+                             (token, exp, u["id"]))
+        mailed = False
+        if u and not u["verified"]:
+            link = "%s/#/verify?token=%s" % (SITE_URL.rstrip("/"), token)
+            body_text = (
+                "你好，\n\n这是重新发送的邮箱验证链接（48 小时内有效）：\n%s\n\n"
+                "验证完成后会送你 6 个示例角色。\n" % link
+            )
+            mailed = send_mail(email, "【跨领域】请验证你的邮箱", body_text)
+        return self.send_json(200, {"ok": True, "mail_sent": mailed})
+
+    def api_forgot_password(self) -> None:
+        body = self.read_json()
+        email = clean_text(body.get("email"), 200).lower()
+        if not email:
+            raise ApiError(400, "请填写邮箱。")
+        ip = self.client_address[0]
+        if throttle_hit("forgot:" + email, 3, 600) or throttle_hit("forgot-ip:" + ip, 20, 3600):
+            raise ApiError(429, "请求太频繁，稍后再试。")
+        token = secrets.token_urlsafe(32)
+        exp = now_ts() + RESET_TTL_MIN * 60
+        with _db_lock, db() as conn:
+            u = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+            if u:
+                conn.execute("UPDATE users SET reset_token = ?, reset_expires = ? WHERE id = ?",
+                             (token, exp, u["id"]))
+        if u:
+            link = "%s/#/reset?token=%s" % (SITE_URL.rstrip("/"), token)
+            body_text = (
+                "你好，\n\n有人正在重置跨领域的登录密码。\n\n"
+                "请打开下面的链接设置新密码（30 分钟内有效）：\n%s\n\n"
+                "如果不是你本人操作，忽略这封邮件即可。\n" % link
+            )
+            if not send_mail(email, "【跨领域】重置密码", body_text):
+                print("forgot: 邮件发送失败", email, flush=True)
+        # 无论邮箱是否存在都返回成功，避免探测账号
+        return self.send_json(200, {"ok": True})
+
+    def api_reset_password(self) -> None:
+        body = self.read_json()
+        token = str(body.get("token") or "").strip()
+        password = str(body.get("password") or "")
+        if len(password) < 8:
+            raise ApiError(400, "密码至少 8 位。")
+        if not token:
+            raise ApiError(400, "链接无效。")
+        with _db_lock, db() as conn:
+            u = conn.execute("SELECT id, reset_expires FROM users WHERE reset_token = ?", (token,)).fetchone()
+            if not u or int(u["reset_expires"] or 0) < now_ts():
+                raise ApiError(400, "链接已过期，请重新申请。")
+            pwhash, salt = hash_password(password)
+            conn.execute(
+                "UPDATE users SET pwhash = ?, salt = ?, reset_token = '', reset_expires = 0 WHERE id = ?",
+                (pwhash, salt, u["id"]),
+            )
+            fresh = conn.execute("SELECT * FROM users WHERE id = ?", (u["id"],)).fetchone()
+        return self.send_json(200, {"ok": True, "user": user_payload(fresh)},
+                              [session_cookie_header(int(fresh["id"]))])
+
     def api_qr_info(self) -> None:
         return self.send_json(200, {
             "has_alipay": (STATIC_DIR / "payqr.png").is_file(),
@@ -1439,7 +1666,7 @@ class Handler(BaseHTTPRequestHandler):
         })
 
     def api_order_create(self) -> None:
-        u = self.require_user()
+        u = self.require_verified()
         body = self.read_json()
         try:
             amt = int(body.get("amount_cents") or 0)
@@ -1501,7 +1728,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, {"ok": True, "paid_at": now, "ttl_hours": 24})
 
     def api_redeem(self) -> None:
-        u = self.require_user()
+        u = self.require_verified()
         body = self.read_json()
         code = str(body.get("code") or "").strip().upper().replace(" ", "")
         if not code:
@@ -1622,7 +1849,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- persona APIs ----------
 
     def api_parse(self) -> None:
-        u = self.require_user()
+        u = self.require_verified()
         body = self.read_json()
         text = clean_text(body.get("text"))
         if len(text) < 10:
@@ -1742,7 +1969,7 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def api_create(self) -> None:
-        u = self.require_user()
+        u = self.require_verified()
         body = self.read_json()
         name = clean_text(body.get("name"), 60)
         if not name:
@@ -1772,7 +1999,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(201, {"persona": persona_payload(row), "id": pid})
 
     def api_patch_persona(self, pid: int) -> None:
-        u = self.require_user()
+        u = self.require_verified()
         body = self.read_json()
         if "chat_model" not in body:
             raise ApiError(400, "这里只能改聊天模型。")
@@ -1791,7 +2018,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- chat SSE ----------
 
     def api_chat(self, pid: int) -> None:
-        u = self.require_user()
+        u = self.require_verified()
         uid = int(u["id"])
         body = self.read_json()
         text = clean_text(body.get("message"), MAX_MESSAGE_CHARS + 100)[:MAX_MESSAGE_CHARS]

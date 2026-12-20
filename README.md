@@ -37,8 +37,8 @@ Gemini 用的不是最强的 Gemini 4 Neon；选 Carbon 是因为实测快（约
 
 ## 账号 / 钱包 / 计费（2026-12-20）
 
-- `users` + HMAC 签名的 `ky_session` cookie（30 天，HttpOnly，SameSite=Lax）；密码 PBKDF2-SHA256。邮箱只是登录名，不验邮箱。
-- 每个角色有 `owner_id`，所有角色 / 消息接口都按当前登录用户过滤。迁移时 `owner_id=0` 的旧 7 个角色归站长；新用户注册后是空列表。站长用 `KY_ADMIN_EMAIL` / `KY_ADMIN_PASSWORD` 在 `init_db()` 里建（已有账号不重置密码）。
+- `users` + HMAC 签名的 `ky_session` cookie（30 天，HttpOnly，SameSite=Lax）；密码 PBKDF2-SHA256。邮箱作登录名；注册后发验证链接（48 小时）。
+- 每个角色有 `owner_id`，所有角色 / 消息接口都按当前登录用户过滤。迁移时 `owner_id=0` 的旧 7 个角色归站长；新用户注册时是空列表，**验证邮箱后自动复制 6 个 Gemini 示例角色**（只复制角色卡和开场白，不复制任何人的对话）。站长用 `KY_ADMIN_EMAIL` / `KY_ADMIN_PASSWORD` 在 `init_db()` 里建（已有账号不重置密码）。
 - 充值：沿用无限支付宝二维码 `static/payqr.png` + 站长微信 `static/wxqr.png`。跨领域订单 ID 是 `KY-…`，独立 `orders` / `codes` / `ledger` 表，不和无限串账。
   - 金额 ¥1–¥5000；`pay_cents` 自动加 1–99 分尾数区分订单，不是手续费，全额到账。
   - 未标记付款 15 分钟失效；点了「我已付款」后 24 小时等站长审核。站长页面 `/admin` 可以「通过 / 拒绝」；通过后余额 = `pay_cents`（含尾数）。
@@ -46,12 +46,14 @@ Gemini 用的不是最强的 Gemini 4 Neon；选 Carbon 是因为实测快（约
 - 计价：`chat_prices.json` 是 2026-12-20 与无限同价的快照（输入/输出，分 / 百万 token），`/api/pricing` 可读。公式和无限一致：
   `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。
 - 管理员首页/充值页/我的：`#/admin`、`#/recharge`、`#/me`、`#/login`；`GET /api/me`, `/api/pricing`, `/api/orders`, `/api/ledger`；`POST /api/orders`, `/api/orders/mark-paid`, `/api/redeem`, `/api/admin/codes`, `/api/admin/order-review`。
+- 邮箱验证 / 找回密码：`POST /api/verify`（token 来自邮件）、`/api/resend-verify`、`/api/forgot`、`/api/reset`；页面 `#/verify`、`#/forgot`、`#/reset`。验证前不能新建/聊天/充值（403），验证后送 6 个示例角色。重置 token 30 分钟有效；忘记密码页无论邮箱是否存在都统一返回成功。
+- 邮件走和无限同一套 SMTP（`KY_SMTP_HOST/PORT/USER/PASS` 从无限 env 复制），发件显示「跨领域」、主题带【跨领域】。本地 `KY_SITE_URL` 用本机地址，服务器是 `https://kliyu.cn`。
 - 服务器 `/opt/kliyu/app.env` 里设置 `KY_ADMIN_EMAIL`、`KY_ADMIN_PASSWORD`、`KY_COOKIE_SECURE=1`。本地开发可以放 `.env`（不进仓库）。
 
 ## 现在能做什么
 
 - **18+ 门**（原型阶段是自述年龄，不是实名核验）
-- **独立账号**：邮箱 + 密码注册 / 登录（不验邮箱，只作登录名）；账号、角色、对话和余额都与无限分开
+- **独立账号**：邮箱 + 密码注册 / 登录；注册后验证邮箱 + 自动得到 6 个示例角色；账号、角色、对话和余额都与无限分开
 - **钱包 / 充值**：充值页、支付宝扫码（复用无限收款码）、微信加站长、KY- 开头的独立订单、兑换码、站长审核
 - **按量计费**：和无限同价，按模型输入 / 输出 token 扣费；聊天、角色整理和创意补全都扣；每次调用最低 1 分
 - **首页 / 我的角色**：角色卡片列表
@@ -66,7 +68,7 @@ Gemini 用的不是最强的 Gemini 4 Neon；选 Carbon 是因为实测快（约
 
 - 没有长记忆。只有最近的历史对话（约 6000 token 预算），没有摘要和记忆表。
 - **成人向模型路由没有接**。现在走的是通用向模型（GPT / Claude / Gemini / DeepSeek）；所有卡片标记为 `general`。
-- 没有内容审核、邮箱验证、找回密码；没有做上线备案和实名。
+- 没有内容审核；没有做上线备案和实名。
 - 只能上传文本；`.docx / .pdf / PNG 角色卡` 还没做。
 - 角色卡可以看，不能改；改的话需要重建或以后补编辑。
 - 没有多对话分支、重新生成、重新编辑消息、停止生成。

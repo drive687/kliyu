@@ -22,6 +22,7 @@
     modelsPromise: null,
     chat: null,
     user: null,
+    verifyMailSent: null,
     renderSeq: 0
   };
 
@@ -1060,6 +1061,7 @@
               '<input id="auth-password" type="password" autocomplete="' +
                 (isReg ? "new-password" : "current-password") +
                 '" placeholder="至少 8 位" maxlength="200"></div>' +
+            (isReg ? "" : '<p class="auth-forgot"><a href="#/forgot">忘记密码？</a></p>') +
             (isReg ? '<div class="field"><label for="auth-password2">再输一次密码</label>' +
               '<input id="auth-password2" type="password" autocomplete="new-password" maxlength="200"></div>' : "") +
             (isReg ? '<label class="checkbox-line"><input id="auth-age" type="checkbox"> ' +
@@ -1094,8 +1096,9 @@
         body: JSON.stringify(payload)
       }).then(function (data) {
         state.user = data.user;
+        state.verifyMailSent = isReg ? !!data.mail_sent : null;
         showToast(isReg ? "账号建好了。" : "欢迎回来。");
-        location.hash = "#/";
+        location.hash = data.user.verified ? "#/" : "#/verify";
       }).catch(function (err) {
         showToast(err.message || "没成功，再试一次。", 4600);
         btn.disabled = false;
@@ -1466,14 +1469,186 @@
     });
   }
 
+  function parseHash(raw) {
+    var hash = raw || "#/";
+    var query = {};
+    var i = hash.indexOf("?");
+    if (i >= 0) {
+      hash.slice(i + 1).split("&").forEach(function (pair) {
+        if (!pair) return;
+        var pos = pair.indexOf("=");
+        var key = pos >= 0 ? pair.slice(0, pos) : pair;
+        var value = pos >= 0 ? pair.slice(pos + 1) : "";
+        try {
+          query[decodeURIComponent(key.replace(/\+/g, " "))] = decodeURIComponent(value.replace(/\+/g, " "));
+        } catch (e) {}
+      });
+      hash = hash.slice(0, i);
+    }
+    return { path: hash, query: query };
+  }
+
+  function renderVerify(token) {
+    ++state.renderSeq;
+    state.chat = null;
+    if (state.user && state.user.verified) { location.hash = "#/"; return; }
+    if (token) {
+      app.innerHTML = '<div class="loading">正在验证邮箱……</div>';
+      api("/api/verify", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: token })
+      }).then(function (data) {
+        state.user = data.user;
+        if (data.seeded) {
+          showToast("邮箱验证成功，已加入 " + data.seeded + " 个示例角色。", 5200);
+        } else {
+          showToast("邮箱验证成功。");
+        }
+        location.hash = "#/";
+      }).catch(function (err) {
+        app.innerHTML = '<div class="page auth-page">' + topbarHTML() +
+          '<main class="auth-main"><section class="auth-card">' +
+            '<p class="eyebrow">邮箱验证</p>' +
+            "<h1>这个链接没能用上。</h1>" +
+            '<p class="lede">' + esc(err.message || "链接无效或已使用。") + "</p>" +
+            '<p class="auth-alt"><a href="#/login">去登录</a></p>' +
+          "</section></main></div>";
+      });
+      return;
+    }
+    if (!state.user) { location.hash = "#/login"; return; }
+    var mailNote = state.verifyMailSent === false
+      ? '<p class="auth-warn">刚才的验证邮件没发出去。可以点下面重新发送。</p>'
+      : (state.verifyMailSent === true ? '<p class="muted small">验证邮件已发出，去收件箱看看，也看一下垃圾箱。</p>' : "");
+    state.verifyMailSent = null;
+    app.innerHTML = '<div class="page auth-page">' + topbarHTML() +
+      '<main class="auth-main"><section class="auth-card">' +
+        '<p class="eyebrow">还差一步</p>' +
+        "<h1>去邮箱里点一下那条链接。</h1>" +
+        '<p class="lede">验证邮件发到了 <strong>' + esc(state.user.email) + "</strong>，48 小时内有效。" +
+          "验证后会送你 6 个示例角色。</p>" +
+        mailNote +
+        '<button type="button" class="btn btn-ink auth-submit" id="verify-resend">重新发送验证邮件</button>' +
+        '<button type="button" class="btn btn-ghost auth-submit" id="verify-logout" style="margin-top:10px">退出登录</button>' +
+        '<p class="auth-alt"><a href="#/login">用另一个账号登录</a></p>' +
+      "</section></main></div>";
+    $("#verify-resend").addEventListener("click", function () {
+      var btn = this;
+      btn.disabled = true;
+      api("/api/resend-verify", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: state.user.email })
+      }).then(function (d) {
+        btn.disabled = false;
+        showToast(d.mail_sent ? "验证邮件已重发。" : "邮件没发出去，稍后再试。", 4200);
+      }).catch(function (err) {
+        btn.disabled = false;
+        showToast(err.message || "发送失败。", 4200);
+      });
+    });
+    $("#verify-logout").addEventListener("click", function () {
+      api("/api/logout", { method: "POST" }).then(function () {
+        state.user = null;
+        location.hash = "#/login";
+      }).catch(function () {});
+    });
+  }
+
+  function renderForgot() {
+    ++state.renderSeq;
+    state.chat = null;
+    app.innerHTML = '<div class="page auth-page">' + topbarHTML() +
+      '<main class="auth-main"><section class="auth-card">' +
+        '<p class="eyebrow">找回密码</p>' +
+        "<h1>把密码找回来。</h1>" +
+        '<p class="lede">填注册时的邮箱，我们会发一封 30 分钟内有效的重置链接。</p>' +
+        '<form id="forgot-form" class="auth-form" novalidate>' +
+          '<div class="field"><label for="forgot-email">邮箱</label>' +
+            '<input id="forgot-email" type="email" autocomplete="email" placeholder="name@example.com" maxlength="200"></div>' +
+          '<button type="submit" class="btn btn-ink auth-submit" id="forgot-submit">发送重置邮件</button>' +
+        "</form>" +
+        '<p class="auth-alt" id="forgot-msg"></p>' +
+        '<p class="auth-alt"><a href="#/login">← 回登录</a></p>' +
+      "</section></main></div>";
+    $("#forgot-form").addEventListener("submit", function (event) {
+      event.preventDefault();
+      var email = $("#forgot-email").value.trim();
+      if (!email) { showToast("请填邮箱。"); return; }
+      var btn = $("#forgot-submit");
+      btn.disabled = true;
+      api("/api/forgot", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email })
+      }).then(function () {
+        btn.disabled = false;
+        $("#forgot-msg").textContent = "如果这个邮箱注册过，重置邮件几分钟内会到。记得看垃圾箱。";
+        showToast("重置邮件已请求。");
+      }).catch(function (err) {
+        btn.disabled = false;
+        showToast(err.message || "请求失败。", 4200);
+      });
+    });
+  }
+
+  function renderReset(token) {
+    ++state.renderSeq;
+    state.chat = null;
+    if (!token) {
+      app.innerHTML = errorPageHTML("重置链接不完整，请回登录页重新申请。");
+      return;
+    }
+    app.innerHTML = '<div class="page auth-page">' + topbarHTML() +
+      '<main class="auth-main"><section class="auth-card">' +
+        '<p class="eyebrow">重置密码</p>' +
+        "<h1>设一个新密码。</h1>" +
+        '<p class="lede">至少 8 位。成功后会用这个账号直接登录。</p>' +
+        '<form id="reset-form" class="auth-form" novalidate>' +
+          '<div class="field"><label for="reset-password">新密码</label>' +
+            '<input id="reset-password" type="password" autocomplete="new-password" maxlength="200"></div>' +
+          '<div class="field"><label for="reset-password2">再输一次新密码</label>' +
+            '<input id="reset-password2" type="password" autocomplete="new-password" maxlength="200"></div>' +
+          '<button type="submit" class="btn btn-ink auth-submit" id="reset-submit">改好，进入</button>' +
+        "</form>" +
+        '<p class="auth-alt"><a href="#/login">← 回登录</a></p>' +
+      "</section></main></div>";
+    $("#reset-form").addEventListener("submit", function (event) {
+      event.preventDefault();
+      var pw = $("#reset-password").value;
+      if (pw.length < 8) { showToast("密码至少 8 位。"); return; }
+      if (pw !== $("#reset-password2").value) { showToast("两次密码不一样。"); return; }
+      var btn = $("#reset-submit");
+      btn.disabled = true;
+      api("/api/reset", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: token, password: pw })
+      }).then(function (data) {
+        state.user = data.user;
+        showToast("密码改好了。");
+        location.hash = data.user.verified ? "#/" : "#/verify";
+      }).catch(function (err) {
+        btn.disabled = false;
+        showToast(err.message || "重置失败，再申请一次。", 5000);
+      });
+    });
+  }
+
   function route() {
-    var hash = location.hash || "#/";
+    var parsed = parseHash(location.hash || "#/");
+    var hash = parsed.path;
+    if (hash === "#/verify") { renderVerify(parsed.query.token || ""); return; }
+    if (hash === "#/reset") { renderReset(parsed.query.token || ""); return; }
+    if (hash === "#/forgot") { renderForgot(); return; }
     if (hash === "#/login" || hash === "#/login/register") {
-      if (state.user) { location.hash = "#/"; return; }
+      if (state.user) {
+        if (!state.user.verified) { location.hash = "#/verify"; return; }
+        location.hash = "#/";
+        return;
+      }
       renderLogin(hash === "#/login/register" ? "register" : "login");
       return;
     }
     if (!state.user) { location.hash = "#/login"; return; }
+    if (!state.user.verified) { location.hash = "#/verify"; return; }
     if (hash === "#/" || hash === "#") { renderHome(); return; }
     if (hash === "#/new") { renderNew(); return; }
     if (hash === "#/recharge") { renderRecharge(); return; }
