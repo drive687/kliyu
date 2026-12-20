@@ -68,6 +68,15 @@
     return type === "story" ? "剧情型" : "陪伴型";
   }
 
+  var TYPE_DESC = {
+    story: "有场景、有剧情的角色扮演，TA 会带着自己的立场把故事往前推。",
+    companion: "日常关系里的对话与陪伴，像身边那个会记得你的人。"
+  };
+
+  function typeDesc(type) {
+    return TYPE_DESC[type === "story" ? "story" : "companion"];
+  }
+
   function prettyModel(id) {
     var s = String(id || "");
     if (/claude/i.test(s)) return "Claude";
@@ -221,9 +230,27 @@
     "</div>";
   }
 
-  function homeHTML(personas) {
+  function typeRosterHTML(type, personas) {
+    var label = typeLabel(type);
     var cards = personas.map(personaCardHTML).join("");
+    return '<section class="roster-group roster-group-' + type + '" aria-labelledby="roster-' + type + '">' +
+      '<div class="roster-group-head">' +
+        '<div class="roster-group-title">' +
+          '<h3 id="roster-' + type + '">' + label + "</h3>" +
+          '<span class="count">' + personas.length + " 位</span>" +
+        "</div>" +
+        '<p class="type-desc">' + esc(typeDesc(type)) + "</p>" +
+      "</div>" +
+      (personas.length
+        ? '<div class="persona-grid">' + cards + "</div>"
+        : '<div class="roster-empty"><span>还没有' + label + '角色。</span><a class="text-link" href="#/new">去新建 →</a></div>') +
+    "</section>";
+  }
+
+  function homeHTML(personas) {
     var count = personas.length ? personas.length + " 位" : "";
+    var story = personas.filter(function (p) { return p.type === "story"; });
+    var companion = personas.filter(function (p) { return p.type !== "story"; });
     return '<div class="page home">' +
       topbarHTML() +
       '<main class="home-main">' +
@@ -249,7 +276,8 @@
             '<h2 id="roster-title">你的角色</h2>' +
             '<span class="count">' + esc(count) + "</span>" +
           "</div>" +
-          (personas.length ? '<div class="persona-grid">' + cards + "</div>" : emptyRosterHTML()) +
+          typeRosterHTML("story", story) +
+          typeRosterHTML("companion", companion) +
         "</section>" +
       "</main>" +
       '<footer class="foot">' +
@@ -479,8 +507,8 @@
           '<div class="field">' +
             '<p class="field-label" id="type-label">类型</p>' +
             '<div class="type-options" role="radiogroup" aria-labelledby="type-label">' +
-              option("companion", "陪伴", "日常关系里的说话") +
-              option("story", "剧情", "有场景、有故事的扮演") +
+              option("companion", "陪伴型", typeDesc("companion")) +
+              option("story", "剧情型", typeDesc("story")) +
             "</div>" +
           "</div>" +
           fieldHTML({ id: "f-relation", label: "与你的关系", value: card.relation || "", placeholder: "例如：住在同一条街的旧识" }) +
