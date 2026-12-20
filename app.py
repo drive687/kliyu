@@ -46,7 +46,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.7.7-2026-12-20"
+BUILD = "0.7.8-2026-12-20"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -1517,9 +1517,12 @@ class Handler(BaseHTTPRequestHandler):
             u = self.current_user()
             return self.send_json(200, {"user": user_payload(u) if u else None})
         if path == "/api/pricing":
+            shown_prices = {
+                k: v for k, v in load_chat_prices().items() if k not in DISABLED_CHAT_MODELS
+            }
             return self.send_json(200, {
                 "unit": "百万 token", "currency": "CNY",
-                "chat": load_chat_prices(),
+                "chat": shown_prices,
                 "note": "按模型用量计费。每次调用最低 1 分。",
             })
         if path == "/api/qr":
