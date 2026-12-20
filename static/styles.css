@@ -614,6 +614,13 @@ textarea {
   font-size: 12.5px;
 }
 
+.foot-link,
+.privacy-link {
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* ---------- 新建角色 ---------- */
 
 .new-main {
@@ -1742,6 +1749,21 @@ textarea {
   font-size: clamp(32px, 5vw, 42px);
   font-weight: 500;
   line-height: 1.2;
+}
+
+.privacy-card h2 {
+  margin: 24px 0 8px;
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.privacy-card p:not(.eyebrow):not(.lede):not(.auth-alt) {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.8;
 }
 
 .auth-card .lede {

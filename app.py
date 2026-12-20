@@ -51,13 +51,15 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.8.0-2026-12-21"
+BUILD = "0.9.0-2026-12-21"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
     or "https://api.zhankaiai.cn"
 ).rstrip("/")
 UPSTREAM_KEY = os.environ.get("KY_ZL_KEY") or os.environ.get("ZL_KEY") or ""
+DEEPSEEK_BASE = (os.environ.get("KY_DEEPSEEK_BASE") or "https://api.deepseek.com").rstrip("/")
+DEEPSEEK_KEY = os.environ.get("KY_DEEPSEEK_KEY") or os.environ.get("DEEPSEEK_API_KEY") or ""
 
 # 角色分工：Claude 整理 · Gemini 创意补全 · GPT 聊天 · DeepSeek 备选
 # 任何主模型打不开 / 空回复时，按主模型 → DeepSeek 的顺序自动兜底。
@@ -1133,8 +1135,14 @@ def upstream_open(
     stream: bool = False,
     timeout: int = 240,
 ):
-    if not UPSTREAM_KEY:
-        raise UpstreamError("未配置上游 key（KY_ZL_KEY / ZL_KEY）。")
+    if str(model).lower().startswith("deepseek"):
+        upstream_base, upstream_key = DEEPSEEK_BASE, DEEPSEEK_KEY
+        if not upstream_key:
+            raise UpstreamError("未配置 DeepSeek 官方 key（KY_DEEPSEEK_KEY）。")
+    else:
+        upstream_base, upstream_key = UPSTREAM_BASE, UPSTREAM_KEY
+        if not upstream_key:
+            raise UpstreamError("未配置上游 key（KY_ZL_KEY / ZL_KEY）。")
     payload: Dict[str, Any] = {
         "model": model,
         "messages": messages,
@@ -1144,9 +1152,9 @@ def upstream_open(
     if stream:
         payload["stream"] = True
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    url = UPSTREAM_BASE + "/v1/chat/completions"
+    url = upstream_base + "/v1/chat/completions"
     headers = {
-        "Authorization": "Bearer " + UPSTREAM_KEY,
+        "Authorization": "Bearer " + upstream_key,
         "Content-Type": "application/json",
         "Accept": "text/event-stream" if stream else "application/json",
     }
@@ -1578,6 +1586,7 @@ class Handler(BaseHTTPRequestHandler):
                     "backup_model": BACKUP_MODEL,
                     "roles": model_roles(),
                     "upstream_configured": bool(UPSTREAM_KEY),
+                    "deepseek_official_configured": bool(DEEPSEEK_KEY),
                 },
             )
         if path == "/api/me":
@@ -2141,7 +2150,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "再多写几句设定，AI 才整理得出来。")
         if len(text) > MAX_SOURCE_CHARS:
             raise ApiError(400, "设定文本太长了（最多 %d 字）。" % MAX_SOURCE_CHARS)
-        if not UPSTREAM_KEY:
+        if not UPSTREAM_KEY and not DEEPSEEK_KEY:
             raise ApiError(500, "服务器还没有配置上游 key。")
         uid = int(u["id"])
         parse_est = token_cost_cents(
@@ -2309,7 +2318,7 @@ class Handler(BaseHTTPRequestHandler):
         text = clean_text(body.get("message"), MAX_MESSAGE_CHARS + 100)[:MAX_MESSAGE_CHARS]
         if not text:
             raise ApiError(400, "先说点什么吧。")
-        if not UPSTREAM_KEY:
+        if not UPSTREAM_KEY and not DEEPSEEK_KEY:
             raise ApiError(500, "服务器还没有配置上游 key。")
         if int(u["balance_cents"] or 0) < 1:
             raise ApiError(402, "余额不足，请先充值。")
@@ -2524,6 +2533,7 @@ def main() -> None:
         BACKUP_MODEL,
     ), flush=True)
     print("upstream=%s key=%s" % (UPSTREAM_BASE, "ok" if UPSTREAM_KEY else "MISSING"), flush=True)
+    print("deepseek_official=%s key=%s" % (DEEPSEEK_BASE, "ok" if DEEPSEEK_KEY else "MISSING"), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

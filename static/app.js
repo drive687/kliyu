@@ -299,7 +299,7 @@
       "</main>" +
       '<footer class="foot">' +
         "<span>跨领域 · 第一步原型</span>" +
-        "<span>角色由 AI 扮演 · 对话保存在你的账号里</span>" +
+        '<span>角色由 AI 扮演 · 对话保存在你的账号里 · <a class="foot-link" href="#/privacy">隐私说明</a></span>' +
       "</footer>" +
     "</div>";
   }
@@ -1234,7 +1234,8 @@
         '<div class="me-grid">' +
           '<section class="wallet-card"><p class="eyebrow">账号</p>' +
             '<h2 class="me-email">' + esc(u.email) + "</h2>" +
-            '<p class="muted">注册于 ' + esc(timeText(u.created_at)) + "。账号独立，不与别的站点共用。</p></section>" +
+            '<p class="muted">注册于 ' + esc(timeText(u.created_at)) + "。账号独立，不与别的站点共用。" +
+              ' <a class="privacy-link" href="#/privacy">隐私说明</a></p></section>' +
           '<section class="wallet-card"><p class="eyebrow">钱包</p>' +
             '<div class="wallet-balance">' + esc(money(u.balance_cents)) + "</div>" +
             '<div class="wallet-actions"><a class="btn btn-ink" href="#/recharge">充值 / 兑换码</a></div></section>' +
@@ -1703,6 +1704,26 @@
     });
   }
 
+  function renderPrivacy() {
+    ++state.renderSeq;
+    state.chat = null;
+    app.innerHTML = '<div class="page auth-page">' + topbarHTML() +
+      '<main class="auth-main"><section class="auth-card privacy-card">' +
+        '<p class="eyebrow">隐私说明</p>' +
+        "<h1>你的对话，只属于你。</h1>" +
+        '<p class="lede">角色、设定和聊天记录，默认只有你自己能看到。</p>' +
+        "<h2>谁能看</h2>" +
+        "<p>角色和聊天记录都按登录账号做归属校验：别人拿着链接也打不开。站长后台只有充值订单和兑换码审核，没有查看玩家角色或对话的入口。</p>" +
+        "<h2>我们怎么记</h2>" +
+        "<p>服务器访问日志只记录请求路径和状态码，不写对话正文；计费只记录 token 用量和金额，不记录聊天内容。拥有服务器最高权限的人理论上能直接接触数据库文件，但这不是后台功能，只能在下面的例外情况下按最小必要范围调取。</p>" +
+        "<h2>例外</h2>" +
+        "<p>只有收到有权机关依法出具的正式协查要求，或发生严重危及玩家生命安全的重大事件、相关有权人员正式找到站长时，才会按法律要求和最小必要范围调取必要记录。</p>" +
+        "<h2>你的控制</h2>" +
+        "<p>你可以随时删除自己的角色和全部对话，也可以退出登录。邮箱用于登录、验证和找回密码。聊天内容会发送给所选的模型供应商来生成回复，对方的留存规则以其服务条款为准。</p>" +
+        '<p class="auth-alt"><a href="#/">回跨领域</a></p>' +
+      "</section></main></div>";
+  }
+
   function parseHash(raw) {
     var hash = raw || "#/";
     var query = {};
@@ -1902,6 +1923,7 @@
     if (hash === "#/reset") { renderReset(parsed.query.token || ""); return; }
     if (hash === "#/forgot") { renderForgot(); return; }
     if (hash === "#/install") { renderInstall(); return; }
+    if (hash === "#/privacy") { renderPrivacy(); return; }
     if (hash === "#/login" || hash === "#/login/register") {
       if (state.user) {
         if (!state.user.verified) { location.hash = "#/verify"; return; }
