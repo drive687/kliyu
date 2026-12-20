@@ -1122,7 +1122,7 @@
         '<div class="me-grid">' +
           '<section class="wallet-card"><p class="eyebrow">账号</p>' +
             '<h2 class="me-email">' + esc(u.email) + "</h2>" +
-            '<p class="muted">注册于 ' + esc(timeText(u.created_at)) + "。账号和无限不共用。</p></section>" +
+            '<p class="muted">注册于 ' + esc(timeText(u.created_at)) + "。账号独立，不与别的站点共用。</p></section>" +
           '<section class="wallet-card"><p class="eyebrow">钱包</p>' +
             '<div class="wallet-balance">' + esc(money(u.balance_cents)) + "</div>" +
             '<div class="wallet-actions"><a class="btn btn-ink" href="#/recharge">充值 / 兑换码</a></div></section>' +
@@ -1191,7 +1191,7 @@
         "</span><span>输入 " + esc(money(p.in)) + " / 输出 " + esc(money(p.out)) +
         " · 每百万 token</span></div>";
     }).join("") + "</div>" +
-      '<p class="muted small">计价 = 输入 token × 输入价 + 输出 token × 输出价，按百万 token 折算；每次调用最低 1 分。和无限当前的 chat 价目同价。</p>';
+      '<p class="muted small">计价 = 输入 token × 输入价 + 输出 token × 输出价，按百万 token 折算；每次调用最低 1 分。</p>';
   }
 
   function renderRecharge() {
@@ -1216,10 +1216,10 @@
         '<main class="wallet-main">' +
           '<div class="wallet-head"><p class="eyebrow">钱包</p>' +
             '<h1>充一点，接着聊。</h1>' +
-            '<p class="lede">按模型用量扣费，和无限同价。跨领域的余额独立，只在跨领域用。</p></div>' +
+            '<p class="lede">按模型用量扣费。跨领域的余额独立，只在跨领域用。</p></div>' +
           '<section class="wallet-card wallet-balance-card"><span class="eyebrow">当前余额</span>' +
             '<div class="wallet-balance" id="wallet-balance">' + esc(money(state.user.balance_cents)) + "</div>" +
-            '<p class="muted">订单号以 KY- 开头，和无限的订单、余额分开。</p></section>' +
+            '<p class="muted">订单号以 KY- 开头；订单和余额都在这里单独记账。</p></section>' +
           '<section class="wallet-card">' +
             '<div class="wallet-card-head"><h2>扫码充值</h2><span class="muted small">人工确认</span></div>' +
             '<div class="field"><p class="field-label">支付方式</p><div class="wallet-seg" id="rc-ch">' +
@@ -1245,7 +1245,7 @@
                 '<p class="muted small" id="rc-pay-id"></p>' +
                 '<button type="button" class="btn btn-ink" id="rc-paid">我已付款</button>' +
                 '<p class="muted small" id="rc-msg"></p>' +
-                '<p class="muted small">收款方：无限画布（与无限共用收款码）</p>' +
+                '<p class="muted small">收款方：无限画布</p>' +
               "</div>" +
             "</div>" +
           "</section>" +
@@ -1259,7 +1259,7 @@
             '<div class="wallet-card-head"><h2>我的充值记录</h2></div>' +
             '<div id="rc-orders">' + orderRowsHTML(orders) + "</div>" +
           "</section>" +
-          '<details class="wallet-card"><summary>价格表（和无限同价）</summary>' +
+          '<details class="wallet-card"><summary>价格表</summary>' +
             priceRowsHTML(prices) + "</details>" +
           '<details class="wallet-card"><summary>账单明细</summary>' + ledgerRowsHTML(ledger) + "</details>" +
         "</main></div>";

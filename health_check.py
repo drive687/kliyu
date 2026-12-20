@@ -29,7 +29,14 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SITE = "https://kliyu.cn"
+SITE = (os.environ.get("KY_HEALTH_SITE") or "https://kliyu.cn").rstrip("/")
+HEALTH_SERVICE = os.environ.get("KY_HEALTH_SERVICE") or "kliyu.service"
+if os.environ.get("KY_HEALTH_CERT_HOSTS"):
+    CERT_HOSTS = [x.strip() for x in os.environ["KY_HEALTH_CERT_HOSTS"].split(",") if x.strip()]
+elif SITE == "https://kliyu.cn":
+    CERT_HOSTS = ["kliyu.cn", "www.kliyu.cn"]
+else:
+    CERT_HOSTS = [SITE.split("//", 1)[-1].split("/", 1)[0].split(":", 1)[0]]
 STATE = Path(os.environ.get("KY_HEALTH_STATE") or (HERE / "data" / "health_state.json"))
 THROTTLE_H = 6
 UA = "kliyu-health/1.0"
@@ -86,7 +93,7 @@ def check():
                 "服务 build=%s，本地代码 build=%s —— 可能部署后没重启" % (health.get("build"), lb),
             )
     except Exception as e:
-        add("health_down", "https://kliyu.cn 访问失败: %s" % str(e)[:120])
+        add("health_down", "%s 访问失败: %s" % (SITE, str(e)[:120]))
 
     # 2. 首页与静态资源
     for path, must in (("/", "跨领域"), ("/static/app.js", "model-btn"), ("/static/styles.css", "--bg")):
@@ -131,7 +138,7 @@ def check():
         add("auth_guard_err", "鉴权越界检查失败: %s" % str(e)[:100])
 
     # 4. 证书
-    for h in ("kliyu.cn", "www.kliyu.cn"):
+    for h in CERT_HOSTS:
         try:
             days = cert_days(h)
             if days < 14:
@@ -141,9 +148,9 @@ def check():
 
     # 5. systemd 服务（服务器本机跑时有效）
     try:
-        r = subprocess.run(["systemctl", "is-active", "kliyu.service"], capture_output=True, timeout=5)
+        r = subprocess.run(["systemctl", "is-active", HEALTH_SERVICE], capture_output=True, timeout=5)
         if r.returncode != 0:
-            add("service", "kliyu.service 不是 active")
+            add("service", "%s 不是 active" % HEALTH_SERVICE)
     except Exception:
         pass
 

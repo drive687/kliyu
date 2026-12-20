@@ -1428,7 +1428,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {
                 "unit": "百万 token", "currency": "CNY",
                 "chat": load_chat_prices(),
-                "note": "和无限同价（2026-12-20 快照）。每次调用最低 1 分。",
+                "note": "按模型用量计费。每次调用最低 1 分。",
             })
         if path == "/api/qr":
             return self.api_qr_info()
