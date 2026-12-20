@@ -3,13 +3,20 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# 本地可选配置（不进 git）：KY_ADMIN_EMAIL / KY_ADMIN_PASSWORD 等
+if [ -f .env ]; then
+  set -a
+  . ./.env
+  set +a
+fi
+
 if [ -z "${KY_ZL_KEY:-}" ]; then
-  if ssh -o ConnectTimeout=6 -o BatchMode=yes wuxian-cn true 2>/dev/null; then
-    KY_ZL_KEY="$(ssh -o ConnectTimeout=10 wuxian-cn \
-      "grep '^ZL_KEY=' /opt/new-api/app.env | cut -d= -f2-")"
+  if ssh -o ConnectTimeout=6 -o BatchMode=yes wuxian true 2>/dev/null; then
+    KY_ZL_KEY="$(ssh -o ConnectTimeout=10 wuxian \
+      "grep '^ZL_KEY=' /opt/kliyu/app.env | cut -d= -f2-")"
     export KY_ZL_KEY
   else
-    echo "KY_ZL_KEY 未设置。请先 export KY_ZL_KEY=...（无限的上游 key）。" >&2
+    echo "KY_ZL_KEY 未设置。请先 export KY_ZL_KEY=...（跨领域的上游 key）。" >&2
     exit 1
   fi
 fi

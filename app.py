@@ -11,9 +11,14 @@
 """
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
+import math
 import os
 import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -21,6 +26,7 @@ import traceback
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
@@ -32,7 +38,7 @@ STATIC_DIR = HERE / "static"
 DATA_DIR = HERE / "data"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.4.0-2026-12-20"
+BUILD = "0.5.0-2026-12-20"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -162,6 +168,73 @@ MAX_SOURCE_CHARS = 24000
 MAX_MESSAGE_CHARS = 4000
 HISTORY_TOKEN_BUDGET = 6000
 
+# 账号、会话与计费
+COOKIE_NAME = "ky_session"
+SESSION_DAYS = 30
+COOKIE_SECURE = os.environ.get("KY_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes")
+CHAT_PRICES_FILE = HERE / "chat_prices.json"
+ORDER_TTL_MIN = 15
+
+
+def load_chat_prices() -> Dict[str, Dict[str, float]]:
+    """价格快照（分 / 百万 token），与无限 2026-12-20 的售价同价。"""
+    try:
+        d = json.loads(CHAT_PRICES_FILE.read_text(encoding="utf-8"))
+        src = d.get("chat") if isinstance(d, dict) else None
+        return {str(k): {"in": float(v.get("in", 0)), "out": float(v.get("out", 0))}
+                for k, v in (src or {}).items() if isinstance(v, dict)}
+    except Exception:
+        return {}
+
+
+def chat_price_for(model: str) -> Tuple[float, float]:
+    p = load_chat_prices().get(model) or {}
+    try:
+        return float(p.get("in", 0)), float(p.get("out", 0))
+    except (TypeError, ValueError):
+        return 0.0, 0.0
+
+
+def token_cost_cents(model: str, prompt_tokens: int, completion_tokens: int) -> int:
+    """和无限 chat_stream 同一公式：按百万 token 单价算，最低 1 分。"""
+    pin, pout = chat_price_for(model)
+    raw = prompt_tokens / 1_000_000 * pin + completion_tokens / 1_000_000 * pout
+    return max(1, int(math.ceil(raw - 1e-9)))
+
+
+def expire_orders(conn: sqlite3.Connection) -> None:
+    """未标记付款 15 分钟失效；已标记付款 24 小时未确认失效（同无限）。"""
+    now = time.time()
+    c15 = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - ORDER_TTL_MIN * 60))
+    c24 = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 24 * 3600))
+    conn.execute(
+        "UPDATE orders SET status='expired' WHERE status='pending' AND "
+        "((COALESCE(paid_at,'')='' AND created_at < ?) OR "
+        "(COALESCE(paid_at,'')<>'' AND paid_at < ?))",
+        (c15, c24),
+    )
+
+
+def _cookie_secret() -> str:
+    env = os.environ.get("KY_COOKIE_SECRET", "").strip()
+    if env:
+        return env
+    p = DATA_DIR / "session_secret"
+    try:
+        return p.read_text(encoding="utf-8").strip()
+    except Exception:
+        pass
+    s = secrets.token_hex(32)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(s, encoding="utf-8")
+    except Exception:
+        pass
+    return s
+
+
+COOKIE_SECRET = _cookie_secret()
+
 
 # ---------------------------------------------------------------------------
 # 基础工具
@@ -217,6 +290,73 @@ def approx_tokens(text: str) -> int:
         return 0
     cjk = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
     return max(1, int(cjk + (len(text) - cjk) / 3.2))
+
+
+def hash_password(password: str, salt_hex: Optional[str] = None) -> Tuple[str, str]:
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    h = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000).hex()
+    return h, salt.hex()
+
+
+def check_password(password: str, pw_hash: str, salt_hex: str) -> bool:
+    calc, _ = hash_password(password, salt_hex)
+    return hmac.compare_digest(calc, pw_hash)
+
+
+def sign_session(user_id: int) -> str:
+    payload = json.dumps(
+        {"u": int(user_id), "exp": int(time.time()) + SESSION_DAYS * 86400},
+        separators=(",", ":"),
+    ).encode()
+    body = base64.urlsafe_b64encode(payload).decode().rstrip("=")
+    sig = hmac.new(COOKIE_SECRET.encode(), body.encode(), hashlib.sha256).hexdigest()
+    return body + "." + sig
+
+
+def read_session(raw: str) -> Optional[int]:
+    if not raw or "." not in raw:
+        return None
+    body, sig = raw.rsplit(".", 1)
+    expect = hmac.new(COOKIE_SECRET.encode(), body.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expect):
+        return None
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        if int(payload.get("exp") or 0) < time.time():
+            return None
+        return int(payload.get("u") or 0) or None
+    except Exception:
+        return None
+
+
+def session_cookie_header(user_id: int) -> str:
+    parts = [
+        "%s=%s" % (COOKIE_NAME, sign_session(user_id)),
+        "Path=/",
+        "HttpOnly",
+        "SameSite=Lax",
+        "Max-Age=%d" % (SESSION_DAYS * 86400),
+    ]
+    if COOKIE_SECURE:
+        parts.append("Secure")
+    return "; ".join(parts)
+
+
+def clear_cookie_header() -> str:
+    parts = ["%s=" % COOKIE_NAME, "Path=/", "HttpOnly", "SameSite=Lax", "Max-Age=0"]
+    if COOKIE_SECURE:
+        parts.append("Secure")
+    return "; ".join(parts)
+
+
+def user_payload(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": row["id"],
+        "email": row["email"],
+        "balance_cents": int(row["balance_cents"] or 0),
+        "is_admin": bool(row["is_admin"]),
+        "created_at": row["created_at"],
+    }
 
 
 _CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
@@ -288,8 +428,18 @@ def extract_json_object(text: str) -> Optional[Dict[str, Any]]:
 
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT UNIQUE NOT NULL,
+    pwhash TEXT NOT NULL,
+    salt TEXT NOT NULL,
+    balance_cents INTEGER NOT NULL DEFAULT 0,
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS personas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL DEFAULT 0,
     name TEXT NOT NULL,
     card TEXT NOT NULL,
     source_text TEXT NOT NULL DEFAULT '',
@@ -306,6 +456,39 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_persona ON messages(persona_id, id);
+CREATE TABLE IF NOT EXISTS orders (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    pay_cents INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    channel TEXT NOT NULL DEFAULT 'alipay',
+    note TEXT NOT NULL DEFAULT '',
+    proof_url TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    paid_at TEXT NOT NULL DEFAULT '',
+    reviewed_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS codes (
+    code TEXT PRIMARY KEY,
+    amount_cents INTEGER NOT NULL,
+    batch TEXT,
+    used_by INTEGER,
+    used_at INTEGER,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    balance_cents INTEGER NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    ref TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_user ON ledger(user_id, id DESC);
 """
 
 
@@ -333,7 +516,45 @@ def init_db() -> None:
             conn.execute(
                 "ALTER TABLE personas ADD COLUMN chat_model TEXT NOT NULL DEFAULT ''"
             )
+        if "owner_id" not in cols:
+            conn.execute("ALTER TABLE personas ADD COLUMN owner_id INTEGER NOT NULL DEFAULT 0")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_personas_owner ON personas(owner_id, updated_at DESC)")
+        seed_admin(conn)
         conn.execute("PRAGMA journal_mode = WAL")
+
+
+def seed_admin(conn: sqlite3.Connection) -> None:
+    """KY_ADMIN_EMAIL + KY_ADMIN_PASSWORD 配了，就保证站长账号存在。
+
+    已有账号不会重置密码；初始化时把 owner_id=0 的旧角色/对话归给站长。
+    """
+    email = os.environ.get("KY_ADMIN_EMAIL", "").strip().lower()
+    password = os.environ.get("KY_ADMIN_PASSWORD", "")
+    if not email or not password:
+        return
+    row = conn.execute("SELECT id, is_admin FROM users WHERE email = ?", (email,)).fetchone()
+    if row:
+        admin_id = int(row["id"])
+        if not row["is_admin"]:
+            conn.execute("UPDATE users SET is_admin = 1 WHERE id = ?", (admin_id,))
+    else:
+        pwhash, salt = hash_password(password)
+        cur = conn.execute(
+            "INSERT INTO users(email, pwhash, salt, balance_cents, is_admin, created_at) "
+            "VALUES (?, ?, ?, 0, 1, ?)",
+            (email, pwhash, salt, now_ts()),
+        )
+        admin_id = int(cur.lastrowid)
+    conn.execute("UPDATE personas SET owner_id = ? WHERE owner_id = 0", (admin_id,))
+
+
+def add_ledger(conn: sqlite3.Connection, user_id: int, kind: str, amount_cents: int,
+               balance_cents: int, detail: str = "", ref: str = "") -> None:
+    conn.execute(
+        "INSERT INTO ledger(user_id, kind, amount_cents, balance_cents, detail, ref, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (user_id, kind, amount_cents, balance_cents, detail[:200], ref[:80], now_ts()),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -427,14 +648,16 @@ def effective_chat_model(row: sqlite3.Row) -> str:
     return chosen or CHAT_MODEL
 
 
-def get_persona(conn: sqlite3.Connection, pid: int) -> sqlite3.Row:
-    row = conn.execute("SELECT * FROM personas WHERE id = ?", (pid,)).fetchone()
+def get_persona(conn: sqlite3.Connection, pid: int, owner_id: int) -> sqlite3.Row:
+    row = conn.execute(
+        "SELECT * FROM personas WHERE id = ? AND owner_id = ?", (pid, owner_id)
+    ).fetchone()
     if not row:
         raise ApiError(404, "这个角色不存在。")
     return row
 
 
-def list_personas(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
+def list_personas(conn: sqlite3.Connection, owner_id: int) -> List[Dict[str, Any]]:
     rows = conn.execute(
         """
         SELECT p.*,
@@ -442,8 +665,10 @@ def list_personas(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
                (SELECT content FROM messages m WHERE m.persona_id = p.id
                  ORDER BY id DESC LIMIT 1) AS last_content
           FROM personas p
+         WHERE p.owner_id = ?
          ORDER BY p.updated_at DESC, p.id DESC
-        """
+        """,
+        (owner_id,),
     ).fetchall()
     out = []
     for r in rows:
@@ -696,6 +921,7 @@ def upstream_text(
     model: str,
     max_tokens: int = 1200,
     temperature: float = 0.2,
+    usage: Optional[Dict[str, int]] = None,
 ) -> str:
     resp = upstream_open(
         messages, model, max_tokens=max_tokens, temperature=temperature, stream=False, timeout=120
@@ -704,6 +930,14 @@ def upstream_text(
         with resp:
             raw = resp.read()
         data = json.loads(raw.decode("utf-8", "replace"))
+        if usage is not None:
+            u = data.get("usage") or {}
+            try:
+                usage["prompt_tokens"] = int(u.get("prompt_tokens") or 0)
+                usage["completion_tokens"] = int(u.get("completion_tokens") or 0)
+            except (TypeError, ValueError):
+                usage["prompt_tokens"] = 0
+                usage["completion_tokens"] = 0
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
         content = msg.get("content")
@@ -716,24 +950,31 @@ def upstream_text(
         raise UpstreamError("上游返回无法解析：%s" % str(e)[:160])
 
 
-def parse_once_with_model(text: str, model: str) -> Dict[str, Any]:
+def parse_once_with_model(text: str, model: str,
+                          usage: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
     messages = [
         {"role": "system", "content": CARD_PARSE_PROMPT},
         {"role": "user", "content": "请整理下面的人设：\n\n" + text},
     ]
-    raw = upstream_text(messages, model, max_tokens=1600, temperature=0.2)
+    raw = upstream_text(messages, model, max_tokens=1600, temperature=0.2, usage=usage)
     data = extract_json_object(raw)
     if data is None:
         raise UpstreamError("模型没有返回可解析的角色卡")
     return normalize_card(data)
 
 
-def parse_persona_with_chain(text: str) -> Tuple[Dict[str, Any], str]:
+def parse_persona_with_chain(
+    text: str, usage: Optional[Dict[str, int]] = None
+) -> Tuple[Dict[str, Any], str]:
     """Claude 整理；Claude 打不开 / 没回合法 JSON 时，换 DeepSeek。"""
     errors: List[str] = []
     for model in chain_for(PARSE_MODEL):
         try:
-            return parse_once_with_model(text, model), model
+            call_usage: Dict[str, int] = {}
+            card = parse_once_with_model(text, model, usage=call_usage)
+            if usage is not None:
+                usage.update(call_usage)
+            return card, model
         except UpstreamError as e:
             errors.append("%s：%s" % (model, str(e)[:120]))
         except Exception as e:
@@ -742,7 +983,7 @@ def parse_persona_with_chain(text: str) -> Tuple[Dict[str, Any], str]:
 
 
 def creative_fill(
-    card: Dict[str, Any], source_text: str
+    card: Dict[str, Any], source_text: str, usage: Optional[Dict[str, int]] = None
 ) -> Tuple[Dict[str, Any], List[str], Optional[str], str]:
     """Gemini 只补空缺：tagline / greeting / scenario / examples。
 
@@ -772,6 +1013,7 @@ def creative_fill(
     errors: List[str] = []
     for model in chain_for(CREATIVE_MODEL):
         try:
+            call_usage: Dict[str, int] = {}
             raw = upstream_text(
                 [
                     {"role": "system", "content": CREATIVE_FILL_PROMPT},
@@ -780,6 +1022,7 @@ def creative_fill(
                 model,
                 max_tokens=1300,
                 temperature=0.85,
+                usage=call_usage,
             )
             data = extract_json_object(raw)
             if not isinstance(data, dict):
@@ -807,6 +1050,8 @@ def creative_fill(
                         card[key] = value
                         filled.append(key)
             if filled:
+                if usage is not None:
+                    usage.update(call_usage)
                 return card, filled, model, ""
             errors.append("%s：没有可用补全" % model)
         except UpstreamError as e:
@@ -833,6 +1078,7 @@ MIME_TYPES = {
 
 _chat_locks: Dict[int, threading.Lock] = {}
 _chat_locks_guard = threading.Lock()
+_db_lock = threading.RLock()
 
 
 def chat_lock(pid: int) -> threading.Lock:
@@ -844,7 +1090,7 @@ def chat_lock(pid: int) -> threading.Lock:
         return lock
 
 
-def iter_sse_pieces(resp) -> Iterator[str]:
+def iter_sse_pieces(resp, usage: Optional[Dict[str, int]] = None) -> Iterator[str]:
     """从上游的 OpenAI 风格 SSE 流里逐个吐出正文片段。"""
     for raw_line in resp:
         line = raw_line.decode("utf-8", "replace").strip()
@@ -857,6 +1103,14 @@ def iter_sse_pieces(resp) -> Iterator[str]:
             obj = json.loads(data)
         except Exception:
             continue
+        if usage is not None:
+            u = obj.get("usage") or {}
+            if u.get("prompt_tokens"):
+                try:
+                    usage["prompt_tokens"] = int(u.get("prompt_tokens") or 0)
+                    usage["completion_tokens"] = int(u.get("completion_tokens") or 0)
+                except (TypeError, ValueError):
+                    pass
         choice = (obj.get("choices") or [{}])[0]
         delta = choice.get("delta") or {}
         piece = delta.get("content")
@@ -876,13 +1130,15 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- response helpers ----------
 
-    def send_json(self, status: int, obj: Any) -> None:
+    def send_json(self, status: int, obj: Any, headers: Optional[List[str]] = None) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        for h in headers or []:
+            self.send_header("Set-Cookie", h)
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -928,6 +1184,33 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         # 不把请求正文写进日志
         print("%s - %s" % (self.address_string(), fmt % args), flush=True)
+
+    # ---------- 登录 / 用户 ----------
+
+    def _session_user_id(self) -> Optional[int]:
+        raw = self.headers.get("Cookie") or ""
+        try:
+            jar = SimpleCookie()
+            jar.load(raw)
+            morsel = jar.get(COOKIE_NAME)
+            if not morsel:
+                return None
+            return read_session(morsel.value)
+        except Exception:
+            return None
+
+    def current_user(self) -> Optional[sqlite3.Row]:
+        uid = self._session_user_id()
+        if not uid:
+            return None
+        with db() as conn:
+            return conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+
+    def require_user(self) -> sqlite3.Row:
+        u = self.current_user()
+        if not u:
+            raise ApiError(401, "请先登录。")
+        return u
 
     # ---------- dispatch ----------
 
@@ -994,16 +1277,37 @@ class Handler(BaseHTTPRequestHandler):
                     "upstream_configured": bool(UPSTREAM_KEY),
                 },
             )
+        if path == "/api/me":
+            u = self.current_user()
+            return self.send_json(200, {"user": user_payload(u) if u else None})
+        if path == "/api/pricing":
+            return self.send_json(200, {
+                "unit": "百万 token", "currency": "CNY",
+                "chat": load_chat_prices(),
+                "note": "和无限同价（2026-12-20 快照）。每次调用最低 1 分。",
+            })
+        if path == "/api/qr":
+            return self.api_qr_info()
+        if path == "/api/orders":
+            return self.api_orders_list()
+        if path == "/api/ledger":
+            return self.api_ledger_list()
+        if path == "/api/admin/orders":
+            return self.api_admin_orders()
+        if path == "/api/admin/codes":
+            return self.api_admin_codes_list()
         if path == "/api/personas":
+            u = self.require_user()
             with db() as conn:
-                return self.send_json(200, {"items": list_personas(conn)})
+                return self.send_json(200, {"items": list_personas(conn, int(u["id"]))})
         if path == "/api/models":
             return self.send_json(200, get_chat_models())
         m = re.fullmatch(r"/api/personas/(\d+)", path)
         if m:
             pid = int(m.group(1))
+            u = self.require_user()
             with db() as conn:
-                row = get_persona(conn, pid)
+                row = get_persona(conn, pid, int(u["id"]))
                 msgs = conn.execute(
                     "SELECT id, role, content, created_at FROM messages WHERE persona_id = ? ORDER BY id",
                     (pid,),
@@ -1026,8 +1330,9 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/personas/(\d+)/messages", path)
         if m:
             pid = int(m.group(1))
+            u = self.require_user()
             with db() as conn:
-                get_persona(conn, pid)
+                get_persona(conn, pid, int(u["id"]))
                 msgs = conn.execute(
                     "SELECT id, role, content, created_at FROM messages WHERE persona_id = ? ORDER BY id",
                     (pid,),
@@ -1039,6 +1344,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def _post(self) -> None:
         path = urlparse(self.path).path
+        if path == "/api/register":
+            return self.api_register()
+        if path == "/api/login":
+            return self.api_login()
+        if path == "/api/logout":
+            return self.api_logout()
+        if path == "/api/orders":
+            return self.api_order_create()
+        if path == "/api/orders/mark-paid":
+            return self.api_order_mark_paid()
+        if path == "/api/redeem":
+            return self.api_redeem()
+        if path == "/api/admin/order-review":
+            return self.api_admin_order_review()
+        if path == "/api/admin/codes":
+            return self.api_admin_codes_create()
         if path == "/api/personas/parse":
             return self.api_parse()
         if path == "/api/personas":
@@ -1054,9 +1375,10 @@ class Handler(BaseHTTPRequestHandler):
         if not m:
             raise ApiError(404, "接口不存在。")
         pid = int(m.group(1))
+        u = self.require_user()
         with db() as conn:
-            get_persona(conn, pid)
-            conn.execute("DELETE FROM personas WHERE id = ?", (pid,))
+            get_persona(conn, pid, int(u["id"]))
+            conn.execute("DELETE FROM personas WHERE id = ? AND owner_id = ?", (pid, u["id"]))
         return self.send_json(200, {"ok": True})
 
     def _patch(self) -> None:
@@ -1066,9 +1388,241 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_patch_persona(int(m.group(1)))
         raise ApiError(404, "接口不存在。")
 
+    # ---------- 账号 / 钱包 ----------
+
+    def api_register(self) -> None:
+        body = self.read_json()
+        email = clean_text(body.get("email"), 200).lower()
+        password = str(body.get("password") or "")
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            raise ApiError(400, "邮箱格式不对。")
+        if len(password) < 8:
+            raise ApiError(400, "密码至少 8 位。")
+        if not body.get("age_ok"):
+            raise ApiError(400, "请勾选确认你已满 18 岁。")
+        with _db_lock, db() as conn:
+            if conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
+                raise ApiError(409, "这个邮箱已经注册过了，直接登录吧。")
+            pwhash, salt = hash_password(password)
+            cur = conn.execute(
+                "INSERT INTO users(email, pwhash, salt, balance_cents, is_admin, created_at) "
+                "VALUES (?, ?, ?, 0, 0, ?)",
+                (email, pwhash, salt, now_ts()),
+            )
+            uid = int(cur.lastrowid)
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+        return self.send_json(200, {"ok": True, "user": user_payload(row)},
+                              [session_cookie_header(uid)])
+
+    def api_login(self) -> None:
+        body = self.read_json()
+        email = clean_text(body.get("email"), 200).lower()
+        password = str(body.get("password") or "")
+        if not email or not password:
+            raise ApiError(400, "请输入邮箱和密码。")
+        with db() as conn:
+            row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        if not row or not check_password(password, row["pwhash"], row["salt"]):
+            raise ApiError(401, "邮箱或密码不对。")
+        return self.send_json(200, {"ok": True, "user": user_payload(row)},
+                              [session_cookie_header(int(row["id"]))])
+
+    def api_logout(self) -> None:
+        return self.send_json(200, {"ok": True}, [clear_cookie_header()])
+
+    def api_qr_info(self) -> None:
+        return self.send_json(200, {
+            "has_alipay": (STATIC_DIR / "payqr.png").is_file(),
+            "has_wechat": (STATIC_DIR / "paywx.png").is_file(),
+            "has_wx": (STATIC_DIR / "wxqr.png").is_file(),
+            "min_cents": 100, "max_cents": 500000,
+        })
+
+    def api_order_create(self) -> None:
+        u = self.require_user()
+        body = self.read_json()
+        try:
+            amt = int(body.get("amount_cents") or 0)
+        except (TypeError, ValueError):
+            raise ApiError(400, "金额不合法。")
+        if amt < 100 or amt > 500000:
+            raise ApiError(400, "金额需在 ¥1 – ¥5000 之间。")
+        channel = "wechat" if str(body.get("channel") or "") == "wechat" else "alipay"
+        note = clean_text(body.get("note"), 120)
+        oid = "KY-" + secrets.token_hex(8).upper()
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
+        uid = int(u["id"])
+        with _db_lock, db() as conn:
+            expire_orders(conn)
+            used = {r[0] for r in conn.execute(
+                "SELECT pay_cents FROM orders WHERE status = 'pending'"
+            ).fetchall()}
+            pay = amt + 1
+            for delta in range(1, 100):
+                if amt + delta not in used:
+                    pay = amt + delta
+                    break
+            conn.execute(
+                "INSERT INTO orders(id, user_id, amount_cents, pay_cents, status, channel, note, created_at) "
+                "VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)",
+                (oid, uid, amt, pay, channel, note, now),
+            )
+        return self.send_json(200, {
+            "ok": True, "id": oid, "amount_cents": amt, "pay_cents": pay,
+            "channel": channel, "status": "pending",
+        })
+
+    def api_orders_list(self) -> None:
+        u = self.require_user()
+        with db() as conn:
+            expire_orders(conn)
+            rows = conn.execute(
+                "SELECT id, amount_cents, pay_cents, status, channel, created_at, paid_at, reviewed_at "
+                "FROM orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 30",
+                (u["id"],),
+            ).fetchall()
+        return self.send_json(200, {"items": [dict(x) for x in rows]})
+
+    def api_order_mark_paid(self) -> None:
+        u = self.require_user()
+        body = self.read_json()
+        oid = str(body.get("id") or "")
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
+        with _db_lock, db() as conn:
+            expire_orders(conn)
+            row = conn.execute(
+                "SELECT * FROM orders WHERE id = ? AND user_id = ?", (oid, u["id"])
+            ).fetchone()
+            if not row:
+                raise ApiError(404, "订单不存在。")
+            if row["status"] != "pending":
+                raise ApiError(400, "订单已失效或已处理，请重新下单。")
+            conn.execute("UPDATE orders SET paid_at = ? WHERE id = ?", (now, oid))
+        return self.send_json(200, {"ok": True, "paid_at": now, "ttl_hours": 24})
+
+    def api_redeem(self) -> None:
+        u = self.require_user()
+        body = self.read_json()
+        code = str(body.get("code") or "").strip().upper().replace(" ", "")
+        if not code:
+            raise ApiError(400, "请输入兑换码。")
+        uid = int(u["id"])
+        now = now_ts()
+        with _db_lock, db() as conn:
+            cur = conn.execute(
+                "UPDATE codes SET used_by = ?, used_at = ? WHERE code = ? AND used_by IS NULL",
+                (uid, now, code),
+            )
+            if cur.rowcount != 1:
+                row = conn.execute("SELECT used_by FROM codes WHERE code = ?", (code,)).fetchone()
+                if row:
+                    raise ApiError(409, "这个兑换码已经被使用。")
+                raise ApiError(404, "兑换码不存在。")
+            amt = int(conn.execute("SELECT amount_cents FROM codes WHERE code = ?", (code,)).fetchone()[0])
+            conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (amt, uid))
+            bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+            add_ledger(conn, uid, "redeem", amt, bal, "兑换码充值", code)
+        return self.send_json(200, {"ok": True, "amount_cents": amt, "balance_cents": bal})
+
+    def api_ledger_list(self) -> None:
+        u = self.require_user()
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT id, kind, amount_cents, balance_cents, detail, ref, created_at "
+                "FROM ledger WHERE user_id = ? ORDER BY id DESC LIMIT 100",
+                (u["id"],),
+            ).fetchall()
+        return self.send_json(200, {"items": [dict(x) for x in rows]})
+
+    def api_admin_orders(self) -> None:
+        u = self.require_user()
+        if not u["is_admin"]:
+            raise ApiError(403, "需要站长权限。")
+        with db() as conn:
+            expire_orders(conn)
+            rows = conn.execute(
+                "SELECT o.id, o.user_id, o.amount_cents, o.pay_cents, o.status, o.channel, "
+                "o.note, o.created_at, o.paid_at, o.reviewed_at, us.email "
+                "FROM orders o LEFT JOIN users us ON us.id = o.user_id "
+                "ORDER BY (o.status = 'pending') DESC, o.created_at DESC LIMIT 100"
+            ).fetchall()
+        return self.send_json(200, {"items": [dict(x) for x in rows]})
+
+    def api_admin_order_review(self) -> None:
+        u = self.require_user()
+        if not u["is_admin"]:
+            raise ApiError(403, "需要站长权限。")
+        body = self.read_json()
+        oid = str(body.get("id") or "")
+        action = str(body.get("action") or "")
+        if action not in ("approve", "reject"):
+            raise ApiError(400, "动作不合法。")
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
+        with _db_lock, db() as conn:
+            expire_orders(conn)
+            row = conn.execute("SELECT * FROM orders WHERE id = ?", (oid,)).fetchone()
+            if not row:
+                raise ApiError(404, "订单不存在。")
+            if row["status"] != "pending":
+                raise ApiError(400, "该订单已处理或已失效。")
+            if action == "approve":
+                credit = int(row["pay_cents"] or row["amount_cents"])
+                conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                             (credit, row["user_id"]))
+                bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?",
+                                       (row["user_id"],)).fetchone()[0])
+                add_ledger(conn, row["user_id"], "topup", credit, bal,
+                           "充值到账（订单 %s）" % oid, oid)
+                conn.execute("UPDATE orders SET status = 'approved', reviewed_at = ? WHERE id = ?",
+                             (now, oid))
+            else:
+                conn.execute("UPDATE orders SET status = 'rejected', reviewed_at = ? WHERE id = ?",
+                             (now, oid))
+        return self.send_json(200, {"ok": True, "id": oid, "action": action})
+
+    def api_admin_codes_list(self) -> None:
+        u = self.require_user()
+        if not u["is_admin"]:
+            raise ApiError(403, "需要站长权限。")
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT code, amount_cents, batch, used_by, used_at, created_at "
+                "FROM codes ORDER BY created_at DESC LIMIT 200"
+            ).fetchall()
+        return self.send_json(200, {"items": [dict(x) for x in rows]})
+
+    def api_admin_codes_create(self) -> None:
+        u = self.require_user()
+        if not u["is_admin"]:
+            raise ApiError(403, "需要站长权限。")
+        body = self.read_json()
+        try:
+            yuan = float(body.get("yuan", 0))
+            count = max(1, min(200, int(body.get("count", 1))))
+        except (TypeError, ValueError):
+            raise ApiError(400, "yuan / count 不合法。")
+        amount = int(round(yuan * 100))
+        if amount <= 0:
+            raise ApiError(400, "金额必须大于 0。")
+        batch = "B" + time.strftime("%y%m%d%H%M")
+        made = []
+        with _db_lock, db() as conn:
+            for _ in range(count):
+                code = "KY" + secrets.token_hex(4).upper()
+                try:
+                    conn.execute(
+                        "INSERT INTO codes(code, amount_cents, batch, created_at) VALUES (?, ?, ?, ?)",
+                        (code, amount, batch, now_ts()),
+                    )
+                    made.append(code)
+                except sqlite3.IntegrityError:
+                    continue
+        return self.send_json(200, {"ok": True, "batch": batch, "amount_cents": amount, "codes": made})
+
     # ---------- persona APIs ----------
 
     def api_parse(self) -> None:
+        u = self.require_user()
         body = self.read_json()
         text = clean_text(body.get("text"))
         if len(text) < 10:
@@ -1077,11 +1631,90 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "设定文本太长了（最多 %d 字）。" % MAX_SOURCE_CHARS)
         if not UPSTREAM_KEY:
             raise ApiError(500, "服务器还没有配置上游 key。")
+        uid = int(u["id"])
+        parse_est = token_cost_cents(
+            PARSE_MODEL,
+            approx_tokens(CARD_PARSE_PROMPT) + approx_tokens(text) + 100,
+            1600,
+        )
+        if int(u["balance_cents"] or 0) < parse_est:
+            raise ApiError(402, "余额不足：整理预计需 ¥%.2f，当前余额 ¥%.2f。请先去充值。" % (
+                parse_est / 100, int(u["balance_cents"] or 0) / 100))
+        with _db_lock, db() as conn:
+            cur = conn.execute(
+                "UPDATE users SET balance_cents = balance_cents - ? WHERE id = ? AND balance_cents >= ?",
+                (parse_est, uid, parse_est),
+            )
+            if cur.rowcount != 1:
+                raise ApiError(402, "余额不足，请先去充值。")
+            bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+
+        p_usage: Dict[str, int] = {}
         try:
-            card, parse_used = parse_persona_with_chain(text)
+            card, parse_used = parse_persona_with_chain(text, p_usage)
         except UpstreamError as e:
+            with _db_lock, db() as conn:
+                conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                             (parse_est, uid))
             raise ApiError(502, e.args[0] if e.args else "整理失败，请再试一次。")
-        card, filled, creative_used, creative_error = creative_fill(card, text)
+
+        p_pt = int(p_usage.get("prompt_tokens") or 0) or (parse_est and approx_tokens(CARD_PARSE_PROMPT) + approx_tokens(text) + 100)
+        p_ct = int(p_usage.get("completion_tokens") or 0) or max(1, approx_tokens(json.dumps(card, ensure_ascii=False)))
+        p_actual = token_cost_cents(parse_used, p_pt, p_ct)
+        with _db_lock, db() as conn:
+            conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                         (parse_est - p_actual, uid))
+            bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+            add_ledger(conn, uid, "parse", -p_actual, bal, "角色整理 · %s" % parse_used, "")
+
+        missing = [k for k in ("tagline", "greeting", "scenario") if not clean_text(card.get(k))]
+        if not card.get("examples"):
+            missing.append("examples")
+        c_actual = 0
+        c_hold = 0
+        if missing:
+            c_hold = token_cost_cents(
+                CREATIVE_MODEL,
+                approx_tokens(CREATIVE_FILL_PROMPT) + approx_tokens(json.dumps(card, ensure_ascii=False))
+                + approx_tokens(text) + 200,
+                1300,
+            )
+            if bal >= c_hold:
+                with _db_lock, db() as conn:
+                    cur = conn.execute(
+                        "UPDATE users SET balance_cents = balance_cents - ? WHERE id = ? AND balance_cents >= ?",
+                        (c_hold, uid, c_hold),
+                    )
+                    if cur.rowcount == 1:
+                        bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                    else:
+                        c_hold = 0
+            else:
+                c_hold = 0
+        if c_hold:
+            c_usage: Dict[str, int] = {}
+            card, filled, creative_used, creative_error = creative_fill(card, text, c_usage)
+            if creative_used:
+                c_pt = int(c_usage.get("prompt_tokens") or 0) or max(
+                    1, approx_tokens(CREATIVE_FILL_PROMPT + json.dumps(card, ensure_ascii=False) + text) + 200)
+                c_ct = int(c_usage.get("completion_tokens") or 0) or max(
+                    1, approx_tokens(json.dumps(card, ensure_ascii=False)))
+                c_actual = token_cost_cents(creative_used, c_pt, c_ct)
+                with _db_lock, db() as conn:
+                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                                 (c_hold - c_actual, uid))
+                    bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                    add_ledger(conn, uid, "creative", -c_actual, bal,
+                               "角色创意补全 · %s" % creative_used, "")
+            else:
+                with _db_lock, db() as conn:
+                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                                 (c_hold, uid))
+                    bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+        elif missing:
+            filled, creative_used, creative_error = [], None, "余额不足，未做创意补全。"
+        else:
+            filled, creative_used, creative_error = [], None, ""
         return self.send_json(
             200,
             {
@@ -1090,10 +1723,13 @@ class Handler(BaseHTTPRequestHandler):
                 "parse_model": parse_used,
                 "creative_model": creative_used,
                 "creative_error": creative_error,
+                "balance_cents": bal,
+                "charged_cents": p_actual + c_actual,
             },
         )
 
     def api_create(self) -> None:
+        u = self.require_user()
         body = self.read_json()
         name = clean_text(body.get("name"), 60)
         if not name:
@@ -1108,9 +1744,9 @@ class Handler(BaseHTTPRequestHandler):
         ts = now_ts()
         with db() as conn:
             cur = conn.execute(
-                "INSERT INTO personas (name, card, source_text, chat_model, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (name, json.dumps(card, ensure_ascii=False), source_text, chat_model, ts, ts),
+                "INSERT INTO personas (owner_id, name, card, source_text, chat_model, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (u["id"], name, json.dumps(card, ensure_ascii=False), source_text, chat_model, ts, ts),
             )
             pid = cur.lastrowid
             greeting = clean_text(card.get("greeting"), 800)
@@ -1119,10 +1755,11 @@ class Handler(BaseHTTPRequestHandler):
                     "INSERT INTO messages (persona_id, role, content, model, created_at) VALUES (?, 'assistant', ?, ?, ?)",
                     (pid, greeting, "greeting", ts),
                 )
-            row = get_persona(conn, pid)
+            row = get_persona(conn, pid, int(u["id"]))
             return self.send_json(201, {"persona": persona_payload(row), "id": pid})
 
     def api_patch_persona(self, pid: int) -> None:
+        u = self.require_user()
         body = self.read_json()
         if "chat_model" not in body:
             raise ApiError(400, "这里只能改聊天模型。")
@@ -1130,23 +1767,27 @@ class Handler(BaseHTTPRequestHandler):
         if not is_known_chat_model(model):
             raise ApiError(400, "没有这个聊天模型。")
         with db() as conn:
-            get_persona(conn, pid)
+            get_persona(conn, pid, int(u["id"]))
             conn.execute(
-                "UPDATE personas SET chat_model = ?, updated_at = ? WHERE id = ?",
-                (model, now_ts(), pid),
+                "UPDATE personas SET chat_model = ?, updated_at = ? WHERE id = ? AND owner_id = ?",
+                (model, now_ts(), pid, u["id"]),
             )
-            row = get_persona(conn, pid)
+            row = get_persona(conn, pid, int(u["id"]))
             return self.send_json(200, {"persona": persona_payload(row)})
 
     # ---------- chat SSE ----------
 
     def api_chat(self, pid: int) -> None:
+        u = self.require_user()
+        uid = int(u["id"])
         body = self.read_json()
         text = clean_text(body.get("message"), MAX_MESSAGE_CHARS + 100)[:MAX_MESSAGE_CHARS]
         if not text:
             raise ApiError(400, "先说点什么吧。")
         if not UPSTREAM_KEY:
             raise ApiError(500, "服务器还没有配置上游 key。")
+        if int(u["balance_cents"] or 0) < 1:
+            raise ApiError(402, "余额不足，请先充值。")
         try:
             max_tokens = int(body.get("max_tokens") or 900)
         except (TypeError, ValueError):
@@ -1158,11 +1799,12 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(409, "TA 还在说上一条，等一等。")
 
         user_msg_id: Optional[int] = None
+        charged_est = 0
         resp = None
         try:
             ts = now_ts()
             with db() as conn:
-                row = get_persona(conn, pid)
+                row = get_persona(conn, pid, uid)
                 card = card_from_row(row)
                 source_text = row["source_text"] or ""
                 chat_primary = effective_chat_model(row)
@@ -1180,12 +1822,14 @@ class Handler(BaseHTTPRequestHandler):
             system = build_system_prompt(card, source_text)
             history = pick_history(all_rows)
             payload_messages = [{"role": "system", "content": system}] + history
+            tin = sum(approx_tokens(str(m.get("content") or "")) for m in payload_messages)
 
             # 聊天：用户自己选的模型主用；打不开 / 空回复时自动换 DeepSeek。
             chosen_model = ""
             last_error = ""
             stream_iter: Optional[Iterator[str]] = None
             first_piece = ""
+            usage_box: Dict[str, int] = {}
             for model in chain_for(chat_primary):
                 try:
                     resp = upstream_open(
@@ -1201,7 +1845,8 @@ class Handler(BaseHTTPRequestHandler):
                     resp = None
                     continue
                 try:
-                    stream_iter = iter_sse_pieces(resp)
+                    usage_box.clear()
+                    stream_iter = iter_sse_pieces(resp, usage_box)
                     first_piece = next(stream_iter)
                     chosen_model = model
                     break
@@ -1221,6 +1866,25 @@ class Handler(BaseHTTPRequestHandler):
                     if user_msg_id:
                         conn.execute("DELETE FROM messages WHERE id = ?", (user_msg_id,))
                 raise ApiError(502, "TA 这次没能回答（%s）。" % (last_error or "上游不可用"))
+
+            est = token_cost_cents(chosen_model, tin, max_tokens)
+            with _db_lock, db() as conn:
+                have = int(conn.execute(
+                    "SELECT balance_cents FROM users WHERE id = ?", (uid,)
+                ).fetchone()[0])
+                cur = conn.execute(
+                    "UPDATE users SET balance_cents = balance_cents - ? "
+                    "WHERE id = ? AND balance_cents >= ?",
+                    (est, uid, est),
+                )
+                got_balance = cur.rowcount == 1
+            if not got_balance:
+                with db() as conn:
+                    if user_msg_id:
+                        conn.execute("DELETE FROM messages WHERE id = ?", (user_msg_id,))
+                raise ApiError(402, "余额不足：本轮预计需要 ¥%.2f，当前余额 ¥%.2f。请先去充值。" % (
+                    est / 100, have / 100))
+            charged_est = est
 
             self.protocol_version = "HTTP/1.0"
             self.close_connection = True
@@ -1264,20 +1928,35 @@ class Handler(BaseHTTPRequestHandler):
             content = "".join(collected)
             if upstream_failed or not content.strip():
                 # 失败：撤销这条用户消息，不留半条坏记录
-                with db() as conn:
+                with _db_lock, db() as conn:
                     if user_msg_id:
                         conn.execute("DELETE FROM messages WHERE id = ?", (user_msg_id,))
+                    if charged_est:
+                        conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                                     (charged_est, uid))
                 emit({"error": "TA 这次没能回答（%s）。再说一次试试。" % (upstream_failed or "空回复")})
                 return
 
-            with db() as conn:
+            pt = int(usage_box.get("prompt_tokens") or 0) or tin
+            ct = int(usage_box.get("completion_tokens") or 0) or approx_tokens(content)
+            actual = token_cost_cents(chosen_model, pt, ct)
+            with _db_lock, db() as conn:
+                if charged_est != actual:
+                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                                 (charged_est - actual, uid))
                 cur = conn.execute(
                     "INSERT INTO messages (persona_id, role, content, model, created_at) VALUES (?, 'assistant', ?, ?, ?)",
                     (pid, content, chosen_model, now_ts()),
                 )
                 aid = cur.lastrowid
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
-            emit({"done": True, "message_id": aid, "model": chosen_model})
+                bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                add_ledger(conn, uid, "chat", -actual, bal, "对话 · %s" % chosen_model, str(aid))
+            emit({
+                "done": True, "message_id": aid, "model": chosen_model,
+                "cost": actual, "balance_cents": bal,
+                "usage": {"prompt_tokens": pt, "completion_tokens": ct},
+            })
         finally:
             try:
                 if resp is not None:

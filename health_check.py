@@ -24,6 +24,7 @@ import ssl
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -109,11 +110,25 @@ def check():
     except Exception as e:
         add("models_err", "/api/models 失败: %s" % str(e)[:100])
     try:
-        st, d = http_json(SITE + "/api/personas")
-        if not d.get("items"):
-            add("personas_empty", "/api/personas 没有角色")
+        st, d = http_json(SITE + "/api/me")
+        if "user" not in d:
+            add("me_bad", "/api/me 没有 user 字段")
     except Exception as e:
-        add("personas_err", "/api/personas 失败: %s" % str(e)[:100])
+        add("me_err", "/api/me 失败: %s" % str(e)[:100])
+    try:
+        st, d = http_json(SITE + "/api/pricing")
+        if not (d.get("chat") or {}):
+            add("pricing_empty", "/api/pricing 没价格")
+    except Exception as e:
+        add("pricing_err", "/api/pricing 失败: %s" % str(e)[:100])
+    try:
+        http_json(SITE + "/api/personas")
+        add("auth_guard", "/api/personas 未登录居然可以直接访问")
+    except urllib.error.HTTPError as e:
+        if e.code != 401:
+            add("auth_guard", "/api/personas 未登录返回 %s，应该是 401" % e.code)
+    except Exception as e:
+        add("auth_guard_err", "鉴权越界检查失败: %s" % str(e)[:100])
 
     # 4. 证书
     for h in ("kliyu.cn", "www.kliyu.cn"):

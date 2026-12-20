@@ -21,6 +21,7 @@
     models: null,
     modelsPromise: null,
     chat: null,
+    user: null,
     renderSeq: 0
   };
 
@@ -37,6 +38,10 @@
     toastTimer = setTimeout(function () { toastEl.classList.remove("show"); }, ms || 3200);
   }
 
+  function money(cents) {
+    return "¥" + (Number(cents || 0) / 100).toFixed(2);
+  }
+
   function api(path, options) {
     var opts = Object.assign({}, options || {});
     if (opts.body && !opts.headers) {
@@ -48,7 +53,9 @@
         try { data = text ? JSON.parse(text) : null; } catch (e) { /* not json */ }
         if (!res.ok) {
           var message = (data && data.error) || ("请求失败（" + res.status + "）");
-          throw new Error(message);
+          var err = new Error(message);
+          err.status = res.status;
+          throw err;
         }
         return data;
       });
@@ -148,8 +155,19 @@
   }
 
   function topbarHTML() {
+    var right = "";
+    if (state.user) {
+      right =
+        '<a class="top-balance" href="#/recharge" aria-label="钱包与充值">钱包 ' +
+          esc(money(state.user.balance_cents)) + "</a>" +
+        (state.user.is_admin ? '<a class="top-link" href="#/admin">审核</a>' : "") +
+        '<a class="top-link" href="#/me">我的</a>';
+    } else {
+      right = '<a class="top-link" href="#/login">登录 / 注册</a>';
+    }
     return '<header class="topbar">' + brandHTML() +
-      '<div class="top-right"><span class="adult" title="仅限 18 岁及以上">18+</span></div>' +
+      '<div class="top-right">' + right +
+        '<span class="adult" title="仅限 18 岁及以上">18+</span></div>' +
     "</header>";
   }
 
@@ -233,7 +251,7 @@
       "</main>" +
       '<footer class="foot">' +
         "<span>跨领域 · 第一步原型</span>" +
-        "<span>角色由 AI 扮演 · 对话保存在这台机器上</span>" +
+        "<span>角色由 AI 扮演 · 对话保存在你的账号里</span>" +
       "</footer>" +
     "</div>";
   }
@@ -371,6 +389,9 @@
       }).then(function (data) {
         state.newSource = ta.value;
         state.newDraft = data.card;
+        if (typeof data.balance_cents === "number" && state.user) {
+          state.user.balance_cents = data.balance_cents;
+        }
         state.newFilled = Array.isArray(data.filled) ? data.filled : [];
         state.newMeta = {
           parse_model: data.parse_model || "",
@@ -956,6 +977,12 @@
               chat.messages.push({ role: "user", content: text });
               chat.messages.push({ role: "assistant", content: assistantContent });
             }
+            if (doneEvent && typeof doneEvent.balance_cents === "number" && state.user) {
+              state.user.balance_cents = doneEvent.balance_cents;
+            }
+            if (doneEvent && typeof doneEvent.cost === "number") {
+              showToast("本轮 " + money(doneEvent.cost) + " · 余额 " + money(doneEvent.balance_cents), 4800);
+            }
             if (state.chat === chat && doneEvent && doneEvent.model &&
                 doneEvent.model !== chat.persona.chat_model) {
               showToast("「" + modelDisplayName(chat.persona.chat_model) + "」这次没接上，" +
@@ -1004,10 +1031,454 @@
   // 路由 / 启动
   // -----------------------------------------------------------------------
 
+  // -----------------------------------------------------------------------
+  // 账号 / 钱包 / 站长
+  // -----------------------------------------------------------------------
+
+  function timeText(ts) {
+    var d = new Date(Number(ts || 0) * 1000);
+    if (!isFinite(d.getTime())) return "";
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" +
+      String(d.getDate()).padStart(2, "0") + " " +
+      String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+
+  function renderLogin(mode) {
+    ++state.renderSeq;
+    state.chat = null;
+    var isReg = mode === "register";
+    app.innerHTML = '<div class="page auth-page">' + topbarHTML() +
+      '<main class="auth-main">' +
+        '<section class="auth-card">' +
+          '<p class="eyebrow">' + (isReg ? "第一次来" : "欢迎回来") + "</p>" +
+          "<h1>" + (isReg ? "先给自己留个位置。" : "回到你的角色身边。") + "</h1>" +
+          '<p class="lede">跨领域现在需要账号。邮箱只作登录名，不会发验证信。</p>' +
+          '<form id="auth-form" class="auth-form" novalidate>' +
+            '<div class="field"><label for="auth-email">邮箱</label>' +
+              '<input id="auth-email" type="email" autocomplete="email" placeholder="name@example.com" maxlength="200"></div>' +
+            '<div class="field"><label for="auth-password">密码</label>' +
+              '<input id="auth-password" type="password" autocomplete="' +
+                (isReg ? "new-password" : "current-password") +
+                '" placeholder="至少 8 位" maxlength="200"></div>' +
+            (isReg ? '<div class="field"><label for="auth-password2">再输一次密码</label>' +
+              '<input id="auth-password2" type="password" autocomplete="new-password" maxlength="200"></div>' : "") +
+            (isReg ? '<label class="checkbox-line"><input id="auth-age" type="checkbox"> ' +
+              "我已满 18 岁，知道这里的角色由 AI 扮演。</label>" : "") +
+            '<button type="submit" class="btn btn-ink auth-submit" id="auth-submit">' +
+              (isReg ? "注册并进入" : "登录") + "</button>" +
+          "</form>" +
+          '<p class="auth-alt">' + (isReg
+            ? '已经有账号？<a href="#/login">去登录</a>'
+            : '第一次来？<a href="#/login/register">注册一个账号</a>') + "</p>" +
+        "</section>" +
+      "</main></div>";
+
+    $("#auth-form").addEventListener("submit", function (event) {
+      event.preventDefault();
+      var email = $("#auth-email").value.trim();
+      var pw1 = $("#auth-password").value;
+      if (!email || !pw1) { showToast("邮箱和密码都要填。"); return; }
+      var payload = { email: email, password: pw1 };
+      if (isReg) {
+        if (pw1.length < 8) { showToast("密码至少 8 位。"); return; }
+        if (pw1 !== $("#auth-password2").value) { showToast("两次密码不一样。"); return; }
+        if (!$("#auth-age").checked) { showToast("请确认你已经满 18 岁。"); return; }
+        payload.age_ok = true;
+      }
+      var btn = $("#auth-submit");
+      btn.disabled = true;
+      btn.textContent = isReg ? "正在注册…" : "正在登录…";
+      api(isReg ? "/api/register" : "/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      }).then(function (data) {
+        state.user = data.user;
+        showToast(isReg ? "账号建好了。" : "欢迎回来。");
+        location.hash = "#/";
+      }).catch(function (err) {
+        showToast(err.message || "没成功，再试一次。", 4600);
+        btn.disabled = false;
+        btn.textContent = isReg ? "注册并进入" : "登录";
+      });
+    });
+  }
+
+  function renderMe() {
+    ++state.renderSeq;
+    state.chat = null;
+    var u = state.user;
+    app.innerHTML = '<div class="page wallet-page">' + topbarHTML() +
+      '<main class="wallet-main">' +
+        '<div class="wallet-head"><p class="eyebrow">我的</p>' +
+          '<h1>这个房间是你的。</h1></div>' +
+        '<div class="me-grid">' +
+          '<section class="wallet-card"><p class="eyebrow">账号</p>' +
+            '<h2 class="me-email">' + esc(u.email) + "</h2>" +
+            '<p class="muted">注册于 ' + esc(timeText(u.created_at)) + "。账号和无限不共用。</p></section>" +
+          '<section class="wallet-card"><p class="eyebrow">钱包</p>' +
+            '<div class="wallet-balance">' + esc(money(u.balance_cents)) + "</div>" +
+            '<div class="wallet-actions"><a class="btn btn-ink" href="#/recharge">充值 / 兑换码</a></div></section>' +
+        "</div>" +
+        '<section class="wallet-card"><p class="muted">跨领域的余额只能在这里用。角色和聊天记录归这个账号；不要把密码告诉别人。</p>' +
+          '<div class="wallet-actions">' +
+            (u.is_admin ? '<a class="btn btn-ghost" href="#/admin">站长审核</a>' : "") +
+            '<button type="button" class="btn btn-ghost" id="me-logout">退出登录</button>' +
+          "</div></section>" +
+      "</main></div>";
+    $("#me-logout").addEventListener("click", function () {
+      api("/api/logout", { method: "POST" }).then(function () {
+        state.user = null;
+        showToast("已退出登录。");
+        location.hash = "#/login";
+      }).catch(function (err) {
+        showToast(err.message || "退出失败。");
+      });
+    });
+  }
+
+  function orderStatusText(o) {
+    if (o.status === "approved") return "已到账";
+    if (o.status === "rejected") return "已拒绝";
+    if (o.status === "expired") return "已失效";
+    return o.paid_at ? "已付款 · 待确认" : "待付款";
+  }
+
+  function orderRowsHTML(items) {
+    if (!items || !items.length) return '<div class="empty">还没有充值记录。</div>';
+    return items.map(function (o) {
+      var cls = o.status === "approved" ? "ok" :
+        (o.status === "rejected" || o.status === "expired") ? "bad" : "wait";
+      return '<div class="order-row">' +
+        '<span class="order-id">' + esc(o.id) + "</span>" +
+        '<span>' + esc(money(o.amount_cents)) + ' <small class="muted">应付 ' + esc(money(o.pay_cents)) + "</small></span>" +
+        '<span class="ost ' + cls + '">' + esc(orderStatusText(o)) + "</span>" +
+        '<span class="muted small">' + esc(o.created_at) + "</span>" +
+      "</div>";
+    }).join("");
+  }
+
+  function ledgerRowsHTML(items) {
+    var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", topup: "充值到账", redeem: "兑换码" };
+    if (!items || !items.length) return '<div class="empty">还没有账单。</div>';
+    return items.map(function (x) {
+      var amt = Number(x.amount_cents || 0);
+      return '<div class="ledger-row">' +
+        '<span class="ledger-kind">' + esc(labels[x.kind] || x.kind) + "</span>" +
+        '<span class="ledger-detail">' + esc(x.detail || "") + "</span>" +
+        '<span class="ledger-amt' + (amt >= 0 ? " plus" : "") + '">' +
+          (amt >= 0 ? "+" : "") + esc(money(amt)) + "</span>" +
+        '<span class="muted small">' + esc(timeText(x.created_at)) + " · 余额 " + esc(money(x.balance_cents)) + "</span>" +
+      "</div>";
+    }).join("");
+  }
+
+  function priceRowsHTML(pr) {
+    var chat = (pr && pr.chat) || {};
+    var ids = Object.keys(chat);
+    if (!ids.length) return '<p class="muted">价格表还没载入。</p>';
+    return '<div class="price-list">' + ids.map(function (id) {
+      var p = chat[id] || {};
+      return '<div class="price-row"><span>' + esc(modelDisplayName(id)) +
+        "</span><span>输入 " + esc(money(p.in)) + " / 输出 " + esc(money(p.out)) +
+        " · 每百万 token</span></div>";
+    }).join("") + "</div>" +
+      '<p class="muted small">计价 = 输入 token × 输入价 + 输出 token × 输出价，按百万 token 折算；每次调用最低 1 分。和无限当前的 chat 价目同价。</p>';
+  }
+
+  function renderRecharge() {
+    var seq = ++state.renderSeq;
+    state.chat = null;
+    app.innerHTML = '<div class="loading">……</div>';
+    Promise.all([
+      api("/api/me"), api("/api/orders"), api("/api/ledger"), api("/api/qr"), api("/api/pricing")
+    ]).then(function (res) {
+      if (seq !== state.renderSeq) return;
+      if (res[0] && res[0].user) state.user = res[0].user;
+      var orders = (res[1] && res[1].items) || [];
+      var ledger = (res[2] && res[2].items) || [];
+      var qr = res[3] || {};
+      var prices = res[4] || {};
+      var amount = 3000;
+      var channel = "alipay";
+      var currentOrder = null;
+      var amts = [1000, 3000, 5000, 10000, 30000];
+
+      app.innerHTML = '<div class="page wallet-page">' + topbarHTML() +
+        '<main class="wallet-main">' +
+          '<div class="wallet-head"><p class="eyebrow">钱包</p>' +
+            '<h1>充一点，接着聊。</h1>' +
+            '<p class="lede">按模型用量扣费，和无限同价。跨领域的余额独立，只在跨领域用。</p></div>' +
+          '<section class="wallet-card wallet-balance-card"><span class="eyebrow">当前余额</span>' +
+            '<div class="wallet-balance" id="wallet-balance">' + esc(money(state.user.balance_cents)) + "</div>" +
+            '<p class="muted">订单号以 KY- 开头，和无限的订单、余额分开。</p></section>' +
+          '<section class="wallet-card">' +
+            '<div class="wallet-card-head"><h2>扫码充值</h2><span class="muted small">人工确认</span></div>' +
+            '<div class="field"><p class="field-label">支付方式</p><div class="wallet-seg" id="rc-ch">' +
+              '<button type="button" data-ch="alipay" class="active">支付宝</button>' +
+              (qr.has_wx ? '<button type="button" data-ch="wechat">微信（加站长）</button>' : "") +
+            '</div></div>' +
+            '<div class="field"><label for="rc-custom">充值金额（元）</label>' +
+              '<input id="rc-custom" type="text" inputmode="decimal" placeholder="1 – 5000" autocomplete="off"></div>' +
+            '<div class="wallet-seg wallet-amts" id="rc-amts">' +
+              amts.map(function (a) {
+                return '<button type="button" data-amt="' + a + '"' + (a === amount ? ' class="active"' : "") + ">" +
+                  esc(money(a)) + "</button>";
+              }).join("") +
+            "</div>" +
+            '<button type="button" class="btn btn-ink" id="rc-make">生成付款订单</button>' +
+            '<p class="muted small">未标记付款的订单 15 分钟后失效；已标记付款后等站长确认。</p>' +
+            '<div id="rc-pay" class="rc-pay" hidden>' +
+              '<div class="qr-box"><img id="rc-qr" src="/static/payqr.png" alt="收款码"></div>' +
+              '<div class="rc-pay-side">' +
+                '<p class="qr-label">请精确支付</p>' +
+                '<p class="pay-amount" id="rc-amount"></p>' +
+                '<p class="muted small" id="rc-pay-hint"></p>' +
+                '<p class="muted small" id="rc-pay-id"></p>' +
+                '<button type="button" class="btn btn-ink" id="rc-paid">我已付款</button>' +
+                '<p class="muted small" id="rc-msg"></p>' +
+                '<p class="muted small">收款方：无限画布（与无限共用收款码）</p>' +
+              "</div>" +
+            "</div>" +
+          "</section>" +
+          '<section class="wallet-card">' +
+            '<div class="wallet-card-head"><h2>兑换码</h2><span class="muted small">不记名，一次性使用</span></div>' +
+            '<div class="inline-form"><input id="rc-code" type="text" placeholder="KY00000000" autocomplete="off" spellcheck="false">' +
+              '<button type="button" class="btn btn-ink" id="rc-redeem">兑换</button></div>' +
+            '<p class="muted small" id="rc-redeem-msg"></p>' +
+          "</section>" +
+          '<section class="wallet-card">' +
+            '<div class="wallet-card-head"><h2>我的充值记录</h2></div>' +
+            '<div id="rc-orders">' + orderRowsHTML(orders) + "</div>" +
+          "</section>" +
+          '<details class="wallet-card"><summary>价格表（和无限同价）</summary>' +
+            priceRowsHTML(prices) + "</details>" +
+          '<details class="wallet-card"><summary>账单明细</summary>' + ledgerRowsHTML(ledger) + "</details>" +
+        "</main></div>";
+
+      function syncAmt() {
+        Array.prototype.forEach.call(document.querySelectorAll("#rc-amts button"), function (b) {
+          b.classList.toggle("active", Number(b.dataset.amt) === amount);
+        });
+      }
+
+      function refreshOrders() {
+        return api("/api/orders").then(function (d) {
+          var box = $("#rc-orders");
+          if (box) box.innerHTML = orderRowsHTML((d && d.items) || []);
+        }).catch(function () {});
+      }
+
+      function showOrder(o) {
+        currentOrder = o;
+        var box = $("#rc-pay");
+        if (!box) return;
+        var isWechat = o.channel === "wechat";
+        box.hidden = false;
+        $("#rc-qr").src = isWechat ? "/static/wxqr.png" : "/static/payqr.png";
+        $("#rc-qr").alt = isWechat ? "站长微信二维码" : "支付宝收款码";
+        $("#rc-amount").textContent = money(o.pay_cents);
+        $("#rc-pay-hint").textContent = isWechat
+          ? "扫码添加站长微信，转账时备注这个订单号；金额请按上面付。"
+          : "请按这个金额精确付款。尾数用来区分订单，不是手续费，会全额到账。";
+        $("#rc-pay-id").textContent = "订单号 " + o.id;
+        $("#rc-msg").textContent = "15 分钟内完成付款，然后点「我已付款」。";
+        $("#rc-paid").disabled = false;
+        box.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+
+      $("#rc-ch").addEventListener("click", function (e) {
+        var b = e.target.closest("button[data-ch]");
+        if (!b) return;
+        channel = b.dataset.ch;
+        Array.prototype.forEach.call(document.querySelectorAll("#rc-ch button"), function (x) {
+          x.classList.toggle("active", x === b);
+        });
+        $("#rc-pay").hidden = true;
+        currentOrder = null;
+      });
+      $("#rc-amts").addEventListener("click", function (e) {
+        var b = e.target.closest("button[data-amt]");
+        if (!b) return;
+        amount = Number(b.dataset.amt);
+        $("#rc-custom").value = "";
+        syncAmt();
+      });
+      $("#rc-custom").addEventListener("input", function () {
+        var v = parseFloat(this.value);
+        if (isFinite(v) && v > 0) amount = Math.round(v * 100);
+        syncAmt();
+      });
+      $("#rc-make").addEventListener("click", function () {
+        if (amount < 100 || amount > 500000) { showToast("金额需在 ¥1 – ¥5000 之间。"); return; }
+        var btn = this;
+        btn.disabled = true;
+        api("/api/orders", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ amount_cents: amount, channel: channel })
+        }).then(function (o) {
+          showOrder(o);
+          refreshOrders();
+        }).catch(function (err) {
+          showToast(err.message || "下单失败，再试一次。", 4600);
+        }).then(function () { btn.disabled = false; });
+      });
+      $("#rc-paid").addEventListener("click", function () {
+        if (!currentOrder) { showToast("先生成付款订单。"); return; }
+        var btn = this;
+        btn.disabled = true;
+        api("/api/orders/mark-paid", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: currentOrder.id })
+        }).then(function () {
+          showToast("已标记付款，等站长确认。");
+          $("#rc-msg").textContent = "已标记付款，等站长确认。";
+          refreshOrders();
+        }).catch(function (err) {
+          showToast(err.message || "标记失败。", 4600);
+          btn.disabled = false;
+        });
+      });
+      $("#rc-redeem").addEventListener("click", function () {
+        var code = ($("#rc-code").value || "").trim().toUpperCase();
+        var msg = $("#rc-redeem-msg");
+        if (!code) { msg.textContent = "请输入兑换码。"; return; }
+        var btn = this;
+        btn.disabled = true;
+        msg.textContent = "兑换中…";
+        api("/api/redeem", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: code })
+        }).then(function (d) {
+          showToast("兑换成功，+" + money(d.amount_cents));
+          renderRecharge();
+        }).catch(function (err) {
+          msg.textContent = err.message || "兑换失败。";
+          btn.disabled = false;
+        });
+      });
+    }).catch(function (err) {
+      if (seq !== state.renderSeq) return;
+      app.innerHTML = errorPageHTML(err.message || "钱包加载失败。");
+    });
+  }
+
+  function renderAdmin() {
+    var seq = ++state.renderSeq;
+    state.chat = null;
+    app.innerHTML = '<div class="loading">……</div>';
+    Promise.all([api("/api/admin/orders"), api("/api/admin/codes")]).then(function (res) {
+      if (seq !== state.renderSeq) return;
+      var orders = (res[0] && res[0].items) || [];
+      var codes = (res[1] && res[1].items) || [];
+      var orderHtml = !orders.length ? '<div class="empty">还没有充值订单。</div>' :
+        orders.map(function (o) {
+          var cls = o.status === "approved" ? "ok" :
+            (o.status === "rejected" || o.status === "expired") ? "bad" : "wait";
+          var actions = o.status === "pending"
+            ? '<span class="admin-actions">' +
+              '<button type="button" class="btn btn-ink btn-small" data-review="approve" data-order="' + esc(o.id) + '">通过</button>' +
+              '<button type="button" class="btn btn-ghost btn-small" data-review="reject" data-order="' + esc(o.id) + '">拒绝</button>' +
+              "</span>"
+            : "";
+          return '<div class="admin-order">' +
+            '<div class="admin-order-top"><strong>' + esc(o.id) + "</strong>" +
+              '<span class="ost ' + cls + '">' + esc(orderStatusText(o)) + "</span></div>" +
+            '<div class="admin-order-meta"><span>' + esc(o.email || "（未知用户）") + "</span>" +
+              "<span>充值 " + esc(money(o.amount_cents)) + " / 实付 " + esc(money(o.pay_cents)) + "</span>" +
+              "<span>" + esc(o.channel || "") + "</span></div>" +
+            '<div class="admin-order-meta"><span>下单 ' + esc(o.created_at) + "</span>" +
+              (o.paid_at ? "<span>标记付款 " + esc(o.paid_at) + "</span>" : "") +
+              (o.reviewed_at ? "<span>处理 " + esc(o.reviewed_at) + "</span>" : "") +
+              (o.note ? "<span>" + esc(o.note) + "</span>" : "") + "</div>" +
+            actions +
+          "</div>";
+        }).join("");
+      var codeHtml = !codes.length ? '<div class="empty">还没有兑换码。</div>' :
+        codes.map(function (c) {
+          return '<div class="code-row"><code>' + esc(c.code) + "</code>" +
+            "<span>" + esc(money(c.amount_cents)) + "</span>" +
+            "<span>" + (c.used_at ? "已用 " + esc(timeText(c.used_at)) : "未用") + "</span></div>";
+        }).join("");
+
+      app.innerHTML = '<div class="page wallet-page">' + topbarHTML() +
+        '<main class="wallet-main">' +
+          '<div class="wallet-head"><p class="eyebrow">站长</p><h1>审核与兑换码。</h1>' +
+            '<p class="lede">这里只显示跨领域的订单和余额。核对到账后再点「通过」，余额会马上加到对方账户。</p></div>' +
+          '<section class="wallet-card"><div class="wallet-card-head"><h2>充值订单</h2>' +
+            '<button type="button" class="btn btn-ghost btn-small" id="admin-refresh">刷新</button></div>' +
+            orderHtml + "</section>" +
+          '<section class="wallet-card"><div class="wallet-card-head"><h2>兑换码</h2></div>' +
+            '<form id="admin-code-form" class="inline-form">' +
+              '<input id="admin-code-yuan" type="text" inputmode="decimal" placeholder="每张面额（元）" value="10">' +
+              '<input id="admin-code-count" type="text" inputmode="numeric" placeholder="数量" value="1">' +
+              '<button type="submit" class="btn btn-ink" id="admin-code-make">生成</button>' +
+            "</form>" +
+            '<p class="muted small">兑换码以 KY 开头，一次性使用。生成后请复制给玩家。</p>' +
+            '<div class="code-list">' + codeHtml + "</div></section>" +
+        "</main></div>";
+
+      $("#admin-refresh").addEventListener("click", function () { renderAdmin(); });
+      Array.prototype.forEach.call(document.querySelectorAll("[data-review]"), function (b) {
+        b.addEventListener("click", function () {
+          var action = b.getAttribute("data-review");
+          var oid = b.getAttribute("data-order");
+          if (action === "reject" && !window.confirm("确定拒绝 " + oid + "？")) return;
+          b.disabled = true;
+          api("/api/admin/order-review", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: oid, action: action })
+          }).then(function () {
+            showToast(action === "approve" ? "已通过，余额已加到对方账户。" : "已拒绝。");
+            renderAdmin();
+          }).catch(function (err) {
+            showToast(err.message || "处理失败。", 4600);
+            b.disabled = false;
+          });
+        });
+      });
+      $("#admin-code-form").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var yuan = parseFloat($("#admin-code-yuan").value);
+        var count = parseInt($("#admin-code-count").value, 10);
+        if (!isFinite(yuan) || yuan <= 0) { showToast("面额不对。"); return; }
+        if (!isFinite(count) || count < 1 || count > 200) { showToast("数量要是 1–200。"); return; }
+        var btn = $("#admin-code-make");
+        btn.disabled = true;
+        api("/api/admin/codes", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ yuan: yuan, count: count })
+        }).then(function (d) {
+          var codes = (d && d.codes) || [];
+          showToast("生成了 " + codes.length + " 个兑换码。");
+          if (navigator.clipboard && codes.length) {
+            navigator.clipboard.writeText(codes.join("\n")).catch(function () {});
+          }
+          renderAdmin();
+        }).catch(function (err) {
+          showToast(err.message || "生成失败。", 4600);
+          btn.disabled = false;
+        });
+      });
+    }).catch(function (err) {
+      if (seq !== state.renderSeq) return;
+      app.innerHTML = errorPageHTML(err.message || "审核页加载失败。");
+    });
+  }
+
   function route() {
     var hash = location.hash || "#/";
+    if (hash === "#/login" || hash === "#/login/register") {
+      if (state.user) { location.hash = "#/"; return; }
+      renderLogin(hash === "#/login/register" ? "register" : "login");
+      return;
+    }
+    if (!state.user) { location.hash = "#/login"; return; }
     if (hash === "#/" || hash === "#") { renderHome(); return; }
     if (hash === "#/new") { renderNew(); return; }
+    if (hash === "#/recharge") { renderRecharge(); return; }
+    if (hash === "#/me") { renderMe(); return; }
+    if (hash === "#/admin") { renderAdmin(); return; }
     var m = hash.match(/^#\/chat\/(\d+)$/);
     if (m) { renderChat(Number(m[1])); return; }
     location.hash = "#/";
@@ -1018,8 +1489,14 @@
     booted = true;
     gate.hidden = true;
     window.addEventListener("hashchange", route);
-    route();
-    loadModels().catch(function () {});
+    api("/api/me").then(function (d) {
+      state.user = (d && d.user) || null;
+    }).catch(function () {
+      state.user = null;
+    }).then(function () {
+      route();
+      loadModels().catch(function () {});
+    });
   }
 
   if (sessionStorage.getItem(AGE_KEY) === "1") {
