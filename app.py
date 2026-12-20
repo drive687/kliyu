@@ -46,7 +46,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.7.5-2026-12-20"
+BUILD = "0.7.6-2026-12-20"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -2384,10 +2384,24 @@ class Handler(BaseHTTPRequestHandler):
             pt = int(usage_box.get("prompt_tokens") or 0) or tin
             ct = int(usage_box.get("completion_tokens") or 0) or approx_tokens(content)
             actual = token_cost_cents(chosen_model, pt, ct)
+            # 预扣就是本次最多能扣的钱：上游 usage 偶发把缓存输入报得很大，
+            # 不能让结算把余额扣成负数。超出预扣的部分由平台承担并记日志。
+            settled = min(actual, charged_est)
+            if actual > charged_est:
+                try:
+                    with (DATA_DIR / "chat_cost_overruns.log").open("a", encoding="utf-8") as fh:
+                        fh.write(json.dumps({
+                            "at": now_ts(), "user_id": uid, "model": chosen_model,
+                            "prompt_tokens": pt, "completion_tokens": ct,
+                            "estimated_cents": charged_est, "actual_cents": actual,
+                            "balance_before_cents": have,
+                        }, ensure_ascii=False) + "\n")
+                except OSError:
+                    pass
             with _db_lock, db() as conn:
-                if charged_est != actual:
+                if charged_est != settled:
                     conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
-                                 (charged_est - actual, uid))
+                                 (charged_est - settled, uid))
                 cur = conn.execute(
                     "INSERT INTO messages (persona_id, role, content, model, created_at) VALUES (?, 'assistant', ?, ?, ?)",
                     (pid, content, chosen_model, now_ts()),
@@ -2395,10 +2409,13 @@ class Handler(BaseHTTPRequestHandler):
                 aid = cur.lastrowid
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
                 bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
-                add_ledger(conn, uid, "chat", -actual, bal, "对话 · %s" % chosen_model, str(aid))
+                detail = "对话 · %s" % chosen_model
+                if settled < actual:
+                    detail += "（用量超出预估，按预扣封顶）"
+                add_ledger(conn, uid, "chat", -settled, bal, detail, str(aid))
             emit({
                 "done": True, "message_id": aid, "model": chosen_model,
-                "cost": actual, "balance_cents": bal,
+                "cost": settled, "balance_cents": bal,
                 "usage": {"prompt_tokens": pt, "completion_tokens": ct},
             })
         finally:

@@ -1224,7 +1224,7 @@
   }
 
   function ledgerRowsHTML(items) {
-      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送" };
+      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", refund: "计费异常退款" };
     if (!items || !items.length) return '<div class="empty">还没有账单。</div>';
     return items.map(function (x) {
       var amt = Number(x.amount_cents || 0);

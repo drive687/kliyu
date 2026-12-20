@@ -45,7 +45,7 @@ Gemini 用的不是最强的 Gemini 4 Neon；选 Carbon 是因为实测快（约
   - 兑换码 `KY…`：站长生成，一次性使用；`/recharge` 可以兑。
 - 计价：`chat_prices.json` 是 2026-12-20 的价目快照（输入/输出，分 / 百万 token），`/api/pricing` 可读。
   前端不再提“和无限同价”，只显示价格表和「按模型用量计费」。公式：
-  `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。
+  `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。 **聊天结算最多只扣当次预扣的钱**：上游 usage 偶发把 Claude 的缓存输入报得极大（曾出现 23.5k 估算 → 321k prompt_tokens，一条 Claude Opus 5.5 要 ¥21.16 → 负余额）；现在超出预扣部分平台承担，写 `data/chat_cost_overruns.log`，不会再出现负余额。
 - 管理员首页/充值页/我的：`#/admin`、`#/recharge`、`#/me`、`#/login`；`GET /api/me`, `/api/pricing`, `/api/orders`, `/api/ledger`；`POST /api/orders`, `/api/orders/mark-paid`, `/api/redeem`, `/api/admin/codes`, `/api/admin/order-review`。
 - 邮箱验证 / 找回密码：`POST /api/verify`（token 来自邮件）、`/api/resend-verify`、`/api/forgot`、`/api/reset`；页面 `#/verify`、`#/forgot`、`#/reset`。验证前不能新建/聊天/充值（403），验证后送 6 个示例角色。重置 token 30 分钟有效；忘记密码页无论邮箱是否存在都统一返回成功。
 - 新用户赠送：验证邮箱成功后送 **¥3.88**（388 分，`KY_REGISTER_BONUS_CENTS`）；记 `users.bonus_cents` 并写一条 `bonus` 账本。照无限的模式，同一 `signup_ip` 只送一次（`signup_ip` 在注册时记）。之后同 IP 的新号仍能验证、拿 6 个示例角色，但不再送钱。
