@@ -9,8 +9,9 @@
 检查：/api/health、首页与静态资源、模型目录、角色接口、HTTPS 证书、
 systemd 服务、磁盘 / 可用内存、SQLite 可读性。
 
-和无限一样：同一问题 6 小时内只告警一次。推送通过环境变量
-KY_ALERT_WEBHOOK（企业微信群机器人 webhook）可选启用；没配就只写日志。
+和无限一样：同一问题 6 小时内只告警一次。告警通过 SSH 调用无限主机上的
+notify.py，走同一个企业微信机器人；每条跨领域消息开头都带【跨领域】。
+也仍支持 KY_ALERT_WEBHOOK（企业微信群机器人 webhook）。
 """
 import datetime
 import json
@@ -168,20 +169,44 @@ def check():
     return issues
 
 
-def _send_alert(text):
-    hook = os.environ.get("KY_ALERT_WEBHOOK", "").strip()
-    if not hook.startswith("http"):
-        return False
+def _send_via_wuxian(text):
+    """走无限主机的 notify.py → 同一个企业微信机器人（消息正文带【跨领域】）。"""
+    script = (
+        "import sys\n"
+        "sys.path.insert(0, '/opt/new-api')\n"
+        "import notify\n"
+        "notify.load_env(notify.ENV_PATH)\n"
+        "text = " + repr(text) + "\n"
+        "rc = notify.send(text, '跨领域 · 站点体检')\n"
+        "raise SystemExit(0 if rc == 0 else 1)\n"
+    )
     try:
-        payload = json.dumps({"msgtype": "markdown", "markdown": {"content": text}}, ensure_ascii=False).encode()
-        req = urllib.request.Request(
-            hook, data=payload, headers={"Content-Type": "application/json"}, method="POST"
+        r = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "wuxian-cn", "/usr/bin/python3 -"],
+            input=script.encode("utf-8"),
+            capture_output=True,
+            timeout=45,
         )
-        with urllib.request.urlopen(req, timeout=15) as r:
-            reply = r.read().decode(errors="replace")
-        return '"errcode":0' in reply or '"errcode": 0' in reply
+        return r.returncode == 0
     except Exception:
         return False
+
+
+def _send_alert(text):
+    hook = os.environ.get("KY_ALERT_WEBHOOK", "").strip()
+    if hook.startswith("http"):
+        try:
+            payload = json.dumps({"msgtype": "markdown", "markdown": {"content": text}}, ensure_ascii=False).encode()
+            req = urllib.request.Request(
+                hook, data=payload, headers={"Content-Type": "application/json"}, method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=15) as r:
+                reply = r.read().decode(errors="replace")
+            if '"errcode":0' in reply or '"errcode": 0' in reply:
+                return True
+        except Exception:
+            pass
+    return _send_via_wuxian(text)
 
 
 def main():
@@ -223,7 +248,7 @@ def main():
         pass
     print(time.strftime("%F %T"), "问题:", [k for k, _ in issues])
     if fresh:
-        text = "**🚨 跨领域体检发现问题**\n\n" + "\n".join("- " + m for _, m in fresh)
+        text = "**【跨领域】🚨 站点体检发现问题**\n\n" + "\n".join("- " + m for _, m in fresh)
         if _send_alert(text):
             print("sent alert")
     return 1
