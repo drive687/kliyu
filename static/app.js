@@ -909,6 +909,11 @@
     return /```[ \t]*(?:mermaid|svg)[ \t]*\r?\n[\s\S]*?```/i.test(String(content || ""));
   }
 
+  function chatTokenBudget(text) {
+    return /图纸|流程图|思维导图|关系图|工程图|平面图|示意图|svg|mermaid|论文|报告|文档|方案|表格|简历|合同|大纲|文案|总结|计划书|ppt|文章|作文|演讲稿|开题|综述/i
+      .test(String(text || "")) ? 2048 : 900;
+  }
+
   function hasMarkdownTable(text) {
     return /(?:^|\n)\s*\|[^\n]*\|\s*\n\s*\|?\s*:?-{2,}/.test(String(text || ""));
   }
@@ -2034,7 +2039,7 @@
       if (window.requestAnimationFrame) window.requestAnimationFrame(paint);
       else setTimeout(paint, 16);
     };
-    postChatStream(chat.personaId, { regenerate_message_id: m.id }, function (content) {
+    postChatStream(chat.personaId, { regenerate_message_id: m.id, max_tokens: hasDiagramBlock(m.content || "") ? 2048 : 900 }, function (content) {
       assistantContent = content;
       queuePaint();
     }).then(function (result) {
@@ -2275,7 +2280,7 @@
     fetch("/api/personas/" + chat.personaId + "/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: text })
+      body: JSON.stringify({ message: text, max_tokens: chatTokenBudget(text) })
     }).then(function (res) {
       if (!res.ok) {
         return res.text().then(function (t) {

@@ -3437,7 +3437,13 @@ class Handler(BaseHTTPRequestHandler):
         if int(u["balance_cents"] or 0) < 1:
             raise ApiError(402, "余额不足，请先充值。")
         try:
-            max_tokens = int(body.get("max_tokens") or 900)
+            if body.get("max_tokens") in (None, ""):
+                practical = bool(re.search(
+                    r"图纸|流程图|思维导图|关系图|工程图|平面图|示意图|svg|mermaid|论文|报告|文档|方案|表格|简历|合同|大纲|文案|总结|计划书|ppt",
+                    text, re.I))
+                max_tokens = 2048 if practical else 900
+            else:
+                max_tokens = int(body.get("max_tokens"))
         except (TypeError, ValueError):
             max_tokens = 900
         max_tokens = max(64, min(2048, max_tokens))
