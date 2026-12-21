@@ -374,7 +374,7 @@
       var active = !state.rosterGender || state.rosterGender === g.key;
       return '<button type="button" class="gender-btn' + (active ? " is-active" : "") +
         '" data-roster-gender="' + g.key + '" aria-pressed="' +
-        (state.rosterGender === g.key ? "true" : "false") +
+        (active ? "true" : "false") +
         '" aria-label="' + g.label + '" title="' + g.label + '">' + g.icon + "</button>";
     }).join("");
     var items = rosterTabItems(personas, tab);
