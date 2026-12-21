@@ -167,12 +167,12 @@
   }
 
   var CHAT_THEMES = {
-    sage: { label: "墨绿", meBg: "#315c45", meInk: "#fffaf1", aiBg: "#e4ebdf", aiInk: "#23392c" },
-    clay: { label: "陶土", meBg: "#8a4b2b", meInk: "#fff8ed", aiBg: "#f4e7da", aiInk: "#482c1d" },
-    rose: { label: "樱粉", meBg: "#995264", meInk: "#fff7f6", aiBg: "#f6e7e9", aiInk: "#4b3035" },
-    ocean: { label: "海蓝", meBg: "#335b78", meInk: "#f6fbff", aiBg: "#e3edf5", aiInk: "#263d50" },
-    plum: { label: "紫藤", meBg: "#5a4674", meInk: "#fbf6ff", aiBg: "#ece4f3", aiInk: "#352b45" },
-    amber: { label: "琥珀", meBg: "#876126", meInk: "#fff9e8", aiBg: "#f4ead1", aiInk: "#4a3a1e" }
+    sage: { label: "墨绿", meBg: "#315c45", meDeep: "#244936", meInk: "#fffaf1", aiBg: "#e4ebdf", aiInk: "#23392c" },
+    clay: { label: "陶土", meBg: "#8a4b2b", meDeep: "#6b351d", meInk: "#fff8ed", aiBg: "#f4e7da", aiInk: "#482c1d" },
+    rose: { label: "樱粉", meBg: "#995264", meDeep: "#7a3b4e", meInk: "#fff7f6", aiBg: "#f6e7e9", aiInk: "#4b3035" },
+    ocean: { label: "海蓝", meBg: "#335b78", meDeep: "#25465f", meInk: "#f6fbff", aiBg: "#e3edf5", aiInk: "#263d50" },
+    plum: { label: "紫藤", meBg: "#5a4674", meDeep: "#46345e", meInk: "#fbf6ff", aiBg: "#ece4f3", aiInk: "#352b45" },
+    amber: { label: "琥珀", meBg: "#876126", meDeep: "#6a4817", meInk: "#fff9e8", aiBg: "#f4ead1", aiInk: "#4a3a1e" }
   };
   var CHAT_THEME_ORDER = ["sage", "clay", "rose", "ocean", "plum", "amber"];
 
@@ -753,7 +753,7 @@
           avatarHTML(persona.name, (persona.appearance || {}).avatar) +
           '<span class="who-text">' +
             "<strong>" + name + "</strong>" +
-            "<small>AI 角色 · " + esc(typeLabel(c.type)) + " · 18+</small>" +
+            "<small>AI 角色 · " + esc(typeLabel(c.type)) + "</small>" +
           "</span>" +
         "</button>" +
         '<button type="button" class="model-btn" id="model-btn" aria-label="切换聊天模型">' +
@@ -761,7 +761,16 @@
           '<span class="model-btn-name" id="model-btn-name">' + esc(modelLabel) + "</span>" +
           '<span class="model-caret" aria-hidden="true">▾</span>' +
         "</button>" +
-      "</div></header>" +
+        '<button type="button" class="chat-more-btn" id="chat-more-btn" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">⋯</button>' +
+      "</div>" +
+      '<div class="chat-menu" id="chat-menu" role="menu" hidden>' +
+        '<a class="chat-menu-item" role="menuitem" href="#/appearance/' + persona.id + '">更改外观</a>' +
+        '<a class="chat-menu-item" role="menuitem" href="#/memory/' + persona.id + '">导入旧对话</a>' +
+        '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="card">查看角色卡</button>' +
+        '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="select">多选消息</button>' +
+        '<a class="chat-menu-item" role="menuitem" href="#/settings">头像与显示设置</a>' +
+      "</div>" +
+      "</header>" +
       '<main class="chat-scroll" id="chat-scroll">' +
         '<div class="chat-thread" id="chat-thread"></div>' +
       "</main>" +
@@ -786,7 +795,6 @@
       "</div>" +
       '<dialog class="card-dialog" id="card-dialog" aria-label="角色卡"></dialog>' +
       '<dialog class="card-dialog model-dialog" id="model-dialog" aria-label="选择聊天模型"></dialog>' +
-      '<dialog class="card-dialog message-dialog" id="message-dialog" aria-label="消息操作"></dialog>' +
       '<dialog class="card-dialog edit-dialog" id="edit-dialog" aria-label="编辑消息"></dialog>' +
     "</div>";
   }
@@ -851,19 +859,6 @@
     note.className = "chat-note";
     note.textContent = "你正在和 AI 扮演的「" + chat.persona.name + "」对话。TA 不是真人，回复由模型生成。";
     thread.appendChild(note);
-    var links = document.createElement("div");
-    links.className = "chat-quick-links";
-    var memLink = document.createElement("a");
-    memLink.className = "chat-memory-link";
-    memLink.href = "#/memory/" + chat.personaId;
-    memLink.textContent = "记忆 · 导入其他平台的旧对话 →";
-    links.appendChild(memLink);
-    var lookLink = document.createElement("a");
-    lookLink.className = "chat-memory-link";
-    lookLink.href = "#/appearance/" + chat.personaId;
-    lookLink.textContent = "外观 · 头像、气泡与背景 →";
-    links.appendChild(lookLink);
-    thread.appendChild(links);
     var msgs = chat.messages || [];
     msgs.forEach(function (m) { thread.appendChild(messageEl(m, chat.persona)); });
     if (!msgs.length) {
@@ -900,6 +895,7 @@
     if (!chat || !page || !scroller) return;
     var theme = CHAT_THEMES[chatThemeKey(chat.persona)] || CHAT_THEMES.sage;
     page.style.setProperty("--bubble-me", theme.meBg);
+    page.style.setProperty("--bubble-me-2", theme.meDeep);
     page.style.setProperty("--bubble-me-ink", theme.meInk);
     page.style.setProperty("--bubble-ai", theme.aiBg);
     page.style.setProperty("--bubble-ai-ink", theme.aiInk);
@@ -1405,35 +1401,110 @@
     if (isA) actions.push(["regenerate", "↻", "重新生成"]);
     actions.push(["multi", "选", "多选"]);
     actions.push(["delete", "删", "删除"]);
-    return '<div class="msg-sheet">' +
-      '<div class="msg-sheet-head"><span>消息</span>' +
-        '<button type="button" class="msg-sheet-cancel" data-msg-cancel>取消</button></div>' +
-      '<div class="msg-action-grid">' +
-        actions.map(function (a) {
-          return '<button type="button" class="msg-action' + (a[0] === "delete" ? " is-danger" : "") +
-            '" data-msg-action="' + a[0] + '">' +
-            '<span class="msg-action-icon" aria-hidden="true">' + a[1] + "</span>" +
-            "<span>" + a[2] + "</span></button>";
-        }).join("") +
-      "</div>" +
-      '<div class="msg-sheet-foot">长按消息打开 · 复制只复制文字</div>' +
+    return '<div class="msg-action-grid">' +
+      actions.map(function (a) {
+        return '<button type="button" class="msg-action' + (a[0] === "delete" ? " is-danger" : "") +
+          '" role="menuitem" data-msg-action="' + a[0] + '">' +
+          '<span class="msg-action-icon" aria-hidden="true">' + a[1] + "</span>" +
+          "<span>" + a[2] + "</span></button>";
+      }).join("") +
     "</div>";
+  }
+
+  var _msgPopoverBound = false;
+
+  function closeMessagePopover() {
+    var menu = document.getElementById("message-popover");
+    if (menu) menu.remove();
+  }
+
+  function bindMessagePopoverDismiss() {
+    if (_msgPopoverBound) return;
+    _msgPopoverBound = true;
+    document.addEventListener("pointerdown", function (ev) {
+      var menu = document.getElementById("message-popover");
+      if (!menu) return;
+      if (menu.contains(ev.target)) return;
+      closeMessagePopover();
+    }, true);
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") closeMessagePopover();
+    });
+    window.addEventListener("resize", closeMessagePopover);
+  }
+
+  var _chatMenuBound = false;
+
+  function closeChatMenu() {
+    var menu = document.getElementById("chat-menu");
+    if (menu) menu.hidden = true;
+    var btn = document.getElementById("chat-more-btn");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+  }
+
+  function bindChatMenuDismiss() {
+    if (_chatMenuBound) return;
+    _chatMenuBound = true;
+    document.addEventListener("pointerdown", function (ev) {
+      var menu = document.getElementById("chat-menu");
+      if (!menu || menu.hidden) return;
+      if (menu.contains(ev.target)) return;
+      if (ev.target.closest && ev.target.closest("#chat-more-btn")) return;
+      closeChatMenu();
+    }, true);
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") closeChatMenu();
+    });
+    window.addEventListener("resize", closeChatMenu);
   }
 
   function openMessageMenu(id) {
     var chat = state.chat;
-    var dialog = $("#message-dialog");
     var m = findChatMessage(id);
-    if (!chat || !dialog || !m) return;
+    if (!chat || !m) return;
     if (chat.streaming) { showToast("等 TA 把这条说完，再操作消息。"); return; }
-    dialog.innerHTML = messageMenuHTML(m);
-    Array.prototype.forEach.call(dialog.querySelectorAll("[data-msg-cancel]"), function (b) {
-      b.addEventListener("click", function () { dialog.close(); });
-    });
-    Array.prototype.forEach.call(dialog.querySelectorAll("[data-msg-action]"), function (b) {
+    var anchor = null;
+    var nodes = document.querySelectorAll("#chat-thread .msg");
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].dataset.id === String(id)) { anchor = nodes[i].querySelector(".msg-text"); break; }
+    }
+    if (!anchor) return;
+    closeMessagePopover();
+    var menu = document.createElement("div");
+    menu.id = "message-popover";
+    menu.className = "msg-popover";
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", "消息操作");
+    menu.innerHTML = messageMenuHTML(m);
+    document.body.appendChild(menu);
+    var rect = anchor.getBoundingClientRect();
+    var menuW = menu.offsetWidth;
+    var menuH = menu.offsetHeight;
+    var scroller = $("#chat-scroll");
+    var bounds = scroller ? scroller.getBoundingClientRect()
+      : { top: 0, bottom: window.innerHeight };
+    var pad = 10;
+    var left = Math.max(pad, Math.min(window.innerWidth - menuW - pad,
+      rect.left + rect.width / 2 - menuW / 2));
+    var top = rect.bottom + 10;
+    var above = false;
+    if (top + menuH > bounds.bottom - 8) {
+      top = rect.top - menuH - 10;
+      above = true;
+    }
+    if (top < bounds.top + 8) {
+      top = Math.min(rect.bottom + 10, bounds.bottom - menuH - 8);
+      above = false;
+    }
+    menu.classList.toggle("is-above", above);
+    menu.style.left = left + "px";
+    menu.style.top = Math.max(bounds.top + 8, top) + "px";
+    menu.style.setProperty("--arrow-x", Math.max(18, Math.min(menuW - 18,
+      rect.left + rect.width / 2 - left)) + "px");
+    Array.prototype.forEach.call(menu.querySelectorAll("[data-msg-action]"), function (b) {
       b.addEventListener("click", function () {
         var act = b.getAttribute("data-msg-action");
-        dialog.close();
+        closeMessagePopover();
         if (act === "edit") openEditMessage(m);
         else if (act === "copy") {
           copyText(m.content || "").then(function () { showToast("已复制。"); })
@@ -1449,9 +1520,7 @@
         }
       });
     });
-    dialog.onclick = function (ev) { if (ev.target === dialog) dialog.close(); };
-    if (typeof dialog.showModal === "function") dialog.showModal();
-    else dialog.setAttribute("open", "");
+    bindMessagePopoverDismiss();
   }
 
   function closeEditDialog() {
@@ -1695,8 +1764,6 @@
       thread.addEventListener("pointerleave", cancelHold);
       thread.addEventListener("contextmenu", function (ev) {
         if (!state.chat || state.chat.streaming || state.chat.selecting) return;
-        var dialog = $("#message-dialog");
-        if (dialog && dialog.open) { ev.preventDefault(); return; }
         var msg = ev.target.closest ? ev.target.closest(".msg") : null;
         if (!msg || !msg.dataset.id) return;
         ev.preventDefault();
@@ -1715,6 +1782,29 @@
         if (state.chat && state.chat.selecting) toggleSelection(msg.dataset.id);
         else openMessageMenu(msg.dataset.id);
       });
+    }
+    var scroller = $("#chat-scroll");
+    if (scroller) scroller.addEventListener("scroll", closeMessagePopover, { passive: true });
+    var moreBtn = $("#chat-more-btn");
+    var chatMenu = $("#chat-menu");
+    if (moreBtn && chatMenu) {
+      moreBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var opening = chatMenu.hidden;
+        closeMessagePopover();
+        chatMenu.hidden = !opening;
+        moreBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+      });
+      chatMenu.addEventListener("click", function (ev) {
+        var item = ev.target.closest ? ev.target.closest(".chat-menu-item") : null;
+        if (!item) return;
+        closeChatMenu();
+        if (item.tagName === "A") return;
+        var action = item.getAttribute("data-chat-menu");
+        if (action === "card") openCardDialog();
+        else if (action === "select") startSelection();
+      });
+      bindChatMenuDismiss();
     }
     var multiCancel = $("#multi-cancel");
     if (multiCancel) multiCancel.addEventListener("click", stopSelection);
@@ -2578,14 +2668,15 @@
     var customBg = safeImageURL(app.background_image);
     var autoKey = autoThemeKey(persona);
     var themeChoices = '<button type="button" class="theme-choice' + (autoOn ? " is-current" : "") +
-      '" data-theme-choice=""><span class="theme-swatch"><i style="background:' +
-      CHAT_THEMES[autoKey].meBg + '"></i><i style="background:' + CHAT_THEMES[autoKey].aiBg +
+      '" data-theme-choice=""><span class="theme-swatch"><i style="background:linear-gradient(135deg,' +
+      CHAT_THEMES[autoKey].meBg + "," + CHAT_THEMES[autoKey].meDeep +
+      ')"></i><i style="background:' + CHAT_THEMES[autoKey].aiBg +
       '"></i></span><span>自动</span></button>';
     CHAT_THEME_ORDER.forEach(function (key) {
       var tt = CHAT_THEMES[key];
       themeChoices += '<button type="button" class="theme-choice' +
         (savedTheme === key ? " is-current" : "") + '" data-theme-choice="' + key +
-        '"><span class="theme-swatch"><i style="background:' + tt.meBg + '"></i><i style="background:' +
+        '"><span class="theme-swatch"><i style="background:linear-gradient(135deg,' + tt.meBg + ',' + tt.meDeep + ')"></i><i style="background:' +
         tt.aiBg + '"></i></span><span>' + tt.label + "</span></button>";
     });
     var bgNames = { "": "默认", mist: "晨雾", peach: "桃霞", sea: "海盐", starry: "星夜", meadow: "草地" };
@@ -2601,7 +2692,7 @@
         '<p class="eyebrow">外观 · ' + esc(name) + "</p>" +
         "<h1>让 TA 更像 TA。</h1>" +
         '<p class="lede">每个角色有自己的头像、气泡配色和聊天背景。</p>' +
-        '<div class="appearance-preview" style="--bubble-me:' + th.meBg + ";--bubble-me-ink:" + th.meInk +
+        '<div class="appearance-preview" style="--bubble-me:' + th.meBg + ";--bubble-me-2:" + th.meDeep + ";--bubble-me-ink:" + th.meInk +
           ";--bubble-ai:" + th.aiBg + ";--bubble-ai-ink:" + th.aiInk + '">' +
           '<div class="preview-line preview-me"><span>今晚的月亮很好看。</span></div>' +
           '<div class="preview-line preview-ai">' +
@@ -2908,6 +2999,12 @@
   function route() {
     var parsed = parseHash(location.hash || "#/");
     var hash = parsed.path;
+    closeMessagePopover();
+    closeChatMenu();
+    var inChat = /^#\/chat\/\d+$/.test(hash);
+    document.documentElement.classList.toggle("chat-mode", inChat);
+    document.body.classList.toggle("chat-mode", inChat);
+    if (inChat) window.scrollTo(0, 0);
     if (state.installPrompt) showInstallChip();
     if (hash === "#/verify") { renderVerify(parsed.query.token || ""); return; }
     if (hash === "#/reset") { renderReset(parsed.query.token || ""); return; }
