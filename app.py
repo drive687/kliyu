@@ -51,7 +51,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.11.1-2026-12-21"
+BUILD = "0.11.2-2026-12-21"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -502,7 +502,12 @@ def clear_cookie_header() -> str:
     return "; ".join(parts)
 
 
+def media_version(data_url: str) -> str:
+    return hashlib.sha256(str(data_url or "").encode("utf-8")).hexdigest()[:12]
+
+
 def user_payload(row: sqlite3.Row) -> Dict[str, Any]:
+    avatar = row["avatar"] or ""
     return {
         "id": row["id"],
         "email": row["email"],
@@ -510,7 +515,7 @@ def user_payload(row: sqlite3.Row) -> Dict[str, Any]:
         "is_admin": bool(row["is_admin"]),
         "verified": bool(row["verified"]),
         "created_at": row["created_at"],
-        "avatar": row["avatar"] or "",
+        "avatar": ("/api/me/avatar?v=" + media_version(avatar)) if avatar else "",
         "hide_own_avatar": bool(row["hide_own_avatar"]),
         "hide_other_avatar": bool(row["hide_other_avatar"]),
     }
@@ -881,6 +886,17 @@ def parse_appearance(raw: Any) -> Dict[str, str]:
     }
 
 
+def public_appearance(persona_id: int, app: Dict[str, str]) -> Dict[str, str]:
+    out = {"theme": app.get("theme") or "", "background_preset": app.get("background_preset") or ""}
+    avatar = app.get("avatar") or ""
+    bg = app.get("background_image") or ""
+    out["avatar"] = ("/api/personas/%d/avatar?v=%s" % (persona_id, media_version(avatar))) if avatar else ""
+    out["background_image"] = (
+        "/api/personas/%d/background?v=%s" % (persona_id, media_version(bg))
+    ) if bg else ""
+    return out
+
+
 def persona_payload(row: sqlite3.Row) -> Dict[str, Any]:
     return {
         "id": row["id"],
@@ -890,7 +906,7 @@ def persona_payload(row: sqlite3.Row) -> Dict[str, Any]:
         "chat_model": effective_chat_model(row),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
-        "appearance": parse_appearance(row["appearance"]),
+        "appearance": public_appearance(int(row["id"]), parse_appearance(row["appearance"])),
     }
 
 
@@ -961,7 +977,7 @@ def list_personas(conn: sqlite3.Connection, owner_id: int) -> List[Dict[str, Any
                 "last_content": clean_text(r["last_content"], 90),
                 "updated_at": r["updated_at"],
                 "created_at": r["created_at"],
-                "avatar": parse_appearance(r["appearance"]).get("avatar", ""),
+                "avatar": public_appearance(int(r["id"]), parse_appearance(r["appearance"])).get("avatar", ""),
             }
         )
     return out
@@ -1950,6 +1966,29 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
+    def send_image_data(self, data_url: str) -> None:
+        """只给当前登录用户返回头像/背景的字节；URL 里带内容版本，可长缓存。"""
+        m = re.match(r"^data:image/(png|jpeg|webp|gif);base64,(.*)$", data_url or "", re.S)
+        if not m:
+            raise ApiError(404, "没有这张图片。")
+        try:
+            raw = base64.b64decode(m.group(2), validate=False)
+        except Exception:
+            raise ApiError(404, "没有这张图片。")
+        ctype = {"png": "image/png", "jpeg": "image/jpeg",
+                 "webp": "image/webp", "gif": "image/gif"}[m.group(1)]
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "private, max-age=31536000, immutable")
+        self.send_header("Vary", "Cookie")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        try:
+            self.wfile.write(raw)
+        except OSError:
+            pass
+
     def read_json(self, max_bytes: int = 400_000) -> Dict[str, Any]:
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -2094,6 +2133,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/me":
             u = self.current_user()
             return self.send_json(200, {"user": user_payload(u) if u else None})
+        if path == "/api/me/avatar":
+            u = self.require_user()
+            with db() as conn:
+                row = conn.execute("SELECT avatar FROM users WHERE id = ?", (u["id"],)).fetchone()
+            return self.send_image_data(row["avatar"] if row else "")
         if path == "/api/pricing":
             shown_prices = {
                 k: v for k, v in load_chat_prices().items() if k not in DISABLED_CHAT_MODELS
@@ -2119,6 +2163,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, {"items": list_personas(conn, int(u["id"]))})
         if path == "/api/models":
             return self.send_json(200, get_chat_models())
+        m = re.fullmatch(r"/api/personas/(\d+)/(avatar|background)", path)
+        if m:
+            pid = int(m.group(1))
+            u = self.require_user()
+            with db() as conn:
+                row = get_persona(conn, pid, int(u["id"]))
+                app = parse_appearance(row["appearance"])
+            data = app["avatar"] if m.group(2) == "avatar" else app["background_image"]
+            return self.send_image_data(data)
         m = re.fullmatch(r"/api/personas/(\d+)", path)
         if m:
             pid = int(m.group(1))

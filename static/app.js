@@ -139,7 +139,9 @@
 
   function safeImageURL(value) {
     var s = String(value || "");
-    return /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=\r\n]+$/.test(s) ? s : "";
+    if (/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=\r\n]+$/.test(s)) return s;
+    if (/^\/(?:api\/me\/avatar|api\/personas\/\d+\/(?:avatar|background))\?v=[0-9a-f]{12}$/.test(s)) return s;
+    return "";
   }
 
   function avatarHTML(name, image, extraClass) {

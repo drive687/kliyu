@@ -80,6 +80,12 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.11.2 修复：外观图片不再塞进每个 API JSON
+
+- 现象：换了角色背景后，`/api/personas/7` 从约 3KB 涨到 481,791 字节（其中 `background_image` 447,099、头像 29,207），手机/慢网加载很慢；用户反馈“加载失败、重载才回首页”。
+- 解决：客户端拿到的 `appearance.avatar` / `background_image` 改成带内容 sha256 版本的 URL；新增 `GET /api/personas/<id>/avatar|background?v=...` 和 `GET /api/me/avatar?v=...`，只认当前登录的拥有者，返回原始图片字节并带 `Cache-Control: private, max-age=31536000, immutable`。JSON 体积回落到几 KB；同一张图不再每次接口都传 base64。
+- 数据库里还是存 data URL，旧数据不用迁移；前端 `safeImageURL` 同时接受 data URL 和新的媒体 URL。图片改变 → v 值改变 → 新 URL，缓存不会串图。
+
 ## 0.11.1 修正（只先发测试环境）
 
 - 长按菜单从底部弹层改为**贴着气泡的深色小浮框**（带小箭头；上方/下方自动避让，避开输入栏）。
