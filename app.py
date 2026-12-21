@@ -1844,28 +1844,27 @@ def generate_seedream_image(prompt: str, size: str) -> Tuple[bytes, str]:
 
 PHOTO_BLOCK_RE = re.compile(r"```[ \t]*photo[ \t]*\r?\n([\s\S]*?)```", re.I)
 PHOTO_STYLE_PROMPTS = {
-    "hanman": (
-        "韩漫人物插画：clean crisp lineart; cel shading with soft gradient transitions; "
-        "muted elegant color palette; restrained hand-drawn character illustration; "
-        "No 3D render, no photorealism, no thick oil-paint texture, no soft V-line face, no Korean idol face type, "
-        "no text, no watermark, no border frame"
-    ),
+    "hanman": "现代韩漫风格人物插画：利落线稿、克制的自然上色、清爽的生活感、神情自然，像一帧有故事的漫画分镜",
     "japanese": "日式高级感生活摄影：自然窗光、低饱和、克制留白、胶片颗粒、真实的衣物与生活细节、不经意的抓拍感",
     "chinese": "中式高级感生活摄影：东方审美、木质纹理与暖光、克制构图、生活气息、柔和胶片质感",
     "atmospheric": "氛围感电影剧照：柔和侧光、浅景深、自然颗粒、生活细节、不经意的抓拍感",
 }
 PHOTO_HANMAN_PORTRAIT_EXTRA = (
-    "delicate refined facial rendering; polished modern manhwa finish; "
+    "clean crisp lineart; cel shading with soft gradient transitions; delicate refined facial rendering; "
+    "muted elegant color palette; polished modern manhwa finish; "
     "deep-set eyes, defined nose bridge, angular jawline, mature structured bone proportions, natural facial proportions; "
+    "No 3D render, no photorealism, no thick oil-paint texture, no soft V-line face, no Korean idol face type, "
+    "no text, no watermark, no border frame; "
 )
 PHOTO_PORTRAIT_LEAD = (
     "人物定妆照 / 角色立绘：subject perfectly centered, plain solid pure white seamless background, "
     "even soft frontal lighting with no harsh shadows; no background props; "
 )
 PHOTO_NEGATIVE_PROMPT = (
-    "画面里不要出现文字、水印、标志、二维码、边框；不要塑料皮肤、过度磨皮、过度对称、影楼摆拍、廉价特效，"
-    "不要一眼假的 AI 感。"
+    "画面里不要出现文字、水印、标志、二维码；不要塑料皮肤、过度磨皮、过度对称、影楼摆拍、廉价特效，"
+    "不要一眼假的 AI 感，保留生活痕迹与自然光。"
 )
+PHOTO_PORTRAIT_NEGATIVE = "画面里不要出现文字、水印、标志、二维码、边框；不要塑料皮肤、过度磨皮、过度对称、影楼摆拍、廉价特效，不要一眼假的 AI 感。"
 
 
 def _photo_style(raw: Any) -> str:
@@ -1920,14 +1919,20 @@ def extract_photo_request(content: str) -> Tuple[str, Optional[Dict[str, str]]]:
 def build_photo_prompt(photo: Dict[str, str]) -> str:
     style = photo.get("style") if photo.get("style") in PHOTO_STYLE_PROMPTS else "atmospheric"
     prompt = photo.get("prompt") or ""
-    if photo.get("kind") == "portrait":
+    kind = photo.get("kind")
+    style_prompt = PHOTO_STYLE_PROMPTS[style]
+    if kind == "portrait":
         lead = PHOTO_PORTRAIT_LEAD
-    elif photo.get("kind") == "selfie":
-        lead = "自拍视角，以角色本人为画面主体，手机离脸稍远，避免广角贴脸变形；不要把手伸到镜头前或夸张透视，手放自然位置；保留角色所在环境与生活化构图；"
+        tail = PHOTO_PORTRAIT_NEGATIVE
+        if style == "hanman":
+            style_prompt += "；" + PHOTO_HANMAN_PORTRAIT_EXTRA
+    elif kind == "selfie":
+        lead = "自拍视角，以角色本人为画面主体，镜头像随手举起手机；"
+        tail = PHOTO_NEGATIVE_PROMPT
     else:
         lead = "以角色眼前的生活场景为主体，人物可以自然入镜；"
-    style_prompt = PHOTO_STYLE_PROMPTS[style]
-    if style == "hanman" and photo.get("kind") != "portrait":
+        tail = PHOTO_NEGATIVE_PROMPT
+    if style == "hanman" and kind != "portrait":
         # 自拍/场景不要套定妆照那套通用"深眼窝、锐下颌、成熟骨相"模板脸。
         prompt = re.sub(
             r"deep-set eyes\s*[,;，；]\s*defined nose bridge\s*[,;，；]\s*angular jawline\s*[,;，；]\s*"
@@ -1937,11 +1942,9 @@ def build_photo_prompt(photo: Dict[str, str]) -> str:
             prompt = re.sub(re.escape(phrase), "", prompt, flags=re.I)
         prompt = re.sub(r"[,;，；]\s*(?=[,;，；。])", "", prompt)
         prompt = re.sub(r"\s{2,}", " ", prompt).strip(" ,;，；")
-    elif style == "hanman":
-        style_prompt += "；" + PHOTO_HANMAN_PORTRAIT_EXTRA
     return "%s。%s%s。%s" % (
         style_prompt, lead, prompt,
-        PHOTO_NEGATIVE_PROMPT,
+        tail,
     )[:1900]
 
 
