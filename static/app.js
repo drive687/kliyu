@@ -769,7 +769,7 @@
       '<div class="chat-menu" id="chat-menu" role="menu" hidden>' +
         '<a class="chat-menu-item" role="menuitem" href="#/appearance/' + persona.id + '">更改外观</a>' +
         '<a class="chat-menu-item" role="menuitem" href="#/memory/' + persona.id + '">导入旧对话</a>' +
-        '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="image">生成插画</button>' +
+        '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="image">生成插画 · 按张收费</button>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="card">查看角色卡</button>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="select">多选消息</button>' +
         '<a class="chat-menu-item" role="menuitem" href="#/settings">头像与显示设置</a>' +
@@ -935,7 +935,7 @@
     var card = document.createElement("div");
     card.className = "doc-file-card";
     card.innerHTML = '<div class="doc-file-head"><span class="doc-file-mark" aria-hidden="true">文</span>' +
-      '<div class="doc-file-title"><strong>文件</strong><small>按这条回复排版，点一下直接下载</small></div></div>' +
+      '<div class="doc-file-title"><strong>文件</strong><small>按这条回复排版，点一下直接下载 · 不收费</small></div></div>' +
       '<div class="doc-file-actions">' +
         '<a class="doc-file-chip" href="/api/messages/' + m.id + '/export?format=docx" download>Word .docx</a>' +
         '<a class="doc-file-chip" href="/api/messages/' + m.id + '/export?format=pdf" download>PDF</a>' +
@@ -962,7 +962,7 @@
       '<div class="export-head"><p class="eyebrow">导出文件</p>' +
         '<button type="button" class="sheet-close" id="export-close" aria-label="关闭">×</button></div>' +
       "<h2>把这条回复存下来</h2>" +
-      '<p class="muted">会按回复里的标题、段落、列表、代码和表格排版。文件立刻下载。</p>' +
+      '<p class="muted">会按回复里的标题、段落、列表、代码和表格排版。文件立刻下载，<strong>导出不收费</strong>。</p>' +
       '<div class="export-options">' +
         option("docx", "Word 文档 <small>.docx</small>", "可继续编辑，适合论文/报告/文案") +
         option("pdf", "PDF", "排版固定，适合阅读、打印") +
@@ -992,10 +992,10 @@
     var sizes = ["1K", "2K", "4K"];
     var chosen = "1K";
     dialog.innerHTML = '<div class="image-sheet">' +
-      '<div class="export-head"><p class="eyebrow">生成插画 · Seedream 5.5</p>' +
+      '<div class="export-head"><p class="eyebrow">生成插画 · Seedream 5.5 · 按张收费</p>' +
         '<button type="button" class="sheet-close" id="image-close" aria-label="关闭">×</button></div>' +
       "<h2>想画什么？</h2>" +
-      '<p class="muted">一张一次，按上游价收费。确认后才会扣余额；没画出来会自动退回。</p>' +
+      '<p class="image-charge-note"><strong>收费提醒：</strong>生成插画按张收费，只有你点下面的「确认生成」按钮才会扣一次；取消、关闭、生成失败都不扣钱。文档导出和图纸渲染不收费。</p>' +
       '<label class="image-label" for="image-prompt">画面描述</label>' +
       '<textarea id="image-prompt" maxlength="1000" rows="4" placeholder="比如：雨夜的旧书店，暖黄灯光，水彩插画，画面里不要文字"></textarea>' +
       '<div class="image-size-row">' +
@@ -1004,7 +1004,7 @@
             k + " · " + money(SEEDREAM_PRICES[k]) + "</button>";
         }).join("") +
       "</div>" +
-      '<p class="image-hint">Seedream 5.5 通常约 20 秒。出图会保存成这一轮消息，预览图压到 1600px；需要更高质量以后可再调。</p>' +
+      '<p class="image-hint">选中尺寸后，下面按钮会显示本张金额。Seedream 5.5 通常约 20 秒；出图会保存成这一轮消息，预览图压到 1600px。</p>' +
       '<p class="image-state" id="image-state" role="status"></p>' +
       '<div class="image-actions">' +
         '<button type="button" class="btn btn-ghost" id="image-cancel">取消</button>' +
@@ -2516,7 +2516,7 @@
   }
 
   function ledgerRowsHTML(items) {
-      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", refund: "计费异常退款" };
+      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", image: "生成插画", image_refund: "插画失败退回", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", refund: "计费异常退款" };
     if (!items || !items.length) return '<div class="empty">还没有账单。</div>';
     return items.map(function (x) {
       var amt = Number(x.amount_cents || 0);
@@ -2542,7 +2542,10 @@
         " · 每百万 token</span>" +
         '<span class="price-turns">¥10 ≈ 短 ' + esc(hint.short) + " 轮 / 长 " + esc(hint.long) + " 轮</span></div>";
     }).join("") + "</div>" +
-      '<p class="muted small">计价 = 输入 token × 输入价 + 输出 token × 输出价，按百万 token 折算；每次调用最低 1 分。</p>';
+      '<p class="muted small">计价 = 输入 token × 输入价 + 输出 token × 输出价，按百万 token 折算；每次调用最低 1 分。</p>' +
+      '<p class="muted small">生成插画（Seedream 5.5）：' +
+        ["1K", "2K", "4K"].map(function (k) { return k + " " + money(SEEDREAM_PRICES[k]); }).join(" / ") +
+        "，按张计费（上游价）；只有确认生成才扣，取消或失败不扣。文档导出与图纸不收费。</p>";
   }
 
   function renderRecharge() {
