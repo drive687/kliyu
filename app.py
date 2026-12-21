@@ -1846,8 +1846,7 @@ PHOTO_BLOCK_RE = re.compile(r"```[ \t]*photo[ \t]*\r?\n([\s\S]*?)```", re.I)
 PHOTO_STYLE_PROMPTS = {
     "hanman": (
         "韩漫人物插画：clean crisp lineart; cel shading with soft gradient transitions; "
-        "delicate refined facial rendering; muted elegant color palette; polished modern manhwa finish; "
-        "deep-set eyes, defined nose bridge, angular jawline, mature structured bone proportions, natural facial proportions; "
+        "muted elegant color palette; restrained hand-drawn character illustration; "
         "No 3D render, no photorealism, no thick oil-paint texture, no soft V-line face, no Korean idol face type, "
         "no text, no watermark, no border frame"
     ),
@@ -1855,6 +1854,10 @@ PHOTO_STYLE_PROMPTS = {
     "chinese": "中式高级感生活摄影：东方审美、木质纹理与暖光、克制构图、生活气息、柔和胶片质感",
     "atmospheric": "氛围感电影剧照：柔和侧光、浅景深、自然颗粒、生活细节、不经意的抓拍感",
 }
+PHOTO_HANMAN_PORTRAIT_EXTRA = (
+    "delicate refined facial rendering; polished modern manhwa finish; "
+    "deep-set eyes, defined nose bridge, angular jawline, mature structured bone proportions, natural facial proportions; "
+)
 PHOTO_PORTRAIT_LEAD = (
     "人物定妆照 / 角色立绘：subject perfectly centered, plain solid pure white seamless background, "
     "even soft frontal lighting with no harsh shadows; no background props; "
@@ -1920,11 +1923,24 @@ def build_photo_prompt(photo: Dict[str, str]) -> str:
     if photo.get("kind") == "portrait":
         lead = PHOTO_PORTRAIT_LEAD
     elif photo.get("kind") == "selfie":
-        lead = "自拍视角，以角色本人为画面主体，镜头像随手举起手机；保留角色所在环境与生活化构图；"
+        lead = "自拍视角，以角色本人为画面主体，手机离脸稍远，避免广角贴脸变形；不要把手伸到镜头前或夸张透视，手放自然位置；保留角色所在环境与生活化构图；"
     else:
         lead = "以角色眼前的生活场景为主体，人物可以自然入镜；"
+    style_prompt = PHOTO_STYLE_PROMPTS[style]
+    if style == "hanman" and photo.get("kind") != "portrait":
+        # 自拍/场景不要套定妆照那套通用"深眼窝、锐下颌、成熟骨相"模板脸。
+        prompt = re.sub(
+            r"deep-set eyes\s*[,;，；]\s*defined nose bridge\s*[,;，；]\s*angular jawline\s*[,;，；]\s*"
+            r"mature structured bone proportions\s*[,;，；]\s*natural facial proportions",
+            "", prompt, flags=re.I)
+        for phrase in ("delicate refined facial rendering", "polished modern manhwa finish"):
+            prompt = re.sub(re.escape(phrase), "", prompt, flags=re.I)
+        prompt = re.sub(r"[,;，；]\s*(?=[,;，；。])", "", prompt)
+        prompt = re.sub(r"\s{2,}", " ", prompt).strip(" ,;，；")
+    elif style == "hanman":
+        style_prompt += "；" + PHOTO_HANMAN_PORTRAIT_EXTRA
     return "%s。%s%s。%s" % (
-        PHOTO_STYLE_PROMPTS[style], lead, prompt,
+        style_prompt, lead, prompt,
         PHOTO_NEGATIVE_PROMPT,
     )[:1900]
 
