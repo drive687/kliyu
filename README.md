@@ -163,9 +163,13 @@ python3 app.py
 | `KY_ZL_KEY` | 无（必须） | 上游 key；也兼容 `ZL_KEY` |
 | `KY_UPSTREAM_BASE` | `https://api.zhankaiai.cn` | 上游地址；兼容 `ZL_BASE` |
 | `KY_CHAT_MODEL` | `gpt-6.3-astra` | 聊天模型（旧变量 `KY_MODEL` 仍兼容） |
-| `KY_PARSE_MODEL` | `claude-sonnet-5-5` | 整理人设的模型 |
-| `KY_CREATIVE_MODEL` | `gemini-4-carbon` | 创意补全的模型 |
+| `KY_PARSE_MODEL` | `deepseek-flash` | 整理人设的模型（0.10.1 起，官方直连） |
+| `KY_CREATIVE_MODEL` | `deepseek-flash` | 创意补全的模型（0.10.1 起，官方直连） |
+| `KY_PARSE_FALLBACK_MODEL` | `gpt-6.2-sol` | 整理失败后的备用模型 |
+| `KY_CREATIVE_FALLBACK_MODEL` | `gpt-6.2-sol` | 创意补全失败后的备用模型 |
 | `KY_BACKUP_MODEL` | `deepseek-flash` | 备选；上面三个失败时自动兜底 |
+| `KY_DEEPSEEK_KEY` | 无 | DeepSeek 官方 key，只在 env，不进 repo |
+| `KY_DEEPSEEK_BASE` | `https://api.deepseek.com` | DeepSeek 官方地址 |
 | `KY_MODEL_CATALOG_URL` | `https://mywuxian.com/api/models` | 玩家可选模型目录；取不到用快照 |
 | `KY_PORT` | `8781` | 端口 |
 | `KY_HOST` | `127.0.0.1` | 默认只听本机 |
