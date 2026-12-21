@@ -788,6 +788,7 @@
           "</button>" +
         "</form>" +
         '<p class="composer-hint">Enter 发送 · Shift + Enter 换行</p>' +
+        '<p class="composer-queue" id="composer-queue" hidden></p>' +
         '<p class="composer-charge">TA 发图：1K · 33 分/张 · 自动扣，失败退回</p>' +
       "</div>" +
       '<div class="multi-bar" id="multi-bar" hidden>' +
@@ -1443,7 +1444,7 @@
   function renderChat(pid) {
     var seq = ++state.renderSeq;
     state.chat = { personaId: pid, persona: null, messages: [], streaming: false,
-      selecting: false, selected: {} };
+      selecting: false, selected: {}, pendingSends: [] };
     app.innerHTML = '<div class="loading">……</div>';
     api("/api/personas/" + pid).then(function (data) {
       if (seq !== state.renderSeq) return;
@@ -1453,7 +1454,8 @@
         messages: data.messages || [],
         streaming: false,
         selecting: false,
-        selected: {}
+        selected: {},
+        pendingSends: []
       };
       app.innerHTML = chatShellHTML(data.persona);
       rebuildThread();
@@ -2022,8 +2024,6 @@
       (later ? "它后面的 " + later + " 条消息会一起删掉。" : "") +
       "这次会按正常一轮扣费。")) return;
     chat.streaming = true;
-    var sendBtn = $("#send-btn");
-    if (sendBtn) sendBtn.disabled = true;
     chat.messages = chat.messages.slice(0, idx);
     rebuildThread();
     var scroller = $("#chat-scroll");
@@ -2080,6 +2080,10 @@
         var btn = $("#send-btn");
         if (btn) btn.disabled = false;
         setChatTyping(false);
+        if (!sendNextQueued(chat)) {
+          var ri = $("#chat-input");
+          if (ri && document.body.contains(ri)) ri.focus();
+        }
       }
     });
   }
@@ -2201,22 +2205,61 @@
     });
   }
 
-  function sendChat() {
+  function renderQueueHint(chat) {
+    var hint = $("#composer-queue");
+    if (!hint) return;
+    var n = (chat && chat.pendingSends) ? chat.pendingSends.length : 0;
+    hint.hidden = !n;
+    hint.textContent = n ? "已排队 " + n + " 条：当前回复结束后自动发送" : "";
+  }
+
+  function sendNextQueued(chat) {
+    if (!chat || !chat.pendingSends || !chat.pendingSends.length) return false;
+    var next = chat.pendingSends.shift();
+    renderQueueHint(chat);
+    chat.streaming = true;
+    setChatTyping(true);
+    setTimeout(function () {
+      if (state.chat !== chat) return;
+      chat.streaming = false;
+      sendChat(next);
+    }, 250);
+    return true;
+  }
+
+  function sendChat(queuedText) {
     var chat = state.chat;
-    if (!chat || chat.streaming || chat.selecting) return;
+    if (!chat || chat.selecting) return;
     var ta = $("#chat-input");
     var sendBtn = $("#send-btn");
     var scroller = $("#chat-scroll");
     var thread = $("#chat-thread");
     if (!ta || !sendBtn || !scroller || !thread) return;
-    var text = ta.value.trim();
+    var fromQueue = typeof queuedText === "string";
+    var text = (fromQueue ? queuedText : ta.value).trim();
     if (!text) return;
     if (text.length > 4000) { showToast("这太长了，分几段说给 TA 听。"); return; }
 
+    if (chat.streaming) {
+      if (fromQueue) return;
+      chat.pendingSends = chat.pendingSends || [];
+      if (chat.pendingSends.length >= 5) {
+        showToast("先排 5 条，等 TA 回完这些再加。", 3200);
+        return;
+      }
+      chat.pendingSends.push(text);
+      ta.value = "";
+      autoGrow(ta);
+      renderQueueHint(chat);
+      showToast("已排好，TA 回完这条就接着发。", 2600);
+      return;
+    }
+
     chat.streaming = true;
-    sendBtn.disabled = true;
-    ta.value = "";
-    autoGrow(ta);
+    if (!fromQueue) {
+      ta.value = "";
+      autoGrow(ta);
+    }
 
     var oldEmpty = thread.querySelector(".chat-empty");
     if (oldEmpty) oldEmpty.remove();
@@ -2226,6 +2269,7 @@
     setChatTyping(true);
     scrollBottom(scroller);
 
+    var failed = false;
     var assistantContent = "";
     var failure = null;
     var doneEvent = null;
@@ -2320,10 +2364,17 @@
       return pump();
     }).catch(function (err) {
       // 失败：把刚画的两条收回去，跟服务器对齐
+      failed = true;
       userEl.remove();
       if (ta && document.body.contains(ta)) {
-        ta.value = text;
+        var draft = ta.value.trim();
+        var pending = chat.pendingSends || [];
+        chat.pendingSends = [];
+        var restoreParts = [text].concat(pending);
+        if (draft) restoreParts.push(draft);
+        ta.value = restoreParts.join("\n\n");
         autoGrow(ta);
+        renderQueueHint(chat);
       }
       showToast(err.message || "发送失败，再试一次。", 4600);
       if (state.chat === chat) {
@@ -2340,7 +2391,9 @@
         var btn = $("#send-btn");
         if (btn) btn.disabled = false;
         setChatTyping(false);
-        if (ta && document.body.contains(ta)) ta.focus();
+        if (!failed && sendNextQueued(chat)) {
+          // 已排好的下一条会在 250ms 后自动发；期间保持输入可用。
+        } else if (ta && document.body.contains(ta)) ta.focus();
       }
     });
   }

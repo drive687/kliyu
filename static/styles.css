@@ -1464,6 +1464,16 @@ textarea {
   text-align: right;
 }
 
+.composer-queue {
+  width: 100%;
+  max-width: 800px;
+  margin: 7px auto 0;
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+}
+
 @media (min-width: 760px) {
   .composer-hint {
     display: block;

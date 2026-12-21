@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.4-2026-12-21"
+BUILD = "0.12.5-2026-12-21"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -1956,9 +1956,17 @@ def looks_like_image_request(text: str) -> bool:
         return False
     if re.search(r"流程图|工程图|平面图|示意图|图纸|svg|mermaid|论文|报告|表格|文档|代码|文章|作文|小说|合同|简历|方案|文案|总结|大纲", s, re.I):
         return False
+    if re.search(r"(?:这张|那张|这幅|那幅|这个|那个|我的|我拍的|你发的).{0,8}(?:照片|自拍|图片|图|画)", s):
+        return False
+    if re.search(r"(?:我|刚才|刚刚|已经|昨天|之前).{0,5}(?:拍了|照了|发了).{0,4}(?:照片|图|自拍|照)", s):
+        return False
+    if re.fullmatch(r"(?:你|您)?(?:到底)?(?:会不会|会|擅长|喜欢)?(?:拍照|摄影|自拍)(?:吗|嘛|不)?[？?。!！]*", s):
+        return False
     if re.search(r"长什么样|长啥样|露个脸|自拍|自画像|写真|风景照|风景图", s):
         return True
     if re.search(r"照片|相片|画像|立绘", s) and re.search(r"给我|发|来|看看|想看|想看看|要看|拍|晒|展示|瞧瞧|拿", s):
+        return True
+    if re.search(r"给我看|让我看|我要看", s):
         return True
     if re.search(r"(?:看|看看|想看|给我看).{0,5}(?:腹肌|肌肉|身材|锁骨|手臂|腰腹)", s):
         return True
@@ -3873,6 +3881,9 @@ class Handler(BaseHTTPRequestHandler):
                                  (charged_est - settled, uid))
 
             content, photo_req = extract_photo_request(content)
+            if photo_req and not looks_like_image_request(request_text):
+                # 模型自己觉得该发、但玩家没有明确要图：服务端也不出图（花销/打扰都拦住）。
+                photo_req = None
             photo_state: Dict[str, Any] = {"ok": False, "cost": 0, "image_id": 0, "error": ""}
             if photo_req:
                 photo_state = auto_character_image(uid, pid, photo_req)
