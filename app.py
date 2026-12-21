@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.6-2026-12-21"
+BUILD = "0.12.7-2026-12-21"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -633,6 +633,7 @@ CREATE TABLE IF NOT EXISTS personas (
     source_text TEXT NOT NULL DEFAULT '',
     chat_model TEXT NOT NULL DEFAULT '',
     appearance TEXT NOT NULL DEFAULT '{}',
+    is_sample INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -734,6 +735,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE personas ADD COLUMN owner_id INTEGER NOT NULL DEFAULT 0")
         if "appearance" not in cols:
             conn.execute("ALTER TABLE personas ADD COLUMN appearance TEXT NOT NULL DEFAULT '{}'")
+        if "is_sample" not in cols:
+            conn.execute("ALTER TABLE personas ADD COLUMN is_sample INTEGER NOT NULL DEFAULT 0")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_personas_owner ON personas(owner_id, updated_at DESC)")
         ocols = {r[1] for r in conn.execute("PRAGMA table_info(orders)").fetchall()}
         if "pay_ref" not in ocols:
@@ -810,6 +813,7 @@ def add_ledger(conn: sqlite3.Connection, user_id: int, kind: str, amount_cents: 
 CARD_TEXT_LIMITS = {
     "tagline": 160,
     "age": 20,
+    "gender": 20,
     "relation": 160,
     "voice": 800,
     "background": 4000,
@@ -837,6 +841,9 @@ def normalize_card(raw: Any, fallback_name: str = "") -> Dict[str, Any]:
         if key == "tagline":
             continue
         out[key] = clean_text(raw.get(key), limit)
+    out["gender"] = {"male": "male", "女": "female", "female": "female", "男": "male"}.get(
+        out.get("gender", "").strip().lower(), ""
+    )
     parsed_age = extract_age(out["age"])
     if parsed_age is not None:
         out["age"] = str(parsed_age)
@@ -994,6 +1001,8 @@ def list_personas(conn: sqlite3.Connection, owner_id: int) -> List[Dict[str, Any
                 "name": r["name"],
                 "tagline": card.get("tagline") or "",
                 "type": card.get("type") or "companion",
+                "gender": card.get("gender") or "",
+                "is_sample": bool(r["is_sample"]),
                 "age": card.get("age") or "",
                 "chat_model": effective_chat_model(r),
                 "message_count": r["message_count"],
@@ -1021,8 +1030,8 @@ def seed_demo_personas(conn: sqlite3.Connection, owner_id: int, force: bool = Fa
                 continue
             source_text = clean_text(data.get("source_text"), MAX_SOURCE_CHARS)
             cur = conn.execute(
-                "INSERT INTO personas(owner_id, name, card, source_text, chat_model, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO personas(owner_id, name, card, source_text, chat_model, created_at, updated_at, is_sample) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
                 (owner_id, name, json.dumps(card, ensure_ascii=False), source_text, CHAT_MODEL, ts, ts),
             )
             pid = int(cur.lastrowid)
@@ -1051,6 +1060,7 @@ JSON 字段（全部必须出现）：
   "name": "角色名",
   "tagline": "原文里的一句话介绍；原文没有就留空",
   "type": "companion 或 story",
+  "gender": "male 或 female；原文明确写出的角色性别，没有就留空",
   "age": "年龄，用阿拉伯数字写，例如 29；原文没有就留空",
   "relation": "和用户的关系、怎么称呼用户",
   "personality": ["性格特点", "..."],

@@ -413,6 +413,89 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
+.roster-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.roster-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.roster-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.roster-tab {
+  appearance: none;
+  margin-bottom: -1px;
+  padding: 10px 8px 11px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--ink-3);
+  font: 500 17px/1.2 var(--serif);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.roster-tab.is-active {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+.roster-tab-n {
+  margin-left: 6px;
+  color: var(--ink-3);
+  font: 11px var(--sans);
+  vertical-align: 2px;
+}
+
+.roster-genders {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  padding-bottom: 8px;
+}
+
+.gender-btn {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-3);
+  font: 21px/1 var(--sans);
+  cursor: pointer;
+}
+
+.gender-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.gender-btn:focus-visible,
+.roster-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.roster-desc {
+  margin: -4px 0 16px;
+}
+
 .persona-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -505,6 +588,18 @@ textarea {
   background: var(--line);
 }
 
+.avatar.avatar-default {
+  overflow: hidden;
+  background: #e8e6df;
+  color: #aaa79d;
+}
+
+.avatar.avatar-default svg {
+  display: block;
+  width: 72%;
+  height: 72%;
+}
+
 .avatar img {
   display: block;
   width: 100%;
@@ -542,6 +637,13 @@ textarea {
   font-weight: 600;
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+
+.gender-mark {
+  margin-left: 5px;
+  color: var(--ink-3);
+  font: 13px/1 var(--sans);
+  white-space: nowrap;
 }
 
 .persona-text .tagline {
@@ -862,6 +964,49 @@ textarea {
 }
 
 .type-option input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.gender-options {
+  display: flex;
+  gap: 10px;
+}
+
+.gender-option {
+  position: relative;
+  display: block;
+  cursor: pointer;
+}
+
+.gender-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.gender-option span {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 48px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--ink-3);
+  font-size: 24px;
+  line-height: 1;
+  transition: border-color 0.2s var(--ease), background 0.2s var(--ease), color 0.2s var(--ease);
+}
+
+.gender-option input:checked + span {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.gender-option input:focus-visible + span {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

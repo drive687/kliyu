@@ -13,6 +13,8 @@
 
   var state = {
     personas: [],
+    rosterTab: "story",
+    rosterGender: "",
     newSource: "",
     newDraft: null,
     newFilled: [],
@@ -144,27 +146,35 @@
     return "";
   }
 
+  var DEFAULT_AVATAR_SVG = '<svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">' +
+    '<circle cx="32" cy="21" r="11.5" fill="currentColor"/>' +
+    '<path d="M11 62c1.8-14.6 9.5-23.5 21-23.5S51.2 47.4 53 62" fill="currentColor"/>' +
+  "</svg>";
+
   function avatarHTML(name, image, extraClass) {
     var safe = safeImageURL(image);
-    var cls = "avatar " + (safe ? "has-img" : toneClass(name)) + (extraClass ? " " + extraClass : "");
-    return '<span class="' + cls + '" aria-hidden="true">' +
-      (safe ? '<img src="' + esc(safe) + '" alt="">' : esc(firstChar(name))) +
-    "</span>";
+    if (!safe) {
+      return '<span class="avatar avatar-default' + (extraClass ? " " + extraClass : "") +
+        '" aria-hidden="true">' + DEFAULT_AVATAR_SVG + "</span>";
+    }
+    return '<span class="avatar has-img' + (extraClass ? " " + extraClass : "") +
+      '" aria-hidden="true"><img src="' + esc(safe) + '" alt=""></span>';
   }
 
   function avatarEl(name, image, extraClass) {
-    var span = document.createElement("span");
     var safe = safeImageURL(image);
-    span.className = "avatar " + (safe ? "has-img" : toneClass(name)) + (extraClass ? " " + extraClass : "");
-    span.setAttribute("aria-hidden", "true");
-    if (safe) {
-      var img = document.createElement("img");
-      img.src = safe;
-      img.alt = "";
-      span.appendChild(img);
-    } else {
-      span.textContent = firstChar(name);
+    if (!safe) {
+      var holder = document.createElement("span");
+      holder.innerHTML = avatarHTML(name, "", extraClass);
+      return holder.firstElementChild;
     }
+    var span = document.createElement("span");
+    span.className = "avatar has-img" + (extraClass ? " " + extraClass : "");
+    span.setAttribute("aria-hidden", "true");
+    var img = document.createElement("img");
+    img.src = safe;
+    img.alt = "";
+    span.appendChild(img);
     return span;
   }
 
@@ -279,13 +289,20 @@
   // 首页
   // -----------------------------------------------------------------------
 
+  function genderMarkHTML(gender) {
+    if (gender !== "male" && gender !== "female") return "";
+    var label = gender === "male" ? "男性" : "女性";
+    return '<span class="gender-mark" title="' + label + '" aria-label="' + label + '">' +
+      (gender === "male" ? "♂" : "♀") + "</span>";
+  }
+
   function personaCardHTML(p) {
     var tagline = p.tagline || "还没有一句话介绍。";
     return '<a class="persona-card" href="#/chat/' + p.id + '">' +
       '<div class="persona-top">' +
         avatarHTML(p.name, p.avatar) +
         '<div class="persona-text">' +
-          "<h3>" + esc(p.name) + "</h3>" +
+          "<h3>" + esc(p.name) + genderMarkHTML(p.gender) + "</h3>" +
           '<p class="tagline">' + esc(tagline) + "</p>" +
         "</div>" +
       "</div>" +
@@ -321,10 +338,88 @@
     "</section>";
   }
 
+  var ROSTER_TABS = [
+    { key: "story", label: "剧情" },
+    { key: "companion", label: "陪伴" },
+    { key: "added", label: "已加" }
+  ];
+
+  function rosterTabItems(personas, tab) {
+    return personas.filter(function (p) {
+      if (tab === "added") return !p.is_sample;
+      return (p.type === "story" ? "story" : "companion") === tab;
+    });
+  }
+
+  function rosterDesc(tab) {
+    if (tab === "added") return "你自己添加的角色。";
+    return typeDesc(tab);
+  }
+
+  function rosterAreaHTML(personas) {
+    var tab = state.rosterTab;
+    if (tab !== "story" && tab !== "companion" && tab !== "added") tab = "story";
+    var tabs = ROSTER_TABS.map(function (t) {
+      var n = rosterTabItems(personas, t.key).length;
+      return '<button type="button" class="roster-tab' + (tab === t.key ? " is-active" : "") +
+        '" role="tab" aria-selected="' + (tab === t.key ? "true" : "false") +
+        '" data-roster-tab="' + t.key + '">' + esc(t.label) +
+        '<span class="roster-tab-n">' + n + "</span></button>";
+    }).join("");
+    var genders = [
+      { key: "male", icon: "♂", label: "只看男性" },
+      { key: "female", icon: "♀", label: "只看女性" }
+    ];
+    var genderBtns = genders.map(function (g) {
+      var active = !state.rosterGender || state.rosterGender === g.key;
+      return '<button type="button" class="gender-btn' + (active ? " is-active" : "") +
+        '" data-roster-gender="' + g.key + '" aria-pressed="' +
+        (state.rosterGender === g.key ? "true" : "false") +
+        '" aria-label="' + g.label + '" title="' + g.label + '">' + g.icon + "</button>";
+    }).join("");
+    var items = rosterTabItems(personas, tab);
+    if (state.rosterGender) {
+      items = items.filter(function (p) { return p.gender === state.rosterGender; });
+    }
+    var body = items.length
+      ? '<div class="persona-grid">' + items.map(personaCardHTML).join("") + "</div>"
+      : '<div class="roster-empty"><span>' +
+        (tab === "added" ? "还没有已加的角色。" : "这个分类里还没有角色。") +
+        '</span><a class="text-link" href="#/new">去新建 →</a></div>';
+    return '<div class="roster-toolbar">' +
+        '<div class="roster-tabs" role="tablist" aria-label="角色分类">' + tabs + "</div>" +
+        '<div class="roster-genders" role="group" aria-label="按性别筛选">' + genderBtns + "</div>" +
+      "</div>" +
+      '<p class="type-desc roster-desc">' + esc(rosterDesc(tab)) + "</p>" + body;
+  }
+
+  function renderRosterArea() {
+    var area = document.getElementById("roster-area");
+    if (!area) return;
+    area.innerHTML = rosterAreaHTML(state.personas || []);
+  }
+
+  function wireRosterArea() {
+    var area = document.getElementById("roster-area");
+    if (!area) return;
+    area.addEventListener("click", function (ev) {
+      var tab = ev.target.closest ? ev.target.closest("[data-roster-tab]") : null;
+      if (tab) {
+        state.rosterTab = tab.getAttribute("data-roster-tab") || "story";
+        renderRosterArea();
+        return;
+      }
+      var gender = ev.target.closest ? ev.target.closest("[data-roster-gender]") : null;
+      if (gender) {
+        var v = gender.getAttribute("data-roster-gender");
+        state.rosterGender = state.rosterGender === v ? "" : v;
+        renderRosterArea();
+      }
+    });
+  }
+
   function homeHTML(personas) {
     var count = personas.length ? personas.length + " 位" : "";
-    var story = personas.filter(function (p) { return p.type === "story"; });
-    var companion = personas.filter(function (p) { return p.type !== "story"; });
     return '<div class="page home">' +
       topbarHTML() +
       '<main class="home-main">' +
@@ -351,8 +446,7 @@
             '<h2 id="roster-title">你的角色</h2>' +
             '<span class="count">' + esc(count) + "</span>" +
           "</div>" +
-          typeRosterHTML("story", story) +
-          typeRosterHTML("companion", companion) +
+          '<div id="roster-area">' + rosterAreaHTML(personas) + "</div>" +
         "</section>" +
       "</main>" +
       '<footer class="foot">' +
@@ -374,6 +468,7 @@
       if (seq !== state.renderSeq) return;
       state.personas = (data && data.items) || [];
       app.innerHTML = homeHTML(state.personas);
+      wireRosterArea();
     }).catch(function (err) {
       if (seq !== state.renderSeq) return;
       app.innerHTML = errorPageHTML(err.message);
@@ -386,7 +481,7 @@
 
   function blankCard() {
     return {
-      name: "", tagline: "", type: "companion", age: "", relation: "",
+      name: "", tagline: "", type: "companion", gender: "", age: "", relation: "",
       personality: [], voice: "", background: "", scenario: "",
       greeting: "", examples: [], boundaries: "", rating: "general"
     };
@@ -584,6 +679,13 @@
       }
     }
     var type = card.type === "story" ? "story" : "companion";
+    var gender = card.gender === "female" ? "female" : (card.gender === "male" ? "male" : "");
+    var genderOption = function (value, icon, label) {
+      return '<label class="gender-option" title="' + label + '">' +
+        '<input type="radio" name="gender" value="' + value + '" aria-label="' + label + '"' +
+        (gender === value ? " checked" : "") + ">" +
+        "<span>" + icon + "</span></label>";
+    };
     var personality = Array.isArray(card.personality) ? card.personality.join("\n") : String(card.personality || "");
     var hasAgencyFields = ["goal_now", "secret", "stake", "stress_tell", "attitude", "body"].some(function (k) { return !!card[k]; });
     var option = function (value, title, desc) {
@@ -613,6 +715,13 @@
             '<div class="type-options" role="radiogroup" aria-labelledby="type-label">' +
               option("companion", "陪伴型", typeDesc("companion")) +
               option("story", "剧情型", typeDesc("story")) +
+            "</div>" +
+          "</div>" +
+          '<div class="field">' +
+            '<p class="field-label" id="gender-label">性别</p>' +
+            '<div class="gender-options" role="radiogroup" aria-labelledby="gender-label">' +
+              genderOption("male", "♂", "男性") +
+              genderOption("female", "♀", "女性") +
             "</div>" +
           "</div>" +
           fieldHTML({ id: "f-relation", label: "与你的关系", value: card.relation || "", placeholder: "例如：住在同一条街的旧识" }) +
@@ -661,10 +770,14 @@
       if (!ageIsAdult(age)) { showToast("角色年龄必须是 18 岁或以上。"); $("#f-age").focus(); return; }
       var checked = document.querySelector('input[name="type"]:checked');
       var type = checked ? checked.value : "companion";
+      var genderChecked = document.querySelector('input[name="gender"]:checked');
+      if (!genderChecked) { showToast("选一下性别图标。"); return; }
+      var gender = genderChecked.value;
       var newCard = {
         name: name,
         tagline: $("#f-tagline").value.trim(),
         type: type,
+        gender: gender,
         age: age,
         relation: $("#f-relation").value.trim(),
         personality: $("#f-personality").value.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 8),
