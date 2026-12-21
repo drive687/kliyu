@@ -3775,6 +3775,7 @@ class Handler(BaseHTTPRequestHandler):
                 "image_id": image_id, "image_cost": image_cost, "image_error": image_error,
                 "user_message_id": user_msg_id,
                 "usage": {"prompt_tokens": pt, "completion_tokens": ct},
+                "content": content,
             })
             if regenerate_id:
                 schedule_memory_rebuild(pid)

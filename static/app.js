@@ -2035,6 +2035,7 @@
     postChatStream(chat.personaId, { regenerate_message_id: m.id, max_tokens: hasDiagramBlock(m.content || "") ? 2048 : 900 }, null).then(function (result) {
       var doneEvent = result.doneEvent || {};
       assistantContent = result.content;
+      if (typeof doneEvent.content === "string") assistantContent = doneEvent.content;
       if (state.chat === chat) {
         chat.messages.push({
           id: doneEvent.message_id,
@@ -2270,6 +2271,7 @@
             if (buf.trim()) handleBlock(buf);
             if (failure) throw new Error(failure);
             if (!assistantContent.trim()) throw new Error("TA 没有回答，再试一次。");
+            if (doneEvent && typeof doneEvent.content === "string") assistantContent = doneEvent.content;
             if (state.chat === chat) {
               chat.messages.push({
                 id: doneEvent && doneEvent.user_message_id ? doneEvent.user_message_id : undefined,
