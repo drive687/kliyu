@@ -1645,6 +1645,48 @@ textarea {
   background: rgba(20, 21, 17, 0.42);
 }
 
+.wecom-dialog {
+  width: min(88vw, 390px);
+}
+
+.wecom-sheet {
+  padding: 26px 26px 24px;
+  text-align: center;
+}
+
+.wecom-sheet .sheet-head {
+  text-align: left;
+}
+
+.wecom-sheet h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 27px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.wecom-qr {
+  width: min(68vw, 240px);
+  margin: 18px auto 12px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: #fff;
+}
+
+.wecom-qr img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+}
+
+.wecom-sheet .small {
+  margin: 0;
+  text-align: center;
+}
+
 .card-sheet {
   max-height: 84vh;
   max-height: 84dvh;

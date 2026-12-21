@@ -16,10 +16,24 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=0.12.7">
+  <link rel="stylesheet" href="/static/styles.css?v=0.12.8">
 </head>
 <body>
   <div id="app"></div>
+
+  <dialog id="wecom-dialog" class="card-dialog wecom-dialog" aria-labelledby="wecom-title">
+    <div class="card-sheet wecom-sheet">
+      <div class="sheet-head">
+        <div>
+          <p class="eyebrow">联系我</p>
+          <h2 id="wecom-title">加我企业微信</h2>
+        </div>
+        <button type="button" class="sheet-close" id="wecom-close" aria-label="关闭">×</button>
+      </div>
+      <div class="wecom-qr"><img src="/static/wxqr.png" alt="企业微信二维码"></div>
+      <p class="muted small">长按识别二维码，用企业微信添加。</p>
+    </div>
+  </dialog>
 
   <section id="gate" class="gate" role="dialog" aria-modal="true"
            aria-labelledby="gate-title" aria-describedby="gate-desc" hidden>
@@ -48,7 +62,7 @@
     <div class="loading">跨领域需要启用 JavaScript 才能使用。</div>
   </noscript>
 
-  <script src="/static/app.js?v=0.12.7"></script>
+  <script src="/static/app.js?v=0.12.8"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", function () {

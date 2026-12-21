@@ -261,8 +261,8 @@
   function announcementHTML() {
     return '<section class="site-notice" role="note" aria-label="公告">' +
       '<span class="notice-tag">公告</span>' +
-      "<p>欢迎来到跨领域，带ta来到你的身边。制作不易，多多包涵。如有问题可" +
-        '<a class="notice-link" href="mailto:1311016941@qq.com">联系站长</a>，只要不找茬都会尽量做好。</p>' +
+      "<p>欢迎来到跨领域，带ta来到你的身边。制作不易，多多包涵。如有问题可通过" +
+        '<a class="notice-link" href="/static/wxqr.png" target="_blank" rel="noopener" data-wecom-open>企业微信</a>联系我，只要不找茬都会尽量做好。</p>' +
     "</section>";
   }
 
@@ -3568,6 +3568,23 @@
     if (booted) return;
     booted = true;
     gate.hidden = true;
+    var wecomDialog = document.getElementById("wecom-dialog");
+    if (wecomDialog) {
+      document.addEventListener("click", function (ev) {
+        var trigger = ev.target.closest ? ev.target.closest("[data-wecom-open]") : null;
+        if (!trigger) return;
+        if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+        if (typeof wecomDialog.showModal === "function") {
+          ev.preventDefault();
+          if (!wecomDialog.open) wecomDialog.showModal();
+        }
+      });
+      wecomDialog.addEventListener("click", function (ev) {
+        if (ev.target === wecomDialog) wecomDialog.close();
+      });
+      var wecomClose = document.getElementById("wecom-close");
+      if (wecomClose) wecomClose.addEventListener("click", function () { wecomDialog.close(); });
+    }
     window.addEventListener("hashchange", route);
     api("/api/me").then(function (d) {
       state.user = (d && d.user) || null;
