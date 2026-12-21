@@ -1800,7 +1800,14 @@ def generate_seedream_image(prompt: str, size: str) -> Tuple[bytes, str]:
     b64 = first.get("b64_json") or ""
     try:
         if image_url:
-            if requests is not None:
+            if image_url.startswith("data:"):
+                # Nano Banana 3 会把图片以 data:image/...;base64 放在 url 字段里。
+                head, _, payload = image_url.partition(",")
+                if not head.startswith("data:image/") or not payload:
+                    raise UpstreamError("上游返回的图片数据格式不对。")
+                raw = base64.b64decode(payload)
+                mime = head[5:].split(";")[0]
+            elif requests is not None:
                 rr = requests.get(image_url, timeout=180)
                 if rr.status_code >= 400:
                     raise UpstreamError("图片下载失败（%s）。" % rr.status_code)
