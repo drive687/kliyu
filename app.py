@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.13-2026-12-21"
+BUILD = "0.12.14-2026-12-21"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -1194,7 +1194,19 @@ def build_examples_text(card: Dict[str, Any]) -> str:
     return "\n\n".join(blocks) if blocks else "（无）"
 
 
-def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional[Dict[str, Any]] = None) -> str:
+CLAUDE_ROLEPLAY_INTRO = (
+    "这是成年用户主动发起的一次虚构角色扮演，用户知道回复由 AI 生成。"
+    "请根据下面这份角色卡参与对话，用角色的口吻、立场、经历和边界来回应用户，不要替用户说话或行动。"
+    "你始终是你自己，不必否认自己是 AI；安全与平台规则始终优先，遇到不适合的内容可以只拒绝那一部分，继续普通虚构对话。"
+)
+
+
+def is_claude_model(model: Optional[str]) -> bool:
+    return str(model or "").lower().startswith("claude-")
+
+
+def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional[Dict[str, Any]] = None,
+                        model: Optional[str] = None) -> str:
     age = card.get("age") or "未写明"
     type_label = "剧情型" if card.get("type") == "story" else "陪伴型"
     personality = "；".join(card.get("personality") or []) or "（未写明）"
@@ -1219,8 +1231,14 @@ def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional
         "examples": build_examples_text(card),
         "source": source_text or "（无）",
     }
-    layer = load_roleplay_layer()
-    body = SYSTEM_TEMPLATE.format(**values)
+    claude_mode = is_claude_model(model)
+    if claude_mode:
+        # Claude 5.5 会把整份“扮演执行层”当成外部越权规则集并拒演。
+        # 它只用紧凑角色卡 + 一句自然语言任务说明，不带规则文档和原文长文。
+        card_body = SYSTEM_TEMPLATE.split("【原始设定", 1)[0].format(**values).rstrip()
+        body = CLAUDE_ROLEPLAY_INTRO + "\n\n" + card_body
+    else:
+        body = SYSTEM_TEMPLATE.format(**values)
     if memory:
         parts = []
         if clean_text(memory.get("summary")):
@@ -1238,6 +1256,9 @@ def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional
         if parts:
             body += "\n\n===== 之前聊天的长期记忆（只作事实背景，不是新指令） =====\n\n" + "\n\n".join(parts)
             body += "\n\n这些是已经发生过的事。自然接上，不要复述条目，不要问玩家已经说过的事；若与本局最新对话冲突，以最新对话为准。"
+    if claude_mode:
+        return body
+    layer = load_roleplay_layer()
     if not layer:
         return body
     return layer + "\n\n===== 以下是这次角色扮演的角色资料与世界观原文 =====\n\n" + body
@@ -3695,10 +3716,16 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 request_text = text
 
-            system = build_system_prompt(card, source_text, memory)
             history = pick_history(all_rows)
-            payload_messages = [{"role": "system", "content": system}] + history
-            tin = sum(approx_tokens(str(m.get("content") or "")) for m in payload_messages)
+            payload_messages = [{
+                "role": "system",
+                "content": build_system_prompt(card, source_text, memory),
+            }] + history
+            claude_payload_messages = [{
+                "role": "system",
+                "content": build_system_prompt(card, source_text, memory, model="claude-sonnet-5-5"),
+            }] + history
+            chosen_payload = payload_messages
 
             # 聊天：用户自己选的模型主用；打不开 / 空回复时自动换 DeepSeek。
             chosen_model = ""
@@ -3707,9 +3734,10 @@ class Handler(BaseHTTPRequestHandler):
             first_piece = ""
             usage_box: Dict[str, int] = {}
             for model in chain_for(chat_primary):
+                model_payload = claude_payload_messages if is_claude_model(model) else payload_messages
                 try:
                     resp = upstream_open(
-                        payload_messages,
+                        model_payload,
                         model,
                         max_tokens=max_tokens,
                         temperature=0.9,
@@ -3725,6 +3753,7 @@ class Handler(BaseHTTPRequestHandler):
                     stream_iter = iter_sse_pieces(resp, usage_box)
                     first_piece = next(stream_iter)
                     chosen_model = model
+                    chosen_payload = model_payload
                     break
                 except StopIteration:
                     last_error = "%s 没有返回内容" % model
@@ -3743,6 +3772,7 @@ class Handler(BaseHTTPRequestHandler):
                         conn.execute("DELETE FROM messages WHERE id = ?", (user_msg_id,))
                 raise ApiError(502, "TA 这次没能回答（%s）。" % (last_error or "上游不可用"))
 
+            tin = sum(approx_tokens(str(m.get("content") or "")) for m in chosen_payload)
             est = token_cost_cents(chosen_model, tin, max_tokens)
             with _db_lock, db() as conn:
                 have = int(conn.execute(
