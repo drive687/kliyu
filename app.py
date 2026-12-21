@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.3-2026-12-21"
+BUILD = "0.12.4-2026-12-21"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -211,9 +211,9 @@ MAX_DOCX_REQUEST_BYTES = 8_000_000
 PARSE_MAX_TOKENS = 2600
 MEMORY_MODEL = os.environ.get("KY_MEMORY_MODEL") or "deepseek-flash"
 MEMORY_UPDATE_EVERY = 8
-IMAGE_MODEL = "seedream-5.5"
-IMAGE_PRICES_CENTS = {"1K": 18, "2K": 31, "4K": 70}
-IMAGE_SIZES = {"1K": "1024x1024", "2K": "2048x2048", "4K": "4096x4096"}
+IMAGE_MODEL = "gpt-image-2.5"
+IMAGE_PRICES_CENTS = {"1K": 33}
+IMAGE_SIZES = {"1K": "1024x1024"}
 MAX_IMPORT_FILE_BYTES = 12 * 1024 * 1024
 MAX_IMPORT_REQUEST_BYTES = 20_000_000
 MAX_IMPORT_TEXT_CHARS = 100_000
@@ -695,7 +695,7 @@ CREATE TABLE IF NOT EXISTS generated_images (
     owner_id INTEGER NOT NULL,
     persona_id INTEGER NOT NULL REFERENCES personas(id) ON DELETE CASCADE,
     prompt TEXT NOT NULL DEFAULT '',
-    model TEXT NOT NULL DEFAULT 'seedream-5.5',
+    model TEXT NOT NULL DEFAULT 'gpt-image-2.5',
     size TEXT NOT NULL DEFAULT '1K',
     cost_cents INTEGER NOT NULL DEFAULT 0,
     mime TEXT NOT NULL DEFAULT 'image/png',
@@ -1765,7 +1765,7 @@ def _image_mime(raw: bytes) -> str:
     return "image/png"
 
 
-def generate_seedream_image(prompt: str, size: str) -> Tuple[bytes, str]:
+def generate_image(prompt: str, size: str) -> Tuple[bytes, str]:
     """调用无限上游的图像模型，返回 (图片字节, MIME)。"""
     if size not in IMAGE_SIZES:
         raise UpstreamError("没有这个出图尺寸。")
@@ -1984,9 +1984,9 @@ def auto_character_image(uid: int, pid: int, photo: Dict[str, str]) -> Dict[str,
                 "WHERE id = ? AND balance_cents >= ?", (cost, uid, cost)
             )
             if cur.rowcount != 1:
-                return {"ok": False, "error": "余额不足，这张图没发出来。角色发图 1K 18 分/张。"}
+                return {"ok": False, "error": "余额不足，这张图没发出来。角色发图 1K %d 分/张。" % cost}
         try:
-            raw, mime = generate_seedream_image(prompt, "1K")
+            raw, mime = generate_image(prompt, "1K")
         except Exception as e:
             with _db_lock, db() as conn:
                 conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (cost, uid))
@@ -1998,7 +1998,7 @@ def auto_character_image(uid: int, pid: int, photo: Dict[str, str]) -> Dict[str,
                                         ensure_ascii=False) + "\n")
             except OSError:
                 pass
-            return {"ok": False, "error": "这张图没发出来，18 分已退回。"}
+            return {"ok": False, "error": "这张图没发出来，%d 分已退回。" % cost}
         try:
             with _db_lock, db() as conn:
                 cur = conn.execute(
@@ -2013,7 +2013,7 @@ def auto_character_image(uid: int, pid: int, photo: Dict[str, str]) -> Dict[str,
                 conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (cost, uid))
                 bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
                 add_ledger(conn, uid, "image_refund", cost, bal, "角色发图保存失败退回 · 1K", "")
-            return {"ok": False, "error": "这张图没发出来，18 分已退回。"}
+            return {"ok": False, "error": "这张图没发出来，%d 分已退回。" % cost}
     except Exception:
         traceback.print_exc()
         return {"ok": False, "error": "这张图没发出来，请稍后再试。"}
@@ -3365,7 +3365,7 @@ class Handler(BaseHTTPRequestHandler):
         })
 
     def api_generate_image(self, pid: int) -> None:
-        """Seedream 5.5 生图：先按张预扣，失败退回；成功后作为一条对话消息落库。"""
+        """GPT Image 2.5 生图：先按张预扣，失败退回；成功后作为一条对话消息落库。"""
         u = self.require_verified()
         uid = int(u["id"])
         body = self.read_json()
@@ -3398,7 +3398,7 @@ class Handler(BaseHTTPRequestHandler):
                 add_ledger(conn, uid, "image", -cost, bal,
                            "插画 · %s · %s" % (IMAGE_MODEL, size), "")
             try:
-                raw, mime = generate_seedream_image(prompt, size)
+                raw, mime = generate_image(prompt, size)
             except Exception as e:
                 with _db_lock, db() as conn:
                     conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (cost, uid))
@@ -3756,7 +3756,7 @@ class Handler(BaseHTTPRequestHandler):
             sse_hb_stop = threading.Event()
 
             def _sse_heartbeat() -> None:
-                # 兜底模型 + Seedream 可能几十秒没有新 delta；定期写 SSE 注释保活。
+                # 兜底模型 + 生图可能几十秒没有新 delta；定期写 SSE 注释保活。
                 while not sse_hb_stop.wait(8.0):
                     if not alive:
                         break

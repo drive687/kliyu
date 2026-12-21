@@ -13,6 +13,7 @@
 | 整理 | DeepSeek Flash 官方（`deepseek-flash`） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
 | 创意 | DeepSeek Flash 官方（`deepseek-flash`） | 只补空字段：一句话、开场白、当前场景、示例对话 |
 | 聊天（默认） | GPT-6.3 Astra（`gpt-6.3-astra`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
+| 角色发图 | GPT Image 2.5（`gpt-image-2.5`） | P8 `photo` 块自动出 1K 图，**33 分/张**；手动「生成插画」同价 |
 | 备选 | DeepSeek Flash（`deepseek-flash`） | 玩家选的模型（或整理/创意的主模型）打不开或空回复时，自动顶上 |
 
 2026-12-21 提速：整理/创意默认改为 DeepSeek Flash 官方直连；实测同一段 285 字人设，旧 Claude Sonnet 仅整理就要 **56.85 秒**，DeepSeek Flash 整理 3.49 秒 + 创意补全 1.70 秒，共 **5.19 秒**。DeepSeek Flash 失败时按序回退到 gpt-6.2-sol（可用 `KY_PARSE_MODEL` / `KY_CREATIVE_MODEL` / `KY_PARSE_FALLBACK_MODEL` / `KY_CREATIVE_FALLBACK_MODEL` 覆盖）。
@@ -79,6 +80,16 @@
 - 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（官方直连）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
+
+## 0.12.4 GPT Image 2.5 自动发图 / 第一人称艺术照 / 兜底与心跳
+
+- **出图模型切到 GPT Image 2.5**：自动发图固定 1K，**33 分/张**；手动「生成插画」也只留 1K · 33 分（GPT Image 2.5 不分尺寸档）。失败/余额不足退回不扣。输入框常驻提示、生图弹窗、钱包价格表、账单和提示都同步改价；旧 Seedream 的 18/31/70 已不再使用。
+- **P8 改第一人称不露脸**：所有角色图都是 POV，只允许手、手臂、衣袖、肩侧、腿、脚、后脑 / 发梢等局部；自拍/发型用手机、书、杯子等挡脸，绝不出正脸、五官特写或镜中脸；`kind` 只留 `pov|scene`。
+- **画面秩序**：只做一个动作、最多 1–2 件道具；如有人只能角色一人、一个身体、一双手两条腿，禁多手多腿/重复肢体/分身/多人；腹肌/身材用胸口高度平视（手机挡脸），不要低头俯拍自己。
+- **`editorial` 艺术写真风格**：有设计的摆拍、侧光/逆光/窗影、留白、局部遮挡、胶片颗粒、克制有张力；玩家说“艺术照 / 大片 / 写真 / 摆拍 / 有点看点”时用。
+- **Claude / DeepSeek V4 Pro 发图兜底**：主模型没写出 `photo` 块但检测到玩家明确要图时，服务端用已验过的廉价辅助模型 `gpt-6.2-sol`（不行再 `deepseek-flash`）补答；仍然先正常结算，再按 P8 出图。辅助调用记 `data/photo_fallback.log`。
+- **SSE 心跳**：等待兜底模型和 GPT Image 2.5 生图期间每 8 秒发 `: keepalive`，避免长静默连接被断。新增 `data:image/...;base64` 响应解析（Nano Banana 3 就是这样返回的）。
+- 12 个配置聊天模型逐个验证过 P8：9 个直接通过；Claude 5.5、Gemini 4 Hydrogen、DeepSeek V4 Pro 需兜底。Claude + 心跳的浏览器实测 48 秒拿到图，未断线。
 
 ## 0.12.2 角色自动发图（像 TA 随手发来的照片）
 

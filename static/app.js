@@ -177,7 +177,7 @@
     amber: { label: "琥珀", meBg: "#876126", meDeep: "#6a4817", meInk: "#fff9e8", aiBg: "#f4ead1", aiInk: "#4a3a1e" }
   };
   var CHAT_THEME_ORDER = ["sage", "clay", "rose", "ocean", "plum", "amber"];
-  var SEEDREAM_PRICES = { "1K": 18, "2K": 31, "4K": 70 };
+  var IMAGE_PRICES = { "1K": 33 };
 
   function autoThemeKey(persona) {
     var s = String((persona && persona.name) || "") + "|" +
@@ -788,7 +788,7 @@
           "</button>" +
         "</form>" +
         '<p class="composer-hint">Enter 发送 · Shift + Enter 换行</p>' +
-        '<p class="composer-charge">TA 发图：1K · 18 分/张 · 自动扣，失败退回</p>' +
+        '<p class="composer-charge">TA 发图：1K · 33 分/张 · 自动扣，失败退回</p>' +
       "</div>" +
       '<div class="multi-bar" id="multi-bar" hidden>' +
         '<span id="multi-count">已选 0 条</span>' +
@@ -991,22 +991,22 @@
     if (chat.streaming) { showToast("等 TA 把这边说完，再画。"); return; }
     var ta = $("#chat-input");
     var seed = ta && ta.value.trim() ? ta.value.trim() : "";
-    var sizes = ["1K", "2K", "4K"];
+    var sizes = ["1K"];
     var chosen = "1K";
     dialog.innerHTML = '<div class="image-sheet">' +
-      '<div class="export-head"><p class="eyebrow">生成插画 · Seedream 5.5 · 按张收费</p>' +
+      '<div class="export-head"><p class="eyebrow">生成插画 · GPT Image 2.5 · 按张收费</p>' +
         '<button type="button" class="sheet-close" id="image-close" aria-label="关闭">×</button></div>' +
       "<h2>想画什么？</h2>" +
-      '<p class="image-charge-note"><strong>收费提醒：</strong>聊天里 TA 发图会自动按 1K ' + money(SEEDREAM_PRICES["1K"]) + ' /张扣费（失败退回）；这个手动入口只有点「确认生成」才扣一次，取消／关闭都不扣。文档导出和图纸渲染不收费。</p>' +
+      '<p class="image-charge-note"><strong>收费提醒：</strong>聊天里 TA 发图会自动按 1K ' + money(IMAGE_PRICES["1K"]) + ' /张扣费（失败退回）；这个手动入口只有点「确认生成」才扣一次，取消／关闭都不扣。文档导出和图纸渲染不收费。</p>' +
       '<label class="image-label" for="image-prompt">画面描述</label>' +
       '<textarea id="image-prompt" maxlength="1000" rows="4" placeholder="比如：雨夜的旧书店，暖黄灯光，水彩插画，画面里不要文字"></textarea>' +
       '<div class="image-size-row">' +
         sizes.map(function (k) {
           return '<button type="button" class="image-size-choice" data-image-size="' + k + '">' +
-            k + " · " + money(SEEDREAM_PRICES[k]) + "</button>";
+            k + " · " + money(IMAGE_PRICES[k]) + "</button>";
         }).join("") +
       "</div>" +
-      '<p class="image-hint">选中尺寸后，下面按钮会显示本张金额。Seedream 5.5 通常约 20 秒；出图会保存成这一轮消息，预览图压到 1600px。</p>' +
+      '<p class="image-hint">下面按钮显示本张金额。GPT Image 2.5 通常约 20–40 秒；出图会保存成这一轮消息，预览图压到 1600px。</p>' +
       '<p class="image-state" id="image-state" role="status"></p>' +
       '<div class="image-actions">' +
         '<button type="button" class="btn btn-ghost" id="image-cancel">取消</button>' +
@@ -1022,7 +1022,7 @@
         b.classList.toggle("is-current", b.getAttribute("data-image-size") === chosen);
         b.disabled = false;
       });
-      go.textContent = "确认生成 · " + money(SEEDREAM_PRICES[chosen]);
+      go.textContent = "确认生成 · " + money(IMAGE_PRICES[chosen]);
     }
     sizeButtons.forEach(function (b) {
       b.addEventListener("click", function () { chosen = b.getAttribute("data-image-size"); paintSize(); });
@@ -2512,9 +2512,9 @@
         '<span class="price-turns">¥10 ≈ 短 ' + esc(hint.short) + " 轮 / 长 " + esc(hint.long) + " 轮</span></div>";
     }).join("") + "</div>" +
       '<p class="muted small">计价 = 输入 token × 输入价 + 输出 token × 输出价，按百万 token 折算；每次调用最低 1 分。</p>' +
-      '<p class="muted small">聊天里 TA 发图（Seedream 5.5）：自动按 1K ' + money(SEEDREAM_PRICES["1K"]) + " /张生成并直接扣费，失败退回。</p>" +
+      '<p class="muted small">聊天里 TA 发图（GPT Image 2.5）：自动按 1K ' + money(IMAGE_PRICES["1K"]) + " /张生成并直接扣费，失败退回。</p>" +
       '<p class="muted small">右上角手动「生成插画」：' +
-        ["1K", "2K", "4K"].map(function (k) { return k + " " + money(SEEDREAM_PRICES[k]); }).join(" / ") +
+        ["1K"].map(function (k) { return k + " " + money(IMAGE_PRICES[k]); }).join(" / ") +
         "，确认后才扣，失败退回。文档导出与图纸渲染不收费。</p>";
   }
 
