@@ -763,6 +763,11 @@
     note.className = "chat-note";
     note.textContent = "你正在和 AI 扮演的「" + chat.persona.name + "」对话。TA 不是真人，回复由模型生成。";
     thread.appendChild(note);
+    var memLink = document.createElement("a");
+    memLink.className = "chat-memory-link";
+    memLink.href = "#/memory/" + chat.personaId;
+    memLink.textContent = "记忆 · 导入其他平台的旧对话 →";
+    thread.appendChild(memLink);
     var msgs = chat.messages || [];
     msgs.forEach(function (m) { thread.appendChild(messageEl(m, chat.persona)); });
     if (!msgs.length) {
@@ -808,6 +813,92 @@
     }).catch(function (err) {
       if (seq !== state.renderSeq) return;
       app.innerHTML = errorPageHTML(err.message || "这个角色不存在。");
+    });
+  }
+
+  function renderMemory(pid) {
+    ++state.renderSeq;
+    state.chat = null;
+    app.innerHTML = '<div class="loading">……</div>';
+    api("/api/personas/" + pid + "/memory").then(function (data) {
+      var name = (data.persona && data.persona.name) || "TA";
+      var mem = data.memory || null;
+      var has = mem && (mem.summary || mem.state || (mem.facts && mem.facts.length));
+      var memHTML = "";
+      if (has) {
+        memHTML = '<div class="memory-blocks">' +
+          (mem.summary ? '<div class="memory-block"><h2>故事与关系</h2><p>' + esc(mem.summary) + "</p></div>" : "") +
+          (mem.state ? '<div class="memory-block"><h2>当前状态</h2><p>' + esc(mem.state) + "</p></div>" : "") +
+          (mem.facts && mem.facts.length
+            ? '<div class="memory-block"><h2>长期事实</h2><ul class="memory-facts">' +
+              mem.facts.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") +
+              "</ul></div>"
+            : "") +
+        "</div>" +
+        '<p class="muted small">上次整理：' + esc(timeText(mem.updated_at)) + "</p>";
+      } else {
+        memHTML = '<p class="memory-empty">还没有长期记忆。聊几句，TA 会自己记下来；也可以把其他平台的旧对话导入。</p>';
+      }
+      app.innerHTML = '<div class="page auth-page">' + topbarHTML() +
+        '<main class="auth-main"><section class="auth-card memory-card">' +
+          '<p class="eyebrow">记忆 · ' + esc(name) + "</p>" +
+          "<h1>TA 记得你们。</h1>" +
+          '<p class="lede">每次聊天都会读这张记忆卡。聊得再久，也会把旧事整理进来。</p>' +
+          memHTML +
+          '<section class="memory-import-card">' +
+            "<h2>导入其他平台的旧对话</h2>" +
+            '<p class="muted small">支持 .txt / .md / .json / .jsonl / .docx / .zip。只保存整理后的长期记忆，原文件不会保存。</p>' +
+            '<div class="memory-actions">' +
+              '<button type="button" class="btn btn-ghost" id="mem-file-btn">选择对话文件</button>' +
+              '<input type="file" id="mem-file-input" accept=".txt,.md,.json,.jsonl,.docx,.zip,text/plain,text/markdown,application/json,application/zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>' +
+              '<span class="muted small" id="mem-import-msg"></span>' +
+            "</div>" +
+            '<p class="muted small">每满 ' + esc(data.update_every || 8) + " 条消息自动整理一次" +
+              (data.pending_messages ? "，现在还有 " + esc(data.pending_messages) + " 条待整理" : "") + "。</p>" +
+          "</section>" +
+          '<p class="auth-alt"><a href="#/chat/' + pid + '">← 回对话</a></p>' +
+        "</section></main></div>";
+
+      var fileBtn = $("#mem-file-btn");
+      var fileInput = $("#mem-file-input");
+      var msg = $("#mem-import-msg");
+      fileBtn.addEventListener("click", function () { fileInput.click(); });
+      fileInput.addEventListener("change", function () {
+        var file = fileInput.files && fileInput.files[0];
+        if (!file) return;
+        if (file.size > 12 * 1024 * 1024) {
+          showToast("这个文件太大了（最多 12 MB）。");
+          fileInput.value = "";
+          return;
+        }
+        fileBtn.disabled = true;
+        msg.textContent = "正在读入并整理……对话长的话要等一会。";
+        var reader = new FileReader();
+        reader.onload = function () {
+          api("/api/personas/" + pid + "/import-conversation", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ filename: file.name, data: String(reader.result || "") })
+          }).then(function (d) {
+            showToast(d.imported_messages
+              ? "已读入 " + d.imported_messages + " 条对话，记忆已更新。"
+              : "已读入这段对话，记忆已更新。", 5200);
+            renderMemory(pid);
+          }).catch(function (err) {
+            fileBtn.disabled = false;
+            msg.textContent = "";
+            showToast((err && err.message) || "导入失败，请稍后再试。", 5200);
+          });
+        };
+        reader.onerror = function () {
+          fileBtn.disabled = false;
+          msg.textContent = "";
+          showToast("这个文件读不出来。");
+        };
+        reader.readAsDataURL(file);
+      });
+    }).catch(function (err) {
+      app.innerHTML = errorPageHTML(err.message || "记忆加载失败。");
     });
   }
 
@@ -1942,6 +2033,8 @@
     if (hash === "#/admin") { renderAdmin(); return; }
     var m = hash.match(/^#\/chat\/(\d+)$/);
     if (m) { renderChat(Number(m[1])); return; }
+    var mm = hash.match(/^#\/memory\/(\d+)$/);
+    if (mm) { renderMemory(Number(mm[1])); return; }
     location.hash = "#/";
   }
 

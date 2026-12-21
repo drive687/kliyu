@@ -74,6 +74,14 @@ Gemini 用的不是最强的 Gemini 4 Neon；选 Carbon 是因为实测快（约
 - **角色卡**：聊天里点顶部名字，看完整角色卡（性格、口吻、背景、原始设定……）
 - **删除角色**（连同对话）
 
+## 长期记忆 / 跨平台旧对话（0.10.0）
+
+- 新增 `memories` 表：每个角色一份长期记忆卡，三个区块——`summary`（故事与关系）、`state`（当前状态）、`facts`（长期事实）。每轮聊天都把这份记忆拼进 system prompt。
+- 自动整理：每当有 8 条未整理消息（4 轮）时，后台用 DeepSeek 官方 Flash 合并旧记忆 + 新对话，写回记忆卡并推进 `through_message_id`。不阻塞当轮回复，不改角色扮演规则。
+- 导入：聊天页顶部「记忆 · 导入其他平台的旧对话 →」/ `#/memory/<id>`；支持 `.txt / .md / .json / .jsonl / .docx / .zip`（普通说话人标签、OpenAI messages 数组、ChatGPT conversations mapping）。只保存整理后的长期记忆，不保存原文件。
+- 设计参考：#1 [OpenClaw Reflect](https://github.com/theprint/openclaw-reflect-skill) 的“立即写入/合并去重/不要把事件堆成清单/不制造内容”，#2 Letta 的“命名 memory blocks 每轮注入 system prompt”，#3 [Generative Agents](https://github.com/joonspk-research/generative_agents) 的反思阈值。详细的采用点见根目录调研笔记。
+- 局限：当前是一层压缩（summary 1600 字 + state 800 字 + facts 24 条），不是向量检索；原文（source_text）仍在 system prompt 里。100 轮是否不丢，取决于后台总结是否成功；失败时未总结消息仍由最近 6000 token 历史兜底。
+
 ## 隐私与数据边界
 
 - 角色和聊天记录的 API 全部按当前登录账号的 `owner_id` 过滤。站长账号的 `/api/admin/*` 只有充值订单和兑换码审核，不返回任何玩家的角色或消息；没有“管理员看聊天”的入口。
