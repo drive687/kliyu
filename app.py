@@ -1966,11 +1966,13 @@ def looks_like_image_request(text: str) -> bool:
         return True
     if re.search(r"照片|相片|画像|立绘", s) and re.search(r"给我|发|来|看看|想看|想看看|要看|拍|晒|展示|瞧瞧|拿", s):
         return True
-    if re.search(r"给我看|让我看|我要看", s):
+    if re.search(r"(?:想看|我要看|给我看|让我看).{0,12}你", s) or re.search(r"你.{0,20}(?:给我看|让我看|我要看)", s):
         return True
     if re.search(r"(?:看|看看|想看|给我看).{0,5}(?:腹肌|肌肉|身材|锁骨|手臂|腰腹)", s):
         return True
     if re.search(r"(?:发|来|拍|照).{0,4}(?:图|照片|照)", s):
+        return True
+    if re.search(r"拍(?:一张|张|个|一下)", s):
         return True
     if re.search(r"(?:给我看看|让我看看|看看|看一下|瞧瞧).{0,8}你", s):
         return True
