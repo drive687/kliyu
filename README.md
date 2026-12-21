@@ -12,7 +12,7 @@
 |---|---|---|
 | 整理 | DeepSeek Flash 官方（`deepseek-flash`） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
 | 创意 | DeepSeek Flash 官方（`deepseek-flash`） | 只补空字段：一句话、开场白、当前场景、示例对话 |
-| 聊天（默认） | GPT-6.3 Astra（`gpt-6.3-astra`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
+| 聊天（默认） | Claude Sonnet 5.5（`claude-sonnet-5-5`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
 | 角色发图 | GPT Image 2.5（`gpt-image-2.5`） | P8 `photo` 块自动出 1K 图，**33 分/张**；手动「生成插画」同价 |
 | 备选 | DeepSeek Flash（`deepseek-flash`） | 玩家选的模型（或整理/创意的主模型）打不开或空回复时，自动顶上 |
 
@@ -80,6 +80,13 @@
 - 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（官方直连）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
+
+## 0.12.11 默认聊天模型改为 Claude Sonnet 5.5
+
+- 玩家没选模型时的默认模型从 `gpt-6.3-astra` 改为 `claude-sonnet-5-5`（仍可在每个角色里手动换）。
+- `/api/models.default`、新建角色默认选中项、新注册用户的示例角色 seed、`chat_model` 为空时的兜底都用这个默认值。
+- 已手动选择的角色保留原模型；`KY_CHAT_MODEL` 未固定的环境同时补上这个默认值。主模型打不开仍由 DeepSeek Flash 备选。
+- 价格：Claude Sonnet 5.5 为输入 22 分 / 百万 token、输出 102 分 / 百万 token；GPT-6.3 Astra 是输入 144 / 输出 720。
 
 ## 0.12.10 动作叙述：名字也不能当主语
 
@@ -264,7 +271,7 @@ python3 app.py
 |---|---|---|
 | `KY_ZL_KEY` | 无（必须） | 上游 key；也兼容 `ZL_KEY` |
 | `KY_UPSTREAM_BASE` | `https://api.zhankaiai.cn` | 上游地址；兼容 `ZL_BASE` |
-| `KY_CHAT_MODEL` | `gpt-6.3-astra` | 聊天模型（旧变量 `KY_MODEL` 仍兼容） |
+| `KY_CHAT_MODEL` | `claude-sonnet-5-5` | 聊天模型（旧变量 `KY_MODEL` 仍兼容） |
 | `KY_PARSE_MODEL` | `deepseek-flash` | 整理人设的模型（0.10.1 起，官方直连） |
 | `KY_CREATIVE_MODEL` | `deepseek-flash` | 创意补全的模型（0.10.1 起，官方直连） |
 | `KY_PARSE_FALLBACK_MODEL` | `gpt-6.2-sol` | 整理失败后的备用模型 |
