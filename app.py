@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.5-2026-12-21"
+BUILD = "0.12.6-2026-12-21"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -1006,9 +1006,9 @@ def list_personas(conn: sqlite3.Connection, owner_id: int) -> List[Dict[str, Any
     return out
 
 
-def seed_demo_personas(conn: sqlite3.Connection, owner_id: int) -> int:
-    """验证邮箱后，给新玩家复制 6 个 Gemini 示例角色（只复制角色卡，不复制别人的对话）。"""
-    if conn.execute("SELECT 1 FROM personas WHERE owner_id = ? LIMIT 1", (owner_id,)).fetchone():
+def seed_demo_personas(conn: sqlite3.Connection, owner_id: int, force: bool = False) -> int:
+    """验证邮箱后，给新玩家复制 7 个 Gemini 示例角色（只复制角色卡，不复制别人的对话）。"""
+    if not force and conn.execute("SELECT 1 FROM personas WHERE owner_id = ? LIMIT 1", (owner_id,)).fetchone():
         return 0
     made = 0
     ts = now_ts()
@@ -2672,7 +2672,7 @@ class Handler(BaseHTTPRequestHandler):
         body_text = (
             "你好，\n\n欢迎来到跨领域。\n\n"
             "点下面的链接验证邮箱（48 小时内有效）：\n%s\n\n"
-            "验证完成后会送你 ¥3.88 余额和 6 个示例角色。\n"
+            "验证完成后会送你 ¥3.88 余额和 7 个示例角色。\n"
             "如果不是你注册的，忽略这封邮件即可。\n" % link
         )
         mailed = send_mail(email, "【跨领域】请验证你的邮箱", body_text)
@@ -2754,7 +2754,7 @@ class Handler(BaseHTTPRequestHandler):
             link = "%s/#/verify?token=%s" % (SITE_URL.rstrip("/"), token)
             body_text = (
                 "你好，\n\n这是重新发送的邮箱验证链接（48 小时内有效）：\n%s\n\n"
-                "验证完成后会送你 ¥3.88 余额和 6 个示例角色。\n" % link
+                "验证完成后会送你 ¥3.88 余额和 7 个示例角色。\n" % link
             )
             mailed = send_mail(email, "【跨领域】请验证你的邮箱", body_text)
         return self.send_json(200, {"ok": True, "mail_sent": mailed})
