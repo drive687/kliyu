@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.11-2026-12-21"
+BUILD = "0.12.12-2026-12-21"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -76,7 +76,7 @@ CREATIVE_FALLBACK_MODEL = os.environ.get("KY_CREATIVE_FALLBACK_MODEL") or "gpt-6
 CHAT_MODEL = (
     os.environ.get("KY_CHAT_MODEL")
     or os.environ.get("KY_MODEL")
-    or "claude-sonnet-5-5"
+    or "gpt-6.3-astra"
 )
 
 # 2026-12-20: Claude Opus 5.5 的上游 usage 把 prompt cache 读/写放大成 30 万+ prompt_tokens，

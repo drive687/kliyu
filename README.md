@@ -12,7 +12,7 @@
 |---|---|---|
 | 整理 | DeepSeek Flash 官方（`deepseek-flash`） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
 | 创意 | DeepSeek Flash 官方（`deepseek-flash`） | 只补空字段：一句话、开场白、当前场景、示例对话 |
-| 聊天（默认） | Claude Sonnet 5.5（`claude-sonnet-5-5`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
+| 聊天（默认） | GPT-6.3 Astra（`gpt-6.3-astra`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
 | 角色发图 | GPT Image 2.5（`gpt-image-2.5`） | P8 `photo` 块自动出 1K 图，**33 分/张**；手动「生成插画」同价 |
 | 备选 | DeepSeek Flash（`deepseek-flash`） | 玩家选的模型（或整理/创意的主模型）打不开或空回复时，自动顶上 |
 
@@ -81,7 +81,13 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
-## 0.12.11 默认聊天模型改为 Claude Sonnet 5.5
+## 0.12.12 回滚 Claude 默认模型（提示词注入误判）
+
+- 0.12.11 把默认模型与 21 个现有初始示例都改成 Claude Sonnet 5.5 后，Claude 把扮演执行层里的“最高规则层 / 硬约束 / 不得拒绝”等文本当成**越权提示词注入**，从拒绝写图升级为整场拒绝扮演，甚至拒绝恢复角色。
+- 立即回滚：`CHAT_MODEL` 默认与 21 个初始示例全部回到 **gpt-6.3-astra**；`KY_CHAT_MODEL` 两个环境也回到 gpt-6.3-astra。玩家自己选过模型的角色不动（其中一个闻烬仍手动留在 Claude，仍会拒演）。
+- Claude 若要继续当默认，需要先把整套规则改写成 Claude 能接受的普通创作约定（明确它始终是 Claude、安全规则不被覆盖、不用“最高规则层 / 不得拒绝”），并实测通过；在此之前固定用 GPT-6.3 Astra。
+
+## 0.12.11 默认聊天模型改为 Claude Sonnet 5.5（已回滚）
 
 - 玩家没选模型时的默认模型从 `gpt-6.3-astra` 改为 `claude-sonnet-5-5`（仍可在每个角色里手动换）。
 - `/api/models.default`、新建角色默认选中项、新注册用户的示例角色 seed、`chat_model` 为空时的兜底都用这个默认值。
@@ -271,7 +277,7 @@ python3 app.py
 |---|---|---|
 | `KY_ZL_KEY` | 无（必须） | 上游 key；也兼容 `ZL_KEY` |
 | `KY_UPSTREAM_BASE` | `https://api.zhankaiai.cn` | 上游地址；兼容 `ZL_BASE` |
-| `KY_CHAT_MODEL` | `claude-sonnet-5-5` | 聊天模型（旧变量 `KY_MODEL` 仍兼容） |
+| `KY_CHAT_MODEL` | `gpt-6.3-astra` | 聊天模型（旧变量 `KY_MODEL` 仍兼容） |
 | `KY_PARSE_MODEL` | `deepseek-flash` | 整理人设的模型（0.10.1 起，官方直连） |
 | `KY_CREATIVE_MODEL` | `deepseek-flash` | 创意补全的模型（0.10.1 起，官方直连） |
 | `KY_PARSE_FALLBACK_MODEL` | `gpt-6.2-sol` | 整理失败后的备用模型 |
