@@ -22,6 +22,7 @@ import re
 import secrets
 import smtplib
 import sqlite3
+import sys
 import threading
 import time
 import traceback
@@ -37,7 +38,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 try:
     import requests
@@ -46,12 +47,15 @@ except Exception:  # 本地精简运行时可能没有 requests；线上用它�
 
 
 HERE = Path(__file__).resolve().parent
+VENDOR_DIR = HERE / "vendor"
+if VENDOR_DIR.is_dir() and str(VENDOR_DIR) not in sys.path:
+    sys.path.insert(0, str(VENDOR_DIR))
 STATIC_DIR = HERE / "static"
 DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.11.3-2026-12-21"
+BUILD = "0.12.0-2026-12-21"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -207,6 +211,9 @@ MAX_DOCX_REQUEST_BYTES = 8_000_000
 PARSE_MAX_TOKENS = 2600
 MEMORY_MODEL = os.environ.get("KY_MEMORY_MODEL") or "deepseek-flash"
 MEMORY_UPDATE_EVERY = 8
+IMAGE_MODEL = "seedream-5.5"
+IMAGE_PRICES_CENTS = {"1K": 18, "2K": 31, "4K": 70}
+IMAGE_SIZES = {"1K": "1024x1024", "2K": "2048x2048", "4K": "4096x4096"}
 MAX_IMPORT_FILE_BYTES = 12 * 1024 * 1024
 MAX_IMPORT_REQUEST_BYTES = 20_000_000
 MAX_IMPORT_TEXT_CHARS = 100_000
@@ -637,7 +644,8 @@ CREATE TABLE IF NOT EXISTS messages (
     model TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
     cost_cents INTEGER NOT NULL DEFAULT 0,
-    edited_at INTEGER NOT NULL DEFAULT 0
+    edited_at INTEGER NOT NULL DEFAULT 0,
+    image_id INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_messages_persona ON messages(persona_id, id);
 CREATE TABLE IF NOT EXISTS orders (
@@ -682,6 +690,19 @@ CREATE TABLE IF NOT EXISTS memories (
     through_message_id INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS generated_images (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL,
+    persona_id INTEGER NOT NULL REFERENCES personas(id) ON DELETE CASCADE,
+    prompt TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT 'seedream-5.5',
+    size TEXT NOT NULL DEFAULT '1K',
+    cost_cents INTEGER NOT NULL DEFAULT 0,
+    mime TEXT NOT NULL DEFAULT 'image/png',
+    image BLOB NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_generated_images_persona ON generated_images(persona_id, id DESC);
 """
 
 
@@ -742,6 +763,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE messages ADD COLUMN cost_cents INTEGER NOT NULL DEFAULT 0")
         if "edited_at" not in mcols:
             conn.execute("ALTER TABLE messages ADD COLUMN edited_at INTEGER NOT NULL DEFAULT 0")
+        if "image_id" not in mcols:
+            conn.execute("ALTER TABLE messages ADD COLUMN image_id INTEGER NOT NULL DEFAULT 0")
         seed_admin(conn)
         conn.execute("PRAGMA journal_mode = WAL")
 
@@ -942,7 +965,7 @@ def get_message(conn: sqlite3.Connection, mid: int, owner_id: int) -> sqlite3.Ro
 
 def messages_for(conn: sqlite3.Connection, persona_id: int) -> List[Dict[str, Any]]:
     rows = conn.execute(
-        "SELECT id, role, content, created_at, cost_cents, edited_at FROM messages "
+        "SELECT id, role, content, created_at, cost_cents, edited_at, image_id FROM messages "
         "WHERE persona_id = ? ORDER BY id",
         (persona_id,),
     ).fetchall()
@@ -1730,6 +1753,95 @@ def upstream_text(
         raise UpstreamError("上游返回无法解析：%s" % str(e)[:160])
 
 
+def _image_mime(raw: bytes) -> str:
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp"
+    if raw[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    return "image/png"
+
+
+def generate_seedream_image(prompt: str, size: str) -> Tuple[bytes, str]:
+    """调用无限上游的图像模型，返回 (图片字节, MIME)。"""
+    if size not in IMAGE_SIZES:
+        raise UpstreamError("没有这个出图尺寸。")
+    payload = {
+        "model": IMAGE_MODEL, "prompt": prompt, "n": 1,
+        "size": IMAGE_SIZES[size], "response_format": "url",
+    }
+    url = UPSTREAM_BASE + "/v1/images/generations"
+    headers = {"Authorization": "Bearer " + UPSTREAM_KEY, "Content-Type": "application/json"}
+    try:
+        if requests is not None:
+            r = requests.post(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                              headers=headers, timeout=(10, 300))
+            if r.status_code >= 400:
+                raise UpstreamError("生图上游 %s：%s" % (
+                    r.status_code, _upstream_message_from_text(r.text[:800])))
+            data = r.json()
+        else:
+            req = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                                         headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=300) as r:
+                data = json.loads(r.read().decode("utf-8", "replace"))
+    except UpstreamError:
+        raise
+    except Exception as e:
+        raise UpstreamError("生图上连接失败：%s" % str(e)[:180])
+    items = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not items:
+        raise UpstreamError("上游没有返回图片。")
+    first = items[0] if isinstance(items[0], dict) else {}
+    image_url = first.get("url") or ""
+    b64 = first.get("b64_json") or ""
+    try:
+        if image_url:
+            if requests is not None:
+                rr = requests.get(image_url, timeout=180)
+                if rr.status_code >= 400:
+                    raise UpstreamError("图片下载失败（%s）。" % rr.status_code)
+                raw = rr.content
+                mime = (rr.headers.get("Content-Type") or "").split(";")[0].strip()
+            else:
+                with urllib.request.urlopen(image_url, timeout=180) as rr:
+                    raw = rr.read()
+                    mime = (rr.headers.get("Content-Type") or "").split(";")[0].strip()
+        elif b64:
+            raw = base64.b64decode(b64)
+            mime = ""
+        else:
+            raise UpstreamError("上游没有返回图片地址。")
+    except UpstreamError:
+        raise
+    except Exception as e:
+        raise UpstreamError("图片下载失败：%s" % str(e)[:160])
+    if not raw:
+        raise UpstreamError("图片是空的。")
+    if len(raw) > 30_000_000:
+        raise UpstreamError("生成的图片太大了，先不存。")
+    if not mime.startswith("image/"):
+        mime = _image_mime(raw)
+    # 手机展示不要用几 MB 的原 PNG；压成 1600px WebP，原图不另存。
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(raw))
+        im.thumbnail((1600, 1600))
+        if im.mode not in ("RGB", "RGBA"):
+            im = im.convert("RGBA" if "transparency" in im.info else "RGB")
+        out = io.BytesIO()
+        im.save(out, "WEBP", quality=88, method=6)
+        if out.tell() > 0:
+            raw = out.getvalue()
+            mime = "image/webp"
+    except Exception:
+        pass
+    return raw, mime
+
+
 def parse_once_with_model(text: str, model: str,
                           usage: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
     messages = [
@@ -1998,6 +2110,22 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
+    def send_download(self, data: bytes, ctype: str, filename: str) -> None:
+        safe = re.sub(r'[\\/:*?"<>|\r\n\t]+', " ", filename).strip()[:120] or "kuayulingyu-export"
+        ascii_name = "kuayulingyu-" + hashlib.sha256(safe.encode("utf-8")).hexdigest()[:10] + os.path.splitext(safe)[1]
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Disposition",
+                         'attachment; filename="%s"; filename*=UTF-8\'\'%s' % (ascii_name, quote(safe)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except OSError:
+            pass
+
     def read_json(self, max_bytes: int = 400_000) -> Dict[str, Any]:
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -2147,6 +2275,9 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 row = conn.execute("SELECT avatar FROM users WHERE id = ?", (u["id"],)).fetchone()
             return self.send_image_data(row["avatar"] if row else "")
+        m = re.fullmatch(r"/api/messages/(\d+)/export", path)
+        if m:
+            return self.api_export_message(int(m.group(1)))
         if path == "/api/pricing":
             shown_prices = {
                 k: v for k, v in load_chat_prices().items() if k not in DISABLED_CHAT_MODELS
@@ -2172,6 +2303,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, {"items": list_personas(conn, int(u["id"]))})
         if path == "/api/models":
             return self.send_json(200, get_chat_models())
+        m = re.fullmatch(r"/api/images/(\d+)", path)
+        if m:
+            return self.api_image(int(m.group(1)))
         m = re.fullmatch(r"/api/personas/(\d+)/(avatar|background)", path)
         if m:
             pid = int(m.group(1))
@@ -2188,7 +2322,7 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 row = get_persona(conn, pid, int(u["id"]))
                 msgs = conn.execute(
-                    "SELECT id, role, content, created_at, cost_cents, edited_at FROM messages WHERE persona_id = ? ORDER BY id",
+                    "SELECT id, role, content, created_at, cost_cents, edited_at, image_id FROM messages WHERE persona_id = ? ORDER BY id",
                     (pid,),
                 ).fetchall()
                 return self.send_json(
@@ -2203,6 +2337,7 @@ class Handler(BaseHTTPRequestHandler):
                                 "created_at": x["created_at"],
                                 "cost_cents": x["cost_cents"],
                                 "edited_at": x["edited_at"],
+                                "image_id": x["image_id"],
                             }
                             for x in msgs
                         ],
@@ -2215,7 +2350,7 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 get_persona(conn, pid, int(u["id"]))
                 msgs = conn.execute(
-                    "SELECT id, role, content, created_at, cost_cents, edited_at FROM messages WHERE persona_id = ? ORDER BY id",
+                    "SELECT id, role, content, created_at, cost_cents, edited_at, image_id FROM messages WHERE persona_id = ? ORDER BY id",
                     (pid,),
                 ).fetchall()
                 return self.send_json(200, {"messages": [dict(x) for x in msgs]})
@@ -2284,6 +2419,9 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/personas/(\d+)/messages/delete", path)
         if m:
             return self.api_delete_messages(int(m.group(1)))
+        m = re.fullmatch(r"/api/personas/(\d+)/images", path)
+        if m:
+            return self.api_generate_image(int(m.group(1)))
         m = re.fullmatch(r"/api/personas/(\d+)/chat", path)
         if m:
             return self.api_chat(int(m.group(1)))
@@ -3049,6 +3187,127 @@ class Handler(BaseHTTPRequestHandler):
             "chars": len(imported_transcript), "memory": new_memory,
         })
 
+    def api_generate_image(self, pid: int) -> None:
+        """Seedream 5.5 生图：先按张预扣，失败退回；成功后作为一条对话消息落库。"""
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json()
+        prompt = clean_text(body.get("prompt"), 1200)
+        size = clean_text(body.get("size"), 4).upper() or "1K"
+        if len(prompt) < 2:
+            raise ApiError(400, "先写一下要画什么。")
+        if size not in IMAGE_PRICES_CENTS:
+            raise ApiError(400, "这个出图尺寸不对。")
+        cost = int(IMAGE_PRICES_CENTS[size])
+        if int(u["balance_cents"] or 0) < cost:
+            raise ApiError(402, "余额不足：这张插画需要 ¥%.2f，当前余额 ¥%.2f。请先去充值。" % (
+                cost / 100, int(u["balance_cents"] or 0) / 100))
+        if not UPSTREAM_KEY:
+            raise ApiError(500, "服务器还没有配置生图上游 key。")
+        lock = chat_lock(pid)
+        if not lock.acquire(blocking=False):
+            raise ApiError(409, "TA 还在说上一条，等一等。")
+        saved = False
+        try:
+            with _db_lock, db() as conn:
+                get_persona(conn, pid, uid)
+                cur = conn.execute(
+                    "UPDATE users SET balance_cents = balance_cents - ? "
+                    "WHERE id = ? AND balance_cents >= ?", (cost, uid, cost)
+                )
+                if cur.rowcount != 1:
+                    raise ApiError(402, "余额不足，请先去充值。")
+                bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                add_ledger(conn, uid, "image", -cost, bal,
+                           "插画 · %s · %s" % (IMAGE_MODEL, size), "")
+            try:
+                raw, mime = generate_seedream_image(prompt, size)
+            except Exception as e:
+                with _db_lock, db() as conn:
+                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (cost, uid))
+                    bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                    add_ledger(conn, uid, "image_refund", cost, bal,
+                               "插画失败退回 · %s" % size, "")
+                raise ApiError(502, "插画没画出来，费用已退回。%s" % str(e)[:120])
+
+            now = now_ts()
+            try:
+                with _db_lock, db() as conn:
+                    cur = conn.execute(
+                        "INSERT INTO generated_images(owner_id, persona_id, prompt, model, size, cost_cents, mime, image, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (uid, pid, prompt, IMAGE_MODEL, size, cost, mime, sqlite3.Binary(raw), now),
+                    )
+                    iid = int(cur.lastrowid)
+                    cur = conn.execute(
+                        "INSERT INTO messages (persona_id, role, content, model, created_at, cost_cents, image_id) "
+                        "VALUES (?, 'assistant', ?, ?, ?, ?, ?)",
+                        (pid, "（已生成一张插画）", IMAGE_MODEL, now, cost, iid),
+                    )
+                    mid = int(cur.lastrowid)
+                    conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now, pid))
+                    bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                saved = True
+            except Exception:
+                with _db_lock, db() as conn:
+                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (cost, uid))
+                    bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                    add_ledger(conn, uid, "image_refund", cost, bal,
+                               "插画失败退回 · %s" % size, "")
+                raise
+            maybe_schedule_memory_update(pid)
+            return self.send_json(200, {
+                "ok": True, "message_id": mid, "image_id": iid,
+                "cost": cost, "balance_cents": bal, "size": size,
+            })
+        finally:
+            lock.release()
+
+    def api_image(self, iid: int) -> None:
+        u = self.require_user()
+        with db() as conn:
+            row = conn.execute(
+                "SELECT image, mime FROM generated_images WHERE id = ? AND owner_id = ?",
+                (iid, int(u["id"])),
+            ).fetchone()
+        if not row:
+            raise ApiError(404, "没有这张图。")
+        data = "data:%s;base64,%s" % (row["mime"] or "image/png",
+                                      base64.b64encode(row["image"]).decode("ascii"))
+        return self.send_image_data(data)
+
+    def api_export_message(self, mid: int) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        qs = parse_qs(urlparse(self.path).query)
+        fmt = (qs.get("format") or ["docx"])[0].lower()
+        if fmt not in ("docx", "pdf", "xlsx", "csv"):
+            raise ApiError(400, "不支持这种导出格式。")
+        with db() as conn:
+            m = get_message(conn, mid, uid)
+            persona_name = conn.execute(
+                "SELECT name FROM personas WHERE id = ?", (m["persona_id"],)
+            ).fetchone()["name"]
+        if m["role"] != "assistant":
+            raise ApiError(400, "只能导出角色的回复。")
+        text = m["content"] or ""
+        if not text.strip():
+            raise ApiError(400, "这条回复是空的，没有东西可以导出。")
+        try:
+            from ky_export import ExportError, export_bytes
+            data, ctype, ext = export_bytes(fmt, text, "")
+        except ExportError as e:
+            raise ApiError(400, str(e))
+        except ImportError:
+            raise ApiError(500, "导出组件没装好，暂时导不了这个格式。")
+        except Exception:
+            traceback.print_exc()
+            raise ApiError(500, "文件生成失败，换个格式再试试。")
+        heading = re.search(r"^\s*#{1,3}\s+(.+)$", text, re.M)
+        label = clean_text(heading.group(1), 40) if heading else (persona_name + "-回复")
+        filename = "跨领域-%s-%s%s" % (label or "文档", mid, ext)
+        return self.send_download(data, ctype, filename)
+
     def api_edit_message(self, mid: int) -> None:
         """改一条消息，并从这里截断后面的对话（之后自己会重做长期记忆）。"""
         u = self.require_verified()
@@ -3078,7 +3337,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("DELETE FROM messages WHERE persona_id = ? AND id > ?", (pid, mid))
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
                 changed = dict(conn.execute(
-                    "SELECT id, role, content, created_at, cost_cents, edited_at FROM messages WHERE id = ?",
+                    "SELECT id, role, content, created_at, cost_cents, edited_at, image_id FROM messages WHERE id = ?",
                     (mid,),
                 ).fetchone())
                 msgs = messages_for(conn, pid)

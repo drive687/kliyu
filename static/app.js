@@ -177,6 +177,7 @@
     amber: { label: "琥珀", meBg: "#876126", meDeep: "#6a4817", meInk: "#fff9e8", aiBg: "#f4ead1", aiInk: "#4a3a1e" }
   };
   var CHAT_THEME_ORDER = ["sage", "clay", "rose", "ocean", "plum", "amber"];
+  var SEEDREAM_PRICES = { "1K": 18, "2K": 31, "4K": 70 };
 
   function autoThemeKey(persona) {
     var s = String((persona && persona.name) || "") + "|" +
@@ -768,6 +769,7 @@
       '<div class="chat-menu" id="chat-menu" role="menu" hidden>' +
         '<a class="chat-menu-item" role="menuitem" href="#/appearance/' + persona.id + '">更改外观</a>' +
         '<a class="chat-menu-item" role="menuitem" href="#/memory/' + persona.id + '">导入旧对话</a>' +
+        '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="image">生成插画</button>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="card">查看角色卡</button>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="select">多选消息</button>' +
         '<a class="chat-menu-item" role="menuitem" href="#/settings">头像与显示设置</a>' +
@@ -798,6 +800,8 @@
       '<dialog class="card-dialog" id="card-dialog" aria-label="角色卡"></dialog>' +
       '<dialog class="card-dialog model-dialog" id="model-dialog" aria-label="选择聊天模型"></dialog>' +
       '<dialog class="card-dialog edit-dialog" id="edit-dialog" aria-label="编辑消息"></dialog>' +
+      '<dialog class="card-dialog export-dialog" id="export-dialog" aria-label="导出文件"></dialog>' +
+      '<dialog class="card-dialog image-dialog" id="image-dialog" aria-label="生成插画"></dialog>' +
     "</div>";
   }
 
@@ -822,13 +826,45 @@
       who.appendChild(ai);
       body.appendChild(who);
     }
+    var diagramParts = splitDiagramBlocks(m.content || "");
+    var displayText = diagramParts ? diagramParts.text : (m.content || "");
     var text = document.createElement("div");
     text.className = "msg-text";
-    text.textContent = m.content || "";
+    text.textContent = displayText;
+    if (!displayText && diagramParts) text.hidden = true;
     body.appendChild(text);
+    if (diagramParts && diagramParts.diagrams.length) {
+      diagramParts.diagrams.forEach(function (d, i) {
+        body.appendChild(makeDiagramCard(d, i, persona.name, m.id));
+      });
+    }
+    if (m.image_id) {
+      var fig = document.createElement("figure");
+      fig.className = "msg-image-card";
+      var imgLink = document.createElement("a");
+      imgLink.href = "/api/images/" + m.image_id;
+      imgLink.target = "_blank";
+      imgLink.rel = "noopener";
+      imgLink.className = "msg-image-link";
+      var imgEl = document.createElement("img");
+      imgEl.src = "/api/images/" + m.image_id;
+      imgEl.alt = "AI 生成的插画";
+      imgEl.loading = "lazy";
+      imgLink.appendChild(imgEl);
+      fig.appendChild(imgLink);
+      var imgFoot = document.createElement("a");
+      imgFoot.className = "msg-image-download";
+      imgFoot.href = "/api/images/" + m.image_id;
+      imgFoot.download = "跨领域-插画-" + m.image_id + ".webp";
+      imgFoot.textContent = "下载图片";
+      fig.appendChild(imgFoot);
+      body.appendChild(fig);
+    }
     if (isA) {
       var costEl = messageCostEl(m.cost_cents);
       if (costEl) body.appendChild(costEl);
+      var fileCard = documentFileCardEl(m);
+      if (fileCard) body.appendChild(fileCard);
     }
     if (m.edited_at) {
       var edited = document.createElement("div");
@@ -852,6 +888,335 @@
     return el;
   }
 
+  function splitDiagramBlocks(content) {
+    var text = String(content || "");
+    var re = /```[ \t]*(mermaid|svg)[ \t]*\r?\n([\s\S]*?)```/gi;
+    var diagrams = [];
+    var pieces = [];
+    var last = 0;
+    var m;
+    while ((m = re.exec(text)) !== null) {
+      pieces.push(text.slice(last, m.index));
+      if (m[2].trim()) diagrams.push({ lang: m[1].toLowerCase(), code: m[2].trim() });
+      last = re.lastIndex;
+    }
+    if (!diagrams.length) return null;
+    pieces.push(text.slice(last));
+    return { text: pieces.join("").replace(/\n{3,}/g, "\n\n").trim(), diagrams: diagrams };
+  }
+
+  function hasDiagramBlock(content) {
+    return /```[ \t]*(?:mermaid|svg)[ \t]*\r?\n[\s\S]*?```/i.test(String(content || ""));
+  }
+
+  function hasMarkdownTable(text) {
+    return /(?:^|\n)\s*\|[^\n]*\|\s*\n\s*\|?\s*:?-{2,}/.test(String(text || ""));
+  }
+
+  function messageIsDocument(m) {
+    if (!m || m.role !== "assistant") return false;
+    var c = String(m.content || "");
+    if (!c.trim()) return false;
+    if (hasMarkdownTable(c)) return true;
+    if (/(^|\n)\s*#{1,3}\s+\S/.test(c)) return true;
+    if (/(^|\n)\s*(?:\*\*)?(?:摘要|关键词|参考文献|目录|引言|正文|结论)(?:\*\*)?\s*[:：]?/m.test(c)) return true;
+    if (c.length >= 1000) return true;
+    return false;
+  }
+
+  function documentFileCardEl(m) {
+    if (!m.id || !messageIsDocument(m)) return null;
+    var hasTable = hasMarkdownTable(m.content || "");
+    var card = document.createElement("div");
+    card.className = "doc-file-card";
+    card.innerHTML = '<div class="doc-file-head"><span class="doc-file-mark" aria-hidden="true">文</span>' +
+      '<div class="doc-file-title"><strong>文件</strong><small>按这条回复排版，点一下直接下载</small></div></div>' +
+      '<div class="doc-file-actions">' +
+        '<a class="doc-file-chip" href="/api/messages/' + m.id + '/export?format=docx" download>Word .docx</a>' +
+        '<a class="doc-file-chip" href="/api/messages/' + m.id + '/export?format=pdf" download>PDF</a>' +
+        (hasTable ? '<a class="doc-file-chip" href="/api/messages/' + m.id + '/export?format=xlsx" download>Excel .xlsx</a>' : "") +
+      "</div>";
+    var more = document.createElement("button");
+    more.type = "button";
+    more.className = "doc-file-more";
+    more.textContent = hasTable ? "更多格式" : "更多格式";
+    more.addEventListener("click", function () { openExportDialog(m); });
+    card.appendChild(more);
+    return card;
+  }
+
+  function openExportDialog(m) {
+    var dialog = $("#export-dialog");
+    if (!dialog || !m) return;
+    var hasTable = hasMarkdownTable(m.content || "");
+    function option(fmt, title, sub) {
+      return '<a class="export-option" href="/api/messages/' + m.id + '/export?format=' + fmt +
+        '" download><strong>' + title + "</strong><small>" + sub + "</small></a>";
+    }
+    dialog.innerHTML = '<div class="export-sheet">' +
+      '<div class="export-head"><p class="eyebrow">导出文件</p>' +
+        '<button type="button" class="sheet-close" id="export-close" aria-label="关闭">×</button></div>' +
+      "<h2>把这条回复存下来</h2>" +
+      '<p class="muted">会按回复里的标题、段落、列表、代码和表格排版。文件立刻下载。</p>' +
+      '<div class="export-options">' +
+        option("docx", "Word 文档 <small>.docx</small>", "可继续编辑，适合论文/报告/文案") +
+        option("pdf", "PDF", "排版固定，适合阅读、打印") +
+        (hasTable ? option("xlsx", "Excel 表格 <small>.xlsx</small>", "把回复里的表格变成工作表") : "") +
+        (hasTable ? option("csv", "CSV 表格", "轻量表格，适合导入别的软件") : "") +
+      "</div>" +
+      (!hasTable ? '<p class="export-tip">这条回复里没有 Markdown 表格，所以暂不提供 Excel / CSV。</p>' : "") +
+      '<p class="export-foot"><button type="button" class="btn btn-ghost" id="export-cancel">关闭</button></p>' +
+    "</div>";
+    $("#export-close").addEventListener("click", function () { dialog.close(); });
+    $("#export-cancel").addEventListener("click", function () { dialog.close(); });
+    dialog.onclick = function (ev) { if (ev.target === dialog) dialog.close(); };
+    Array.prototype.forEach.call(dialog.querySelectorAll(".export-option"), function (a) {
+      a.addEventListener("click", function () { setTimeout(function () { dialog.close(); }, 80); });
+    });
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+  }
+
+  function openImageDialog() {
+    var chat = state.chat;
+    var dialog = $("#image-dialog");
+    if (!chat || !dialog) return;
+    if (chat.streaming) { showToast("等 TA 把这边说完，再画。"); return; }
+    var ta = $("#chat-input");
+    var seed = ta && ta.value.trim() ? ta.value.trim() : "";
+    var sizes = ["1K", "2K", "4K"];
+    var chosen = "1K";
+    dialog.innerHTML = '<div class="image-sheet">' +
+      '<div class="export-head"><p class="eyebrow">生成插画 · Seedream 5.5</p>' +
+        '<button type="button" class="sheet-close" id="image-close" aria-label="关闭">×</button></div>' +
+      "<h2>想画什么？</h2>" +
+      '<p class="muted">一张一次，按上游价收费。确认后才会扣余额；没画出来会自动退回。</p>' +
+      '<label class="image-label" for="image-prompt">画面描述</label>' +
+      '<textarea id="image-prompt" maxlength="1000" rows="4" placeholder="比如：雨夜的旧书店，暖黄灯光，水彩插画，画面里不要文字"></textarea>' +
+      '<div class="image-size-row">' +
+        sizes.map(function (k) {
+          return '<button type="button" class="image-size-choice" data-image-size="' + k + '">' +
+            k + " · " + money(SEEDREAM_PRICES[k]) + "</button>";
+        }).join("") +
+      "</div>" +
+      '<p class="image-hint">Seedream 5.5 通常约 20 秒。出图会保存成这一轮消息，预览图压到 1600px；需要更高质量以后可再调。</p>' +
+      '<p class="image-state" id="image-state" role="status"></p>' +
+      '<div class="image-actions">' +
+        '<button type="button" class="btn btn-ghost" id="image-cancel">取消</button>' +
+        '<button type="button" class="btn btn-ink" id="image-go">确认生成 · ¥0.18</button>' +
+      "</div>" +
+    "</div>";
+    if (seed) $("#image-prompt").value = seed;
+    var go = $("#image-go");
+    var stateText = $("#image-state");
+    var sizeButtons = Array.prototype.slice.call(dialog.querySelectorAll("[data-image-size]"));
+    function paintSize() {
+      sizeButtons.forEach(function (b) {
+        b.classList.toggle("is-current", b.getAttribute("data-image-size") === chosen);
+        b.disabled = false;
+      });
+      go.textContent = "确认生成 · " + money(SEEDREAM_PRICES[chosen]);
+    }
+    sizeButtons.forEach(function (b) {
+      b.addEventListener("click", function () { chosen = b.getAttribute("data-image-size"); paintSize(); });
+    });
+    paintSize();
+    $("#image-close").addEventListener("click", function () { dialog.close(); });
+    $("#image-cancel").addEventListener("click", function () { dialog.close(); });
+    dialog.onclick = function (ev) { if (ev.target === dialog) dialog.close(); };
+    go.addEventListener("click", function () {
+      var prompt = $("#image-prompt").value.trim();
+      if (prompt.length < 2) { showToast("先写一下要画什么。"); return; }
+      go.disabled = true;
+      sizeButtons.forEach(function (b) { b.disabled = true; });
+      stateText.textContent = "正在画图，可能要等 20–60 秒……";
+      api("/api/personas/" + chat.personaId + "/images", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: prompt, size: chosen })
+      }).then(function (d) {
+        if (state.user && typeof d.balance_cents === "number") state.user.balance_cents = d.balance_cents;
+        dialog.close();
+        if (state.chat !== chat) return null;
+        return api("/api/personas/" + chat.personaId + "/messages").then(function (fresh) {
+          if (state.chat !== chat) return;
+          chat.messages = (fresh && fresh.messages) || [];
+          rebuildThread();
+          scrollBottom($("#chat-scroll"));
+          showToast("画好了 · 本轮 " + money(d.cost) + " · 余额 " + money(d.balance_cents), 5200);
+        });
+      }).catch(function (err) {
+        go.disabled = false;
+        sizeButtons.forEach(function (b) { b.disabled = false; });
+        stateText.textContent = "";
+        showToast((err && err.message) || "没画出来，再试一次。", 5200);
+      });
+    });
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    setTimeout(function () { var t = $("#image-prompt"); if (t) t.focus(); }, 80);
+  }
+
+  var _mermaidPromise = null;
+  var _mermaidSeq = 0;
+
+  function ensureMermaid() {
+    if (window.mermaid) return Promise.resolve(window.mermaid);
+    if (_mermaidPromise) return _mermaidPromise;
+    _mermaidPromise = new Promise(function (resolve, reject) {
+      var s = document.createElement("script");
+      s.src = "/static/vendor/mermaid.min.js";
+      s.async = true;
+      s.onload = function () {
+        if (!window.mermaid) { reject(new Error("图纸渲染器没加载出来")); return; }
+        try {
+          window.mermaid.initialize({
+            startOnLoad: false,
+            securityLevel: "strict",
+            suppressErrorRendering: true,
+            theme: "base",
+            fontFamily: getComputedStyle(document.body).fontFamily,
+            themeVariables: {
+              primaryColor: "#e4ebdf",
+              primaryTextColor: "#24352b",
+              primaryBorderColor: "#91a393",
+              lineColor: "#7d8e81",
+              secondaryColor: "#f4e7da",
+              tertiaryColor: "#fbf8f0",
+              fontFamily: getComputedStyle(document.body).fontFamily
+            },
+            flowchart: { htmlLabels: false, useMaxWidth: true }
+          });
+        } catch (e) {}
+        resolve(window.mermaid);
+      };
+      s.onerror = function () { reject(new Error("图纸渲染器没加载出来")); };
+      document.head.appendChild(s);
+    });
+    return _mermaidPromise;
+  }
+
+  function svgDimensions(svg) {
+    var vb = /viewBox\s*=\s*["']([^"']+)["']/i.exec(String(svg || ""));
+    if (vb) {
+      var nums = vb[1].trim().split(/[\s,]+/).map(Number);
+      if (nums.length === 4 && nums[2] > 0 && nums[3] > 0) return { w: nums[2], h: nums[3] };
+    }
+    var wm = /<svg[^>]*\bwidth\s*=\s*["']([0-9.]+)/i.exec(String(svg || ""));
+    var hm = /<svg[^>]*\bheight\s*=\s*["']([0-9.]+)/i.exec(String(svg || ""));
+    return { w: wm ? parseFloat(wm[1]) : 800, h: hm ? parseFloat(hm[1]) : 600 };
+  }
+
+  function svgDataURL(svg) {
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(String(svg || ""));
+  }
+
+  function downloadBlobFile(filename, blob) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1800);
+  }
+
+  function svgToPngBlob(svg, callback) {
+    var dim = svgDimensions(svg);
+    var img = new Image();
+    img.onload = function () {
+      try {
+        var scale = Math.min(2, 2400 / Math.max(dim.w, dim.h));
+        var cw = Math.max(1, Math.round(dim.w * scale));
+        var ch = Math.max(1, Math.round(dim.h * scale));
+        var canvas = document.createElement("canvas");
+        canvas.width = cw;
+        canvas.height = ch;
+        var ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#fbf8f0";
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.drawImage(img, 0, 0, cw, ch);
+        canvas.toBlob(function (blob) {
+          if (blob) callback(null, blob);
+          else callback(new Error("PNG 导出失败"));
+        }, "image/png");
+      } catch (e) { callback(e); }
+    };
+    img.onerror = function () { callback(new Error("这张图转成 PNG 失败")); };
+    img.src = svgDataURL(svg);
+  }
+
+  function makeDiagramCard(diagram, index, personaName, messageId) {
+    var card = document.createElement("section");
+    card.className = "diagram-card";
+    card.dataset.lang = diagram.lang;
+    card.dataset.code = diagram.code;
+    card.dataset.base = (personaName || "角色") + "-图纸-" + (index + 1);
+    card.innerHTML = '<div class="diagram-head"><span class="diagram-tag">图纸</span>' +
+      '<span class="diagram-kind">' + (diagram.lang === "mermaid" ? "结构图" : "示意图") + "</span></div>" +
+      '<div class="diagram-body">正在画图…</div>' +
+      '<div class="diagram-actions" hidden>' +
+        '<button type="button" class="diagram-btn" data-diagram-dl="png">下载 PNG</button>' +
+        '<button type="button" class="diagram-btn" data-diagram-dl="svg">下载 SVG</button>' +
+      "</div>";
+    card.addEventListener("click", function (ev) {
+      var b = ev.target.closest ? ev.target.closest("[data-diagram-dl]") : null;
+      if (!b || !card._svg) return;
+      var base = String(card.dataset.base || "图纸").replace(/[\\/:*?"<>|]+/g, " ");
+      if (b.getAttribute("data-diagram-dl") === "svg") {
+        downloadBlobFile(base + ".svg", new Blob([card._svg], { type: "image/svg+xml;charset=utf-8" }));
+      } else {
+        svgToPngBlob(card._svg, function (err, blob) {
+          if (err || !blob) showToast("PNG 导出失败，先试试下载 SVG。");
+          else downloadBlobFile(base + ".png", blob);
+        });
+      }
+    });
+    return card;
+  }
+
+  function finishDiagram(card, svgText) {
+    card._svg = svgText;
+    var actions = card.querySelector(".diagram-actions");
+    if (actions) actions.hidden = false;
+  }
+
+  function diagramError(card, err) {
+    var body = card.querySelector(".diagram-body");
+    if (!body) return;
+    body.textContent = "这张图没画出来：" + ((err && err.message) || "格式有误");
+  }
+
+  function hydrateDiagrams(root) {
+    Array.prototype.forEach.call(root.querySelectorAll(".diagram-card"), function (card) {
+      if (card.dataset.mounted === "1") return;
+      card.dataset.mounted = "1";
+      var code = card.dataset.code || "";
+      var body = card.querySelector(".diagram-body");
+      if (card.dataset.lang === "svg") {
+        if (!/<svg[\s>]/i.test(code)) { diagramError(card, new Error("没有找到完整的 SVG")); return; }
+        body.innerHTML = "";
+        var img = document.createElement("img");
+        img.className = "diagram-image";
+        img.alt = "图纸";
+        img.src = svgDataURL(code);
+        body.appendChild(img);
+        finishDiagram(card, code);
+        return;
+      }
+      ensureMermaid().then(function (m) {
+        var id = "kyMermaid" + (++_mermaidSeq);
+        return Promise.resolve(m.render(id, code)).then(function (res) {
+          var svg = res && res.svg ? res.svg : String(res || "");
+          if (!/<svg[\s>]/i.test(svg)) throw new Error("没有画出图形");
+          body.innerHTML = svg;
+          finishDiagram(card, svg);
+        });
+      }).catch(function (err) { diagramError(card, err); });
+    });
+  }
+
   function rebuildThread() {
     var chat = state.chat;
     var thread = $("#chat-thread");
@@ -871,6 +1236,7 @@
     }
     applyChatAppearance();
     updateSelectionUI();
+    hydrateDiagrams(thread);
   }
 
   function scrollBottom(scroller) {
@@ -1404,7 +1770,7 @@
       ["edit", "改", "编辑"],
       ["copy", "复", "复制"]
     ];
-    if (isA) actions.push(["regenerate", "↻", "重新生成"]);
+    if (isA && !m.image_id) actions.push(["export", "导", "导出"], ["regenerate", "↻", "重新生成"]);
     actions.push(["multi", "选", "多选"]);
     actions.push(["delete", "删", "删除"]);
     return '<div class="msg-action-grid">' +
@@ -1517,6 +1883,8 @@
             .catch(function () { showToast("复制失败，长按文字也能复制。"); });
         } else if (act === "regenerate") {
           regenerateMessage(m);
+        } else if (act === "export") {
+          openExportDialog(m);
         } else if (act === "multi") {
           startSelection(m.id);
         } else if (act === "delete") {
@@ -1699,6 +2067,10 @@
         showToast("「" + modelDisplayName(chat.persona.chat_model) + "」这次没接上，" +
           modelDisplayName(doneEvent.model) + " 代答。", 4200);
       }
+      if (state.chat === chat) {
+        rebuildThread();
+        scrollBottom($("#chat-scroll"));
+      }
     }).catch(function (err) {
       showToast(err.message || "重新生成失败，已恢复原消息。", 4600);
       if (state.chat === chat) {
@@ -1807,6 +2179,7 @@
         closeChatMenu();
         if (item.tagName === "A") return;
         var action = item.getAttribute("data-chat-menu");
+        if (action === "image") openImageDialog();
         if (action === "card") openCardDialog();
         else if (action === "select") startSelection();
       });
@@ -1950,10 +2323,14 @@
             if (doneEvent && typeof doneEvent.cost === "number") {
               showToast("本轮 " + money(doneEvent.cost) + " · 余额 " + money(doneEvent.balance_cents), 4800);
             }
-            if (state.chat === chat && doneEvent && doneEvent.model &&
+          if (state.chat === chat && doneEvent && doneEvent.model &&
                 doneEvent.model !== chat.persona.chat_model) {
               showToast("「" + modelDisplayName(chat.persona.chat_model) + "」这次没接上，" +
                 modelDisplayName(doneEvent.model) + " 代答。", 4200);
+            }
+            if (state.chat === chat) {
+              rebuildThread();
+              scrollBottom($("#chat-scroll"));
             }
             return;
           }

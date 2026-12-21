@@ -3104,3 +3104,352 @@ body.chat-mode {
     width: 30px;
   }
 }
+
+/* ---------- 0.12.0：回复导出 / 图纸 ---------- */
+
+.doc-file-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  width: min(100%, 380px);
+  margin-top: 11px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.doc-file-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.doc-file-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--serif);
+  font-size: 16px;
+}
+
+.doc-file-title strong {
+  display: block;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.doc-file-title small {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-size: 10.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.doc-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.doc-file-chip {
+  padding: 5px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.doc-file-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.doc-file-more {
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.export-sheet {
+  max-height: 86dvh;
+  padding: 24px;
+  overflow-y: auto;
+}
+
+.export-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.export-sheet h2 {
+  margin: 10px 0 6px;
+  font-family: var(--serif);
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.export-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.export-option {
+  display: block;
+  padding: 12px 13px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface);
+}
+
+.export-option:hover {
+  border-color: var(--accent);
+}
+
+.export-option strong {
+  display: block;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.export-option strong small {
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.export-option small {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.export-tip {
+  margin: 10px 0 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.export-foot {
+  margin: 16px 0 0;
+  text-align: right;
+}
+
+.diagram-card {
+  width: min(100%, 640px);
+  margin: 9px 0 13px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 5px 18px rgba(49, 43, 28, 0.06);
+}
+
+.diagram-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.diagram-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+}
+
+.diagram-kind {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+
+.diagram-body {
+  min-height: 70px;
+  padding: 13px 12px;
+  overflow-x: auto;
+  background: #fbf8f0;
+  color: var(--ink-2);
+  font-size: 13px;
+  text-align: center;
+}
+
+.diagram-body svg,
+.diagram-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+.diagram-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 7px;
+  padding: 0 12px 12px;
+}
+
+.diagram-btn {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.diagram-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ---------- 0.12.0：Seedream 插画 ---------- */
+
+.image-sheet {
+  max-height: 86dvh;
+  padding: 24px;
+  overflow-y: auto;
+}
+
+.image-sheet h2 {
+  margin: 10px 0 6px;
+  font-family: var(--serif);
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.image-label {
+  display: block;
+  margin: 16px 0 5px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+#image-prompt {
+  display: block;
+  width: 100%;
+  min-height: 120px;
+  padding: 11px 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14.5px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.image-size-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.image-size-choice {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.image-size-choice.is-current {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.image-size-choice:disabled {
+  opacity: 0.45;
+}
+
+.image-hint {
+  margin: 10px 0 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.image-state {
+  min-height: 20px;
+  margin: 8px 0 0;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.msg-image-card {
+  width: min(100%, 360px);
+  margin: 10px 0 4px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 5px 18px rgba(49, 43, 28, 0.06);
+}
+
+.msg-image-link {
+  display: block;
+}
+
+.msg-image-card img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.msg-image-download {
+  display: inline-block;
+  padding: 7px 12px 8px;
+  color: var(--ink-3);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
