@@ -757,6 +757,7 @@
           '<span class="who-text">' +
             "<strong>" + name + "</strong>" +
             "<small>AI 角色 · " + esc(typeLabel(c.type)) + "</small>" +
+            '<span class="who-typing" id="chat-typing" role="status" aria-live="polite" hidden>对方正在输入中</span>' +
           "</span>" +
         "</button>" +
         '<button type="button" class="model-btn" id="model-btn" aria-label="切换聊天模型">' +
@@ -1220,6 +1221,14 @@
         });
       }).catch(function (err) { diagramError(card, err); });
     });
+  }
+
+  function setChatTyping(on) {
+    var typing = $("#chat-typing");
+    var roleLine = document.querySelector(".chat-header .who-text small");
+    if (!typing || !roleLine) return;
+    typing.hidden = !on;
+    roleLine.hidden = !!on;
   }
 
   function rebuildThread() {
@@ -2019,39 +2028,12 @@
     var scroller = $("#chat-scroll");
     var thread = $("#chat-thread");
     if (!scroller || !thread) return;
-    var assistantEl = messageEl({ role: "assistant", content: "" }, chat.persona);
-    var assistantText = assistantEl.querySelector(".msg-text");
-    assistantText.classList.add("is-streaming");
-    assistantText.textContent = "……";
-    thread.appendChild(assistantEl);
+    setChatTyping(true);
     scrollBottom(scroller);
     var assistantContent = "";
-    var paintQueued = false;
-    var paint = function () {
-      paintQueued = false;
-      if (assistantText.textContent === "……") assistantText.textContent = "";
-      assistantText.textContent = assistantContent;
-      if (nearBottom(scroller)) scrollBottom(scroller);
-    };
-    var queuePaint = function () {
-      if (paintQueued) return;
-      paintQueued = true;
-      if (window.requestAnimationFrame) window.requestAnimationFrame(paint);
-      else setTimeout(paint, 16);
-    };
-    postChatStream(chat.personaId, { regenerate_message_id: m.id, max_tokens: hasDiagramBlock(m.content || "") ? 2048 : 900 }, function (content) {
-      assistantContent = content;
-      queuePaint();
-    }).then(function (result) {
+    postChatStream(chat.personaId, { regenerate_message_id: m.id, max_tokens: hasDiagramBlock(m.content || "") ? 2048 : 900 }, null).then(function (result) {
       var doneEvent = result.doneEvent || {};
       assistantContent = result.content;
-      assistantText.textContent = assistantContent;
-      assistantText.classList.remove("is-streaming");
-      if (doneEvent.message_id) assistantEl.dataset.id = String(doneEvent.message_id);
-      if (typeof doneEvent.cost === "number") {
-        var costEl = messageCostEl(doneEvent.cost);
-        if (costEl) assistantEl.querySelector(".msg-body").appendChild(costEl);
-      }
       if (state.chat === chat) {
         chat.messages.push({
           id: doneEvent.message_id,
@@ -2091,6 +2073,7 @@
       if (state.chat === chat) {
         var btn = $("#send-btn");
         if (btn) btn.disabled = false;
+        setChatTyping(false);
       }
     });
   }
@@ -2233,30 +2216,13 @@
     if (oldEmpty) oldEmpty.remove();
 
     var userEl = messageEl({ role: "user", content: text }, chat.persona);
-    var assistantEl = messageEl({ role: "assistant", content: "" }, chat.persona);
-    var assistantText = assistantEl.querySelector(".msg-text");
-    assistantText.classList.add("is-streaming");
-    assistantText.textContent = "……";
     thread.appendChild(userEl);
-    thread.appendChild(assistantEl);
+    setChatTyping(true);
     scrollBottom(scroller);
 
     var assistantContent = "";
     var failure = null;
     var doneEvent = null;
-    var paintQueued = false;
-    var paintStream = function () {
-      paintQueued = false;
-      if (assistantText.textContent === "……") assistantText.textContent = "";
-      assistantText.textContent = assistantContent;
-      if (nearBottom(scroller)) scrollBottom(scroller);
-    };
-    var queuePaint = function () {
-      if (paintQueued) return;
-      paintQueued = true;
-      if (window.requestAnimationFrame) window.requestAnimationFrame(paintStream);
-      else setTimeout(paintStream, 16);
-    };
     var handleBlock = function (block) {
       var lines = block.split("\n");
       for (var i = 0; i < lines.length; i++) {
@@ -2268,7 +2234,6 @@
         try { ev = JSON.parse(payload); } catch (e) { continue; }
         if (ev.delta) {
           assistantContent += ev.delta;
-          queuePaint();
         } else if (ev.error) {
           failure = ev.error;
         } else if (ev.done) {
@@ -2300,13 +2265,6 @@
             if (buf.trim()) handleBlock(buf);
             if (failure) throw new Error(failure);
             if (!assistantContent.trim()) throw new Error("TA 没有回答，再试一次。");
-            assistantText.textContent = assistantContent;
-            assistantText.classList.remove("is-streaming");
-            if (doneEvent && doneEvent.message_id) assistantEl.dataset.id = String(doneEvent.message_id);
-            if (doneEvent && typeof doneEvent.cost === "number") {
-              var costEl = messageCostEl(doneEvent.cost);
-              if (costEl) assistantEl.querySelector(".msg-body").appendChild(costEl);
-            }
             if (state.chat === chat) {
               chat.messages.push({
                 id: doneEvent && doneEvent.user_message_id ? doneEvent.user_message_id : undefined,
@@ -2352,7 +2310,6 @@
     }).catch(function (err) {
       // 失败：把刚画的两条收回去，跟服务器对齐
       userEl.remove();
-      assistantEl.remove();
       if (ta && document.body.contains(ta)) {
         ta.value = text;
         autoGrow(ta);
@@ -2371,6 +2328,7 @@
       if (state.chat === chat) {
         var btn = $("#send-btn");
         if (btn) btn.disabled = false;
+        setChatTyping(false);
         if (ta && document.body.contains(ta)) ta.focus();
       }
     });
