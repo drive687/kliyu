@@ -1844,14 +1844,24 @@ def generate_seedream_image(prompt: str, size: str) -> Tuple[bytes, str]:
 
 PHOTO_BLOCK_RE = re.compile(r"```[ \t]*photo[ \t]*\r?\n([\s\S]*?)```", re.I)
 PHOTO_STYLE_PROMPTS = {
-    "hanman": "现代韩漫风格人物插画：利落线稿、克制的自然上色、清爽的生活感、神情自然，像一帧有故事的漫画分镜",
+    "hanman": (
+        "韩漫人物插画：clean crisp lineart; cel shading with soft gradient transitions; "
+        "delicate refined facial rendering; muted elegant color palette; polished modern manhwa finish; "
+        "deep-set eyes, defined nose bridge, angular jawline, mature structured bone proportions, natural facial proportions; "
+        "No 3D render, no photorealism, no thick oil-paint texture, no soft V-line face, no Korean idol face type, "
+        "no text, no watermark, no border frame"
+    ),
     "japanese": "日式高级感生活摄影：自然窗光、低饱和、克制留白、胶片颗粒、真实的衣物与生活细节、不经意的抓拍感",
     "chinese": "中式高级感生活摄影：东方审美、木质纹理与暖光、克制构图、生活气息、柔和胶片质感",
     "atmospheric": "氛围感电影剧照：柔和侧光、浅景深、自然颗粒、生活细节、不经意的抓拍感",
 }
+PHOTO_PORTRAIT_LEAD = (
+    "人物定妆照 / 角色立绘：subject perfectly centered, plain solid pure white seamless background, "
+    "even soft frontal lighting with no harsh shadows; no background props; "
+)
 PHOTO_NEGATIVE_PROMPT = (
-    "画面里不要出现文字、水印、标志、二维码；不要塑料皮肤、过度磨皮、过度对称、影楼摆拍、廉价特效，"
-    "不要一眼假的 AI 感，保留生活痕迹与自然光。"
+    "画面里不要出现文字、水印、标志、二维码、边框；不要塑料皮肤、过度磨皮、过度对称、影楼摆拍、廉价特效，"
+    "不要一眼假的 AI 感。"
 )
 
 
@@ -1891,8 +1901,13 @@ def extract_photo_request(content: str) -> Tuple[str, Optional[Dict[str, str]]]:
         except OSError:
             pass
         return clean, None
-    kind = clean_text(parsed.get("kind"), 20).lower()
-    kind = "selfie" if kind in ("selfie", "portrait", "自拍") else "scene"
+    raw_kind = clean_text(parsed.get("kind"), 20).lower()
+    if raw_kind in ("portrait", "立绘", "定妆照", "人物设定", "avatar"):
+        kind = "portrait"
+    elif raw_kind in ("selfie", "自拍", "半身"):
+        kind = "selfie"
+    else:
+        kind = "scene"
     prompt = re.sub(r"\s+", " ", str(parsed.get("prompt") or "")).strip()[:1400]
     if not prompt:
         return clean, None
@@ -1902,7 +1917,12 @@ def extract_photo_request(content: str) -> Tuple[str, Optional[Dict[str, str]]]:
 def build_photo_prompt(photo: Dict[str, str]) -> str:
     style = photo.get("style") if photo.get("style") in PHOTO_STYLE_PROMPTS else "atmospheric"
     prompt = photo.get("prompt") or ""
-    lead = "自拍视角，以角色本人为画面主体，镜头像随手举起手机；" if photo.get("kind") == "selfie" else "以角色眼前的生活场景为主体，人物可以自然入镜；"
+    if photo.get("kind") == "portrait":
+        lead = PHOTO_PORTRAIT_LEAD
+    elif photo.get("kind") == "selfie":
+        lead = "自拍视角，以角色本人为画面主体，镜头像随手举起手机；保留角色所在环境与生活化构图；"
+    else:
+        lead = "以角色眼前的生活场景为主体，人物可以自然入镜；"
     return "%s。%s%s。%s" % (
         PHOTO_STYLE_PROMPTS[style], lead, prompt,
         PHOTO_NEGATIVE_PROMPT,
