@@ -51,7 +51,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.11.2-2026-12-21"
+BUILD = "0.11.3-2026-12-21"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -1975,11 +1975,20 @@ class Handler(BaseHTTPRequestHandler):
             raw = base64.b64decode(m.group(2), validate=False)
         except Exception:
             raise ApiError(404, "没有这张图片。")
+        etag = '"' + hashlib.sha256((data_url or "").encode("utf-8")).hexdigest()[:16] + '"'
+        if (self.headers.get("If-None-Match") or "").strip() == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "private, max-age=31536000, immutable")
+            self.send_header("Vary", "Cookie")
+            self.end_headers()
+            return
         ctype = {"png": "image/png", "jpeg": "image/jpeg",
                  "webp": "image/webp", "gif": "image/gif"}[m.group(1)]
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(raw)))
+        self.send_header("ETag", etag)
         self.send_header("Cache-Control", "private, max-age=31536000, immutable")
         self.send_header("Vary", "Cookie")
         self.send_header("X-Content-Type-Options", "nosniff")

@@ -992,7 +992,7 @@
     });
   }
 
-  function compressImageFile(file, maxSide, square) {
+  function compressImageFile(file, maxSide, square, quality) {
     return new Promise(function (resolve, reject) {
       if (!file) { reject(new Error("还没选图片。")); return; }
       if (file.size > 12 * 1024 * 1024) { reject(new Error("图片太大了（最多 12 MB）。")); return; }
@@ -1021,7 +1021,11 @@
             ctx.fillStyle = "#f2ede1";
             ctx.fillRect(0, 0, cw, ch);
             ctx.drawImage(img, sx, sy, sw, sh, 0, 0, cw, ch);
-            resolve(canvas.toDataURL("image/jpeg", 0.86));
+            var out = canvas.toDataURL("image/webp", quality || 0.86);
+            if (out.indexOf("data:image/webp") !== 0) {
+              out = canvas.toDataURL("image/jpeg", quality || 0.86);
+            }
+            resolve(out);
           } catch (e) {
             reject(new Error("这张图片没处理成功，换一张试试。"));
           }
@@ -2612,7 +2616,7 @@
       input.value = "";
       if (!f) return;
       showToast("正在处理头像……", 1800);
-      compressImageFile(f, 256, true).then(function (dataUrl) {
+      compressImageFile(f, 256, true, 0.85).then(function (dataUrl) {
         return api("/api/me/settings", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -2750,7 +2754,7 @@
       avatarInput.value = "";
       if (!f) return;
       showToast("正在处理头像……", 1800);
-      compressImageFile(f, 256, true).then(function (dataUrl) {
+      compressImageFile(f, 256, true, 0.85).then(function (dataUrl) {
         return patchAppearance(pid, { avatar: dataUrl }, "头像换好了。");
       }).catch(function (err) { showToast((err && err.message) || "头像没换成。", 4600); });
     });
@@ -2778,7 +2782,7 @@
       bgInput.value = "";
       if (!f) return;
       showToast("正在处理背景……", 1800);
-      compressImageFile(f, 1280, false).then(function (dataUrl) {
+      compressImageFile(f, 1024, false, 0.75).then(function (dataUrl) {
         return patchAppearance(pid, { background_image: dataUrl, background_preset: "" }, "背景换好了。");
       }).catch(function (err) { showToast((err && err.message) || "背景没换成。", 4600); });
     });
