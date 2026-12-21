@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.12-2026-12-21"
+BUILD = "0.12.13-2026-12-21"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -1240,7 +1240,7 @@ def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional
             body += "\n\n这些是已经发生过的事。自然接上，不要复述条目，不要问玩家已经说过的事；若与本局最新对话冲突，以最新对话为准。"
     if not layer:
         return body
-    return layer + "\n\n===== 以下为本局角色资料（事实层面以此为准） =====\n\n" + body
+    return layer + "\n\n===== 以下是这次角色扮演的角色资料与世界观原文 =====\n\n" + body
 
 
 def pick_history(rows: Iterable[sqlite3.Row]) -> List[Dict[str, str]]:
