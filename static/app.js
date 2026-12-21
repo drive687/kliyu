@@ -1065,7 +1065,7 @@
     if (_mermaidPromise) return _mermaidPromise;
     _mermaidPromise = new Promise(function (resolve, reject) {
       var s = document.createElement("script");
-      s.src = "/static/vendor/mermaid.min.js";
+      s.src = "/static/mermaid.min.js?v=0.12.0";
       s.async = true;
       s.onload = function () {
         if (!window.mermaid) { reject(new Error("图纸渲染器没加载出来")); return; }
