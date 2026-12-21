@@ -1849,22 +1849,21 @@ PHOTO_STYLE_PROMPTS = {
     "chinese": "中式高级感生活摄影：东方审美、木质纹理与暖光、克制构图、生活气息、柔和胶片质感",
     "atmospheric": "氛围感电影剧照：柔和侧光、浅景深、自然颗粒、生活细节、不经意的抓拍感",
 }
-PHOTO_HANMAN_PORTRAIT_EXTRA = (
-    "clean crisp lineart; cel shading with soft gradient transitions; delicate refined facial rendering; "
-    "muted elegant color palette; polished modern manhwa finish; "
-    "deep-set eyes, defined nose bridge, angular jawline, mature structured bone proportions, natural facial proportions; "
-    "No 3D render, no photorealism, no thick oil-paint texture, no soft V-line face, no Korean idol face type, "
-    "no text, no watermark, no border frame; "
+PHOTO_POV_LEAD = (
+    "角色第一人称视角（POV，镜头就是角色自己的眼睛），不出现角色的脸；"
+    "画面只允许局部自然入镜：手、手腕、手臂、衣袖、肩侧、腿、脚、后脑勺 / 发梢或背影。"
 )
-PHOTO_PORTRAIT_LEAD = (
-    "人物定妆照 / 角色立绘：subject perfectly centered, plain solid pure white seamless background, "
-    "even soft frontal lighting with no harsh shadows; no background props; "
+PHOTO_SCENE_LEAD = "角色眼前的第一人称视角场景（POV，镜头就是角色自己的眼睛），只拍环境、桌面、风景、物件；不出现人物面部。"
+PHOTO_NO_FACE_PROMPT = (
+    "画面中不出现任何人的脸、正脸、五官特写或镜中脸；不拍正面证件照。"
+    "如果玩家要自拍、看发型或看长相，用手机、相机、书、杯子、花、围巾等物品挡住脸，"
+    "或者只拍侧后方、背影、后脑勺和头发局部，脸部完全不可见。"
 )
 PHOTO_NEGATIVE_PROMPT = (
-    "画面里不要出现文字、水印、标志、二维码；不要塑料皮肤、过度磨皮、过度对称、影楼摆拍、廉价特效，"
+    "画面里不要出现文字、水印、标志、二维码；不要出现任何人的脸、正脸或眼睛特写；"
+    "不要塑料皮肤、过度磨皮、过度对称、影楼摆拍、廉价特效，"
     "不要一眼假的 AI 感，保留生活痕迹与自然光。"
 )
-PHOTO_PORTRAIT_NEGATIVE = "画面里不要出现文字、水印、标志、二维码、边框；不要塑料皮肤、过度磨皮、过度对称、影楼摆拍、廉价特效，不要一眼假的 AI 感。"
 
 
 def _photo_style(raw: Any) -> str:
@@ -1904,12 +1903,7 @@ def extract_photo_request(content: str) -> Tuple[str, Optional[Dict[str, str]]]:
             pass
         return clean, None
     raw_kind = clean_text(parsed.get("kind"), 20).lower()
-    if raw_kind in ("portrait", "立绘", "定妆照", "人物设定", "avatar"):
-        kind = "portrait"
-    elif raw_kind in ("selfie", "自拍", "半身"):
-        kind = "selfie"
-    else:
-        kind = "scene"
+    kind = "scene" if raw_kind in ("scene", "场景", "风景", "环境") else "pov"
     prompt = re.sub(r"\s+", " ", str(parsed.get("prompt") or "")).strip()[:1400]
     if not prompt:
         return clean, None
@@ -1921,18 +1915,9 @@ def build_photo_prompt(photo: Dict[str, str]) -> str:
     prompt = photo.get("prompt") or ""
     kind = photo.get("kind")
     style_prompt = PHOTO_STYLE_PROMPTS[style]
-    if kind == "portrait":
-        lead = PHOTO_PORTRAIT_LEAD
-        tail = PHOTO_PORTRAIT_NEGATIVE
-        if style == "hanman":
-            style_prompt += "；" + PHOTO_HANMAN_PORTRAIT_EXTRA
-    elif kind == "selfie":
-        lead = "自拍视角，以角色本人为画面主体，镜头像随手举起手机；"
-        tail = PHOTO_NEGATIVE_PROMPT
-    else:
-        lead = "以角色眼前的生活场景为主体，人物可以自然入镜；"
-        tail = PHOTO_NEGATIVE_PROMPT
-    if style == "hanman" and kind != "portrait":
+    lead = PHOTO_SCENE_LEAD if kind == "scene" else PHOTO_POV_LEAD
+    tail = PHOTO_NEGATIVE_PROMPT
+    if style == "hanman":
         # 自拍/场景不要套定妆照那套通用"深眼窝、锐下颌、成熟骨相"模板脸。
         prompt = re.sub(
             r"deep-set eyes\s*[,;，；]\s*defined nose bridge\s*[,;，；]\s*angular jawline\s*[,;，；]\s*"
@@ -1943,7 +1928,7 @@ def build_photo_prompt(photo: Dict[str, str]) -> str:
         prompt = re.sub(r"[,;，；]\s*(?=[,;，；。])", "", prompt)
         prompt = re.sub(r"\s{2,}", " ", prompt).strip(" ,;，；")
     return "%s。%s%s。%s" % (
-        style_prompt, lead, prompt,
+        style_prompt, lead + PHOTO_NO_FACE_PROMPT, prompt,
         tail,
     )[:1900]
 
@@ -3629,6 +3614,9 @@ class Handler(BaseHTTPRequestHandler):
         user_msg_id: Optional[int] = None
         charged_est = 0
         resp = None
+        sse_hb_stop: Optional[threading.Event] = None
+        sse_hb_thread: Optional[threading.Thread] = None
+        sse_write_lock = threading.Lock()
         try:
             ts = now_ts()
             with db() as conn:
@@ -3747,16 +3735,35 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
             alive = True
+            sse_hb_stop = threading.Event()
+
+            def _sse_heartbeat() -> None:
+                # 兜底模型 + Seedream 可能几十秒没有新 delta；定期写 SSE 注释保活。
+                while not sse_hb_stop.wait(8.0):
+                    if not alive:
+                        break
+                    try:
+                        with sse_write_lock:
+                            self.wfile.write(b": keepalive\n\n")
+                            self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        break
+
+            sse_hb_thread = threading.Thread(
+                target=_sse_heartbeat, daemon=True, name="ky-chat-heartbeat"
+            )
+            sse_hb_thread.start()
 
             def emit(obj: Dict[str, Any]) -> None:
                 nonlocal alive
                 if not alive:
                     return
                 try:
-                    self.wfile.write(
-                        ("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8")
-                    )
-                    self.wfile.flush()
+                    with sse_write_lock:
+                        self.wfile.write(
+                            ("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8")
+                        )
+                        self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError, OSError):
                     alive = False
 
@@ -3889,6 +3896,10 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 maybe_schedule_memory_update(pid)
         finally:
+            if sse_hb_stop is not None:
+                sse_hb_stop.set()
+            if sse_hb_thread is not None:
+                sse_hb_thread.join(timeout=1.0)
             try:
                 if resp is not None:
                     resp.close()
