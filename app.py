@@ -51,7 +51,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.10.1-2026-12-21"
+BUILD = "0.11.0-2026-12-21"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -510,6 +510,9 @@ def user_payload(row: sqlite3.Row) -> Dict[str, Any]:
         "is_admin": bool(row["is_admin"]),
         "verified": bool(row["verified"]),
         "created_at": row["created_at"],
+        "avatar": row["avatar"] or "",
+        "hide_own_avatar": bool(row["hide_own_avatar"]),
+        "hide_other_avatar": bool(row["hide_other_avatar"]),
     }
 
 
@@ -605,7 +608,10 @@ CREATE TABLE IF NOT EXISTS users (
     reset_expires INTEGER NOT NULL DEFAULT 0,
     seed_done INTEGER NOT NULL DEFAULT 0,
     signup_ip TEXT NOT NULL DEFAULT '',
-    bonus_cents INTEGER NOT NULL DEFAULT 0
+    bonus_cents INTEGER NOT NULL DEFAULT 0,
+    avatar TEXT NOT NULL DEFAULT '',
+    hide_own_avatar INTEGER NOT NULL DEFAULT 0,
+    hide_other_avatar INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS personas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -614,6 +620,7 @@ CREATE TABLE IF NOT EXISTS personas (
     card TEXT NOT NULL,
     source_text TEXT NOT NULL DEFAULT '',
     chat_model TEXT NOT NULL DEFAULT '',
+    appearance TEXT NOT NULL DEFAULT '{}',
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -624,7 +631,8 @@ CREATE TABLE IF NOT EXISTS messages (
     content TEXT NOT NULL,
     model TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
-    cost_cents INTEGER NOT NULL DEFAULT 0
+    cost_cents INTEGER NOT NULL DEFAULT 0,
+    edited_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_messages_persona ON messages(persona_id, id);
 CREATE TABLE IF NOT EXISTS orders (
@@ -698,6 +706,8 @@ def init_db() -> None:
             )
         if "owner_id" not in cols:
             conn.execute("ALTER TABLE personas ADD COLUMN owner_id INTEGER NOT NULL DEFAULT 0")
+        if "appearance" not in cols:
+            conn.execute("ALTER TABLE personas ADD COLUMN appearance TEXT NOT NULL DEFAULT '{}'")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_personas_owner ON personas(owner_id, updated_at DESC)")
         ocols = {r[1] for r in conn.execute("PRAGMA table_info(orders)").fetchall()}
         if "pay_ref" not in ocols:
@@ -713,6 +723,9 @@ def init_db() -> None:
             ("seed_done", "ALTER TABLE users ADD COLUMN seed_done INTEGER NOT NULL DEFAULT 0"),
             ("signup_ip", "ALTER TABLE users ADD COLUMN signup_ip TEXT NOT NULL DEFAULT ''"),
             ("bonus_cents", "ALTER TABLE users ADD COLUMN bonus_cents INTEGER NOT NULL DEFAULT 0"),
+            ("avatar", "ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"),
+            ("hide_own_avatar", "ALTER TABLE users ADD COLUMN hide_own_avatar INTEGER NOT NULL DEFAULT 0"),
+            ("hide_other_avatar", "ALTER TABLE users ADD COLUMN hide_other_avatar INTEGER NOT NULL DEFAULT 0"),
         ):
             if col not in ucols:
                 conn.execute(ddl)
@@ -722,6 +735,8 @@ def init_db() -> None:
         mcols = {r[1] for r in conn.execute("PRAGMA table_info(messages)").fetchall()}
         if "cost_cents" not in mcols:
             conn.execute("ALTER TABLE messages ADD COLUMN cost_cents INTEGER NOT NULL DEFAULT 0")
+        if "edited_at" not in mcols:
+            conn.execute("ALTER TABLE messages ADD COLUMN edited_at INTEGER NOT NULL DEFAULT 0")
         seed_admin(conn)
         conn.execute("PRAGMA journal_mode = WAL")
 
@@ -830,6 +845,42 @@ def card_from_row(row: sqlite3.Row) -> Dict[str, Any]:
     return card
 
 
+APPEARANCE_THEMES = {"", "auto", "sage", "clay", "rose", "ocean", "plum", "amber"}
+BACKGROUND_PRESETS = {"", "mist", "peach", "sea", "starry", "meadow"}
+MAX_AVATAR_DATA_CHARS = 700_000
+MAX_BACKGROUND_DATA_CHARS = 3_000_000
+
+
+def _image_data(value: Any, max_chars: int) -> str:
+    s = str(value or "").strip()
+    if not s:
+        return ""
+    if len(s) > max_chars:
+        raise ApiError(400, "图片太大了，请换一张小一点的。")
+    if not re.fullmatch(r"data:image/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=\r\n]+", s):
+        raise ApiError(400, "只能上传 JPG / PNG / WebP / GIF 图片。")
+    try:
+        base64.b64decode(s.split(",", 1)[1], validate=False)
+    except Exception:
+        raise ApiError(400, "图片数据不完整，请重新选择。")
+    return s
+
+
+def parse_appearance(raw: Any) -> Dict[str, str]:
+    try:
+        d = json.loads(raw or "{}")
+    except Exception:
+        d = {}
+    if not isinstance(d, dict):
+        d = {}
+    return {
+        "avatar": str(d.get("avatar") or ""),
+        "theme": str(d.get("theme") or ""),
+        "background_preset": str(d.get("background_preset") or ""),
+        "background_image": str(d.get("background_image") or ""),
+    }
+
+
 def persona_payload(row: sqlite3.Row) -> Dict[str, Any]:
     return {
         "id": row["id"],
@@ -839,6 +890,7 @@ def persona_payload(row: sqlite3.Row) -> Dict[str, Any]:
         "chat_model": effective_chat_model(row),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
+        "appearance": parse_appearance(row["appearance"]),
     }
 
 
@@ -859,6 +911,26 @@ def get_persona(conn: sqlite3.Connection, pid: int, owner_id: int) -> sqlite3.Ro
     if not row:
         raise ApiError(404, "这个角色不存在。")
     return row
+
+
+def get_message(conn: sqlite3.Connection, mid: int, owner_id: int) -> sqlite3.Row:
+    row = conn.execute(
+        "SELECT m.* FROM messages m JOIN personas p ON p.id = m.persona_id "
+        "WHERE m.id = ? AND p.owner_id = ?",
+        (mid, owner_id),
+    ).fetchone()
+    if not row:
+        raise ApiError(404, "这条消息不存在。")
+    return row
+
+
+def messages_for(conn: sqlite3.Connection, persona_id: int) -> List[Dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT id, role, content, created_at, cost_cents, edited_at FROM messages "
+        "WHERE persona_id = ? ORDER BY id",
+        (persona_id,),
+    ).fetchall()
+    return [dict(x) for x in rows]
 
 
 def list_personas(conn: sqlite3.Connection, owner_id: int) -> List[Dict[str, Any]]:
@@ -889,6 +961,7 @@ def list_personas(conn: sqlite3.Connection, owner_id: int) -> List[Dict[str, Any
                 "last_content": clean_text(r["last_content"], 90),
                 "updated_at": r["updated_at"],
                 "created_at": r["created_at"],
+                "avatar": parse_appearance(r["appearance"]).get("avatar", ""),
             }
         )
     return out
@@ -1418,11 +1491,15 @@ def _conversation_pairs_to_transcript(pairs: List[Tuple[str, str]], persona_name
 
 
 _MEMORY_BUSY: set = set()
+_MEMORY_REBUILD_PENDING: set = set()
 _MEMORY_BUSY_LOCK = threading.Lock()
 
 
-def _memory_update_worker(persona_id: int) -> None:
+def _memory_update_worker(persona_id: int, force: bool = False) -> None:
     try:
+        if force:
+            with _db_lock, db() as conn:
+                conn.execute("DELETE FROM memories WHERE persona_id = ?", (persona_id,))
         for _ in range(20):
             with _db_lock, db() as conn:
                 p = conn.execute("SELECT name FROM personas WHERE id = ?", (persona_id,)).fetchone()
@@ -1434,7 +1511,9 @@ def _memory_update_worker(persona_id: int) -> None:
                     "SELECT id, role, content FROM messages WHERE persona_id = ? AND id > ? ORDER BY id LIMIT 200",
                     (persona_id, through),
                 ).fetchall()
-                if len(rows) < MEMORY_UPDATE_EVERY:
+                if not rows:
+                    break
+                if not force and len(rows) < MEMORY_UPDATE_EVERY:
                     break
                 persona_name = p["name"] or "角色"
             transcript = _memory_transcript(rows, persona_name)
@@ -1443,13 +1522,37 @@ def _memory_update_worker(persona_id: int) -> None:
                 break
             with _db_lock, db() as conn:
                 save_memory(conn, persona_id, new_memory, int(rows[-1]["id"]))
-            if len(rows) < 200:
+            if not force and len(rows) < 200:
                 break
     except Exception:
         traceback.print_exc()
     finally:
+        again = False
         with _MEMORY_BUSY_LOCK:
             _MEMORY_BUSY.discard(persona_id)
+            if persona_id in _MEMORY_REBUILD_PENDING:
+                _MEMORY_REBUILD_PENDING.discard(persona_id)
+                _MEMORY_BUSY.add(persona_id)
+                again = True
+        if again:
+            threading.Thread(target=_memory_update_worker, args=(persona_id, True),
+                             daemon=True, name="ky-memory-%d" % persona_id).start()
+
+
+def schedule_memory_rebuild(persona_id: int) -> None:
+    """编辑/重来/删除后：立即废弃旧记忆，后台按剩余对话从头重建。"""
+    try:
+        with _db_lock, db() as conn:
+            conn.execute("DELETE FROM memories WHERE persona_id = ?", (persona_id,))
+        with _MEMORY_BUSY_LOCK:
+            if persona_id in _MEMORY_BUSY:
+                _MEMORY_REBUILD_PENDING.add(persona_id)
+                return
+            _MEMORY_BUSY.add(persona_id)
+        threading.Thread(target=_memory_update_worker, args=(persona_id, True),
+                         daemon=True, name="ky-memory-%d" % persona_id).start()
+    except Exception:
+        traceback.print_exc()
 
 
 def maybe_schedule_memory_update(persona_id: int) -> None:
@@ -2023,7 +2126,7 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 row = get_persona(conn, pid, int(u["id"]))
                 msgs = conn.execute(
-                    "SELECT id, role, content, created_at, cost_cents FROM messages WHERE persona_id = ? ORDER BY id",
+                    "SELECT id, role, content, created_at, cost_cents, edited_at FROM messages WHERE persona_id = ? ORDER BY id",
                     (pid,),
                 ).fetchall()
                 return self.send_json(
@@ -2037,6 +2140,7 @@ class Handler(BaseHTTPRequestHandler):
                                 "content": x["content"],
                                 "created_at": x["created_at"],
                                 "cost_cents": x["cost_cents"],
+                                "edited_at": x["edited_at"],
                             }
                             for x in msgs
                         ],
@@ -2049,7 +2153,7 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 get_persona(conn, pid, int(u["id"]))
                 msgs = conn.execute(
-                    "SELECT id, role, content, created_at, cost_cents FROM messages WHERE persona_id = ? ORDER BY id",
+                    "SELECT id, role, content, created_at, cost_cents, edited_at FROM messages WHERE persona_id = ? ORDER BY id",
                     (pid,),
                 ).fetchall()
                 return self.send_json(200, {"messages": [dict(x) for x in msgs]})
@@ -2112,6 +2216,12 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/personas/(\d+)/import-conversation", path)
         if m:
             return self.api_import_conversation(int(m.group(1)))
+        m = re.fullmatch(r"/api/personas/(\d+)/truncate", path)
+        if m:
+            return self.api_truncate_from(int(m.group(1)))
+        m = re.fullmatch(r"/api/personas/(\d+)/messages/delete", path)
+        if m:
+            return self.api_delete_messages(int(m.group(1)))
         m = re.fullmatch(r"/api/personas/(\d+)/chat", path)
         if m:
             return self.api_chat(int(m.group(1)))
@@ -2131,6 +2241,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _patch(self) -> None:
         path = urlparse(self.path).path
+        if path == "/api/me/settings":
+            return self.api_patch_settings()
+        m = re.fullmatch(r"/api/personas/(\d+)/appearance", path)
+        if m:
+            return self.api_patch_persona_appearance(int(m.group(1)))
+        m = re.fullmatch(r"/api/messages/(\d+)", path)
+        if m:
+            return self.api_edit_message(int(m.group(1)))
         m = re.fullmatch(r"/api/personas/(\d+)", path)
         if m:
             return self.api_patch_persona(int(m.group(1)))
@@ -2729,6 +2847,59 @@ class Handler(BaseHTTPRequestHandler):
             row = get_persona(conn, pid, int(u["id"]))
             return self.send_json(200, {"persona": persona_payload(row)})
 
+    def api_patch_settings(self) -> None:
+        """玩家头像（全站一张）与账号全局的头像显示开关。"""
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json(max_bytes=1_500_000)
+        with _db_lock, db() as conn:
+            sets: List[str] = []
+            vals: List[Any] = []
+            if "avatar" in body:
+                sets.append("avatar = ?")
+                vals.append(_image_data(body.get("avatar"), MAX_AVATAR_DATA_CHARS))
+            for key in ("hide_own_avatar", "hide_other_avatar"):
+                if key in body:
+                    sets.append(key + " = ?")
+                    vals.append(1 if body.get(key) else 0)
+            if sets:
+                conn.execute("UPDATE users SET " + ", ".join(sets) + " WHERE id = ?", vals + [uid])
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+            return self.send_json(200, {"user": user_payload(row)})
+
+    def api_patch_persona_appearance(self, pid: int) -> None:
+        """每个角色自己的头像、气泡主题、聊天背景。"""
+        u = self.require_verified()
+        body = self.read_json(max_bytes=4_500_000)
+        with _db_lock, db() as conn:
+            row = get_persona(conn, pid, int(u["id"]))
+            app = parse_appearance(row["appearance"])
+            if "theme" in body:
+                theme = clean_text(body.get("theme"), 30)
+                if theme not in APPEARANCE_THEMES:
+                    raise ApiError(400, "没有这个气泡配色。")
+                app["theme"] = theme
+            if "background_preset" in body:
+                preset = clean_text(body.get("background_preset"), 30)
+                if preset not in BACKGROUND_PRESETS:
+                    raise ApiError(400, "没有这个背景预设。")
+                app["background_preset"] = preset
+                if preset:
+                    app["background_image"] = ""
+            if "background_image" in body:
+                image = _image_data(body.get("background_image"), MAX_BACKGROUND_DATA_CHARS)
+                app["background_image"] = image
+                if image:
+                    app["background_preset"] = ""
+            if "avatar" in body:
+                app["avatar"] = _image_data(body.get("avatar"), MAX_AVATAR_DATA_CHARS)
+            conn.execute(
+                "UPDATE personas SET appearance = ? WHERE id = ? AND owner_id = ?",
+                (json.dumps(app, ensure_ascii=False), pid, u["id"]),
+            )
+            row = get_persona(conn, pid, int(u["id"]))
+            return self.send_json(200, {"persona": persona_payload(row)})
+
     # ---------- chat SSE ----------
 
     def api_import_conversation(self, pid: int) -> None:
@@ -2816,12 +2987,129 @@ class Handler(BaseHTTPRequestHandler):
             "chars": len(imported_transcript), "memory": new_memory,
         })
 
+    def api_edit_message(self, mid: int) -> None:
+        """改一条消息，并从这里截断后面的对话（之后自己会重做长期记忆）。"""
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json()
+        content = clean_text(body.get("content"), MAX_MESSAGE_CHARS + 100)[:MAX_MESSAGE_CHARS]
+        if not content:
+            raise ApiError(400, "消息不能是空的。")
+        with db() as conn:
+            m = get_message(conn, mid, uid)
+            pid = int(m["persona_id"])
+        lock = chat_lock(pid)
+        if not lock.acquire(blocking=False):
+            raise ApiError(409, "TA 还在说上一条，等一等。")
+        try:
+            with _db_lock, db() as conn:
+                m = get_message(conn, mid, uid)
+                if int(m["persona_id"]) != pid:
+                    raise ApiError(400, "这条消息不属于这个角色。")
+                after = conn.execute(
+                    "SELECT COUNT(*) FROM messages WHERE persona_id = ? AND id > ?", (pid, mid)
+                ).fetchone()[0]
+                conn.execute(
+                    "UPDATE messages SET content = ?, edited_at = ? WHERE id = ?",
+                    (content, now_ts(), mid),
+                )
+                conn.execute("DELETE FROM messages WHERE persona_id = ? AND id > ?", (pid, mid))
+                conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
+                changed = dict(conn.execute(
+                    "SELECT id, role, content, created_at, cost_cents, edited_at FROM messages WHERE id = ?",
+                    (mid,),
+                ).fetchone())
+                msgs = messages_for(conn, pid)
+            schedule_memory_rebuild(pid)
+            return self.send_json(200, {
+                "ok": True, "message": changed, "messages": msgs, "deleted_after": after,
+            })
+        finally:
+            lock.release()
+
+    def api_truncate_from(self, pid: int) -> None:
+        """从这里重来：删掉 from_id 以及之后的消息（编辑玩家消息 / 重新回答时用）。"""
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json()
+        try:
+            from_id = int(body.get("from_id") or 0)
+        except (TypeError, ValueError):
+            raise ApiError(400, "从哪条消息重来没选对。")
+        if from_id <= 0:
+            raise ApiError(400, "从哪条消息重来没选对。")
+        lock = chat_lock(pid)
+        if not lock.acquire(blocking=False):
+            raise ApiError(409, "TA 还在说上一条，等一等。")
+        try:
+            with _db_lock, db() as conn:
+                get_persona(conn, pid, uid)
+                m = get_message(conn, from_id, uid)
+                if int(m["persona_id"]) != pid:
+                    raise ApiError(400, "这条消息不属于这个角色。")
+                deleted = conn.execute(
+                    "DELETE FROM messages WHERE persona_id = ? AND id >= ?", (pid, from_id)
+                ).rowcount
+                conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
+                msgs = messages_for(conn, pid)
+            schedule_memory_rebuild(pid)
+            return self.send_json(200, {"ok": True, "deleted": deleted, "messages": msgs})
+        finally:
+            lock.release()
+
+    def api_delete_messages(self, pid: int) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json()
+        raw_ids = body.get("ids")
+        if not isinstance(raw_ids, list):
+            raise ApiError(400, "要删除的消息没选对。")
+        ids: List[int] = []
+        for x in raw_ids:
+            try:
+                mid = int(x)
+            except (TypeError, ValueError):
+                continue
+            if mid > 0 and mid not in ids:
+                ids.append(mid)
+        if not ids:
+            raise ApiError(400, "还没勾选消息。")
+        if len(ids) > 300:
+            raise ApiError(400, "一次最多删除 300 条消息。")
+        lock = chat_lock(pid)
+        if not lock.acquire(blocking=False):
+            raise ApiError(409, "TA 还在说上一条，等一等。")
+        try:
+            with _db_lock, db() as conn:
+                get_persona(conn, pid, uid)
+                marks = ",".join("?" for _ in ids)
+                found = conn.execute(
+                    "SELECT id FROM messages WHERE persona_id = ? AND id IN (" + marks + ")",
+                    [pid] + ids,
+                ).fetchall()
+                if len(found) != len(ids):
+                    raise ApiError(400, "有些消息已经不在了，刷新一下再删。")
+                deleted = conn.execute(
+                    "DELETE FROM messages WHERE persona_id = ? AND id IN (" + marks + ")",
+                    [pid] + ids,
+                ).rowcount
+                conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
+                msgs = messages_for(conn, pid)
+            schedule_memory_rebuild(pid)
+            return self.send_json(200, {"ok": True, "deleted": deleted, "messages": msgs})
+        finally:
+            lock.release()
+
     def api_chat(self, pid: int) -> None:
         u = self.require_verified()
         uid = int(u["id"])
         body = self.read_json()
         text = clean_text(body.get("message"), MAX_MESSAGE_CHARS + 100)[:MAX_MESSAGE_CHARS]
-        if not text:
+        try:
+            regenerate_id = int(body.get("regenerate_message_id") or 0)
+        except (TypeError, ValueError):
+            raise ApiError(400, "要重新生成的消息不对。")
+        if not regenerate_id and not text:
             raise ApiError(400, "先说点什么吧。")
         if not UPSTREAM_KEY and not DEEPSEEK_KEY:
             raise ApiError(500, "服务器还没有配置上游 key。")
@@ -2847,17 +3135,29 @@ class Handler(BaseHTTPRequestHandler):
                 card = card_from_row(row)
                 source_text = row["source_text"] or ""
                 chat_primary = effective_chat_model(row)
-                cur = conn.execute(
-                    "INSERT INTO messages (persona_id, role, content, model, created_at) VALUES (?, 'user', ?, '', ?)",
-                    (pid, text, ts),
-                )
-                user_msg_id = cur.lastrowid
-                conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (ts, pid))
-                all_rows = conn.execute(
-                    "SELECT role, content FROM messages WHERE persona_id = ? ORDER BY id",
-                    (pid,),
-                ).fetchall()
-                memory = memory_for(conn, pid)
+                if regenerate_id:
+                    target = get_message(conn, regenerate_id, uid)
+                    if int(target["persona_id"]) != pid:
+                        raise ApiError(404, "这条消息不在这个角色里。")
+                    if target["role"] != "assistant":
+                        raise ApiError(400, "只能重新生成角色的回复。")
+                    all_rows = conn.execute(
+                        "SELECT role, content FROM messages WHERE persona_id = ? AND id < ? ORDER BY id",
+                        (pid, regenerate_id),
+                    ).fetchall()
+                    memory = memory_for(conn, pid)
+                else:
+                    cur = conn.execute(
+                        "INSERT INTO messages (persona_id, role, content, model, created_at) VALUES (?, 'user', ?, '', ?)",
+                        (pid, text, ts),
+                    )
+                    user_msg_id = cur.lastrowid
+                    conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (ts, pid))
+                    all_rows = conn.execute(
+                        "SELECT role, content FROM messages WHERE persona_id = ? ORDER BY id",
+                        (pid,),
+                    ).fetchall()
+                    memory = memory_for(conn, pid)
 
             system = build_system_prompt(card, source_text, memory)
             history = pick_history(all_rows)
@@ -2998,6 +3298,8 @@ class Handler(BaseHTTPRequestHandler):
                 if charged_est != settled:
                     conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
                                  (charged_est - settled, uid))
+                if regenerate_id:
+                    conn.execute("DELETE FROM messages WHERE persona_id = ? AND id >= ?", (pid, regenerate_id))
                 cur = conn.execute(
                     "INSERT INTO messages (persona_id, role, content, model, created_at, cost_cents) "
                     "VALUES (?, 'assistant', ?, ?, ?, ?)",
@@ -3006,16 +3308,20 @@ class Handler(BaseHTTPRequestHandler):
                 aid = cur.lastrowid
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
                 bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
-                detail = "对话 · %s" % chosen_model
+                detail = ("重新生成 · " if regenerate_id else "对话 · ") + chosen_model
                 if settled < actual:
                     detail += "（用量超出预估，按预扣封顶）"
                 add_ledger(conn, uid, "chat", -settled, bal, detail, str(aid))
             emit({
                 "done": True, "message_id": aid, "model": chosen_model,
                 "cost": settled, "balance_cents": bal,
+                "user_message_id": user_msg_id,
                 "usage": {"prompt_tokens": pt, "completion_tokens": ct},
             })
-            maybe_schedule_memory_update(pid)
+            if regenerate_id:
+                schedule_memory_rebuild(pid)
+            else:
+                maybe_schedule_memory_update(pid)
         finally:
             try:
                 if resp is not None:
