@@ -84,8 +84,9 @@
 
 - **文件导出**：带标题/结构/表格的 assistant 回复下方出现「文件」卡片，可直接下载 Word `.docx`、PDF；含 Markdown 表格时可下载 Excel `.xlsx` / CSV。长按（或右键）消息的「导出」也能选格式。接口：`GET /api/messages/<id>/export?format=docx|pdf|xlsx|csv`（登录且仅消息主人）。生成库：python-docx / reportlab（中文 STSong-Light）/ openpyxl，装在 `vendor/`，见 `requirements.txt`。
 - **图纸**：规则 P7。流程图/思维导图/关系图用 ` ```mermaid `；工程示意图用完整 ` ```svg `。前端本地加载 `static/mermaid.min.js`（只在需要时），把代码块渲染成图卡，可下载 PNG / SVG。PNG 由浏览器 canvas 生成。图纸/论文等任务会自动把本轮 max_tokens 从 900 提到 2048，避免 SVG 代码被截断。
-- **插画**：右上角三点 →「生成插画」；Seedream 5.5，**1K 18 分 / 2K 31 分 / 4K 70 分**（上游实际价，不是之前误报的 39）。确认后才扣，失败自动退回；成功后作为一条带图消息存库（`generated_images` + `messages.image_id`），图片压成 1600px WebP。
-- **注意**：改这条流程没有动正式；等 staging 验收后再 install 依赖 + 发正式。
+- **插画**：右上角三点 →「生成插画 · 按张收费」；Seedream 5.5，**1K 18 分 / 2K 31 分 / 4K 70 分**（上游实际价，不是之前误报的 39）。确认后才扣，失败自动退回；成功后作为一条带图消息存库（`generated_images` + `messages.image_id`），图片压成 1600px WebP。
+- **价格透明提醒**：生图弹窗顶部有「收费提醒」——只有点「确认生成 · ¥x.xx」才扣一次，取消/关闭/失败不扣；文档导出与图纸渲染不收费。聊天菜单直接标「按张收费」，钱包里的价格表补了插画价目，账单里 `image` / `image_refund` 有中文类目。
+- **上线**：先发 staging，用户确认后再 install 依赖 + 发正式。
 
 ## 0.11.3 继续降背景加载：WebP + ETag + 旧图重压
 
