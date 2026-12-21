@@ -16,7 +16,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=0.12.17">
+  <link rel="stylesheet" href="/static/styles.css?v=0.12.18">
 </head>
 <body>
   <div id="app"></div>
@@ -30,8 +30,25 @@
         </div>
         <button type="button" class="sheet-close" id="wecom-close" aria-label="关闭">×</button>
       </div>
-      <div class="wecom-qr"><img src="/static/wxqr.png" alt="企业微信二维码"></div>
+      <div class="wecom-qr"><img id="wecom-qr" data-src="/static/wxqr.png" alt="企业微信二维码"></div>
       <p class="muted small">长按识别二维码，用企业微信添加。</p>
+    </div>
+  </dialog>
+
+  <dialog id="update-dialog" class="card-dialog update-dialog" aria-labelledby="update-title">
+    <div class="card-sheet update-sheet">
+      <div class="sheet-head">
+        <div>
+          <p class="eyebrow">更新公告</p>
+          <h2 id="update-title">页面需要刷新一下</h2>
+        </div>
+        <button type="button" class="sheet-close" id="update-close" aria-label="关闭">×</button>
+      </div>
+      <p class="update-copy">新的版本已经准备好。刷新一下，才能载入这次改动。</p>
+      <div class="update-actions">
+        <button type="button" class="btn btn-ink" id="update-reload">立即刷新</button>
+        <button type="button" class="btn btn-ghost" id="update-later">稍后</button>
+      </div>
     </div>
   </dialog>
 
@@ -62,7 +79,7 @@
     <div class="loading">跨领域需要启用 JavaScript 才能使用。</div>
   </noscript>
 
-  <script src="/static/app.js?v=0.12.17"></script>
+  <script src="/static/app.js?v=0.12.18"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", function () {

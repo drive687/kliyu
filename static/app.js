@@ -29,6 +29,13 @@
     renderSeq: 0
   };
 
+  var loadedAppVersion = (function () {
+    var tag = document.querySelector('script[src*="/static/app.js"]');
+    var src = tag ? (tag.getAttribute("src") || "") : "";
+    var m = /[?&]v=([^&#]+)/.exec(src);
+    return m ? decodeURIComponent(m[1]).split("-")[0] : "";
+  })();
+
   function esc(value) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
@@ -3576,6 +3583,10 @@
         if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
         if (typeof wecomDialog.showModal === "function") {
           ev.preventDefault();
+          var wecomQr = document.getElementById("wecom-qr");
+          if (wecomQr && !wecomQr.getAttribute("src")) {
+            wecomQr.src = wecomQr.getAttribute("data-src") || "/static/wxqr.png";
+          }
           if (!wecomDialog.open) wecomDialog.showModal();
         }
       });
@@ -3585,6 +3596,59 @@
       var wecomClose = document.getElementById("wecom-close");
       if (wecomClose) wecomClose.addEventListener("click", function () { wecomDialog.close(); });
     }
+
+    var updateDialog = document.getElementById("update-dialog");
+    var updateCheckedAt = 0;
+    var updateRequestSeq = 0;
+    var UPDATE_DISMISS_KEY = "ky_update_dismissed_build";
+    function updateWasDismissed(build) {
+      try { return !!build && localStorage.getItem(UPDATE_DISMISS_KEY) === build; }
+      catch (e) { return false; }
+    }
+    function rememberUpdateDismissed(build) {
+      try { if (build) localStorage.setItem(UPDATE_DISMISS_KEY, build); }
+      catch (e) {}
+    }
+    function checkForUpdate(force) {
+      if (!updateDialog || !loadedAppVersion) return;
+      var now = Date.now();
+      if (!force && now - updateCheckedAt < 30000) return;
+      updateCheckedAt = now;
+      var seq = ++updateRequestSeq;
+      fetch("/api/health", { cache: "no-store", credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d || seq !== updateRequestSeq) return;
+          var build = String(d.build || "");
+          var latest = build.split("-")[0];
+          if (!latest || latest === loadedAppVersion) return;
+          if (updateWasDismissed(build)) return;
+          if (updateDialog.open || document.querySelector("dialog[open]")) return;
+          updateDialog.dataset.build = build;
+          updateDialog.showModal();
+        })
+        .catch(function () {});
+    }
+    if (updateDialog) {
+      updateDialog.addEventListener("click", function (ev) {
+        if (ev.target === updateDialog) updateDialog.close();
+      });
+      updateDialog.addEventListener("close", function () {
+        rememberUpdateDismissed(updateDialog.dataset.build || "");
+      });
+      var updateClose = document.getElementById("update-close");
+      if (updateClose) updateClose.addEventListener("click", function () { updateDialog.close(); });
+      var updateLater = document.getElementById("update-later");
+      if (updateLater) updateLater.addEventListener("click", function () { updateDialog.close(); });
+      var updateReload = document.getElementById("update-reload");
+      if (updateReload) updateReload.addEventListener("click", function () { window.location.reload(); });
+      document.addEventListener("visibilitychange", function () {
+        if (!document.hidden) checkForUpdate(false);
+      });
+      setInterval(function () {
+        if (!document.hidden) checkForUpdate(false);
+      }, 60000);
+    }
     window.addEventListener("hashchange", route);
     api("/api/me").then(function (d) {
       state.user = (d && d.user) || null;
@@ -3593,6 +3657,7 @@
     }).then(function () {
       route();
       loadModels().catch(function () {});
+      setTimeout(function () { checkForUpdate(true); }, 800);
     });
   }
 

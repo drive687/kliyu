@@ -1687,6 +1687,37 @@ textarea {
   text-align: center;
 }
 
+.update-dialog {
+  width: min(88vw, 390px);
+}
+
+.update-sheet {
+  padding: 26px 26px 24px;
+}
+
+.update-sheet h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 27px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.update-copy {
+  margin: 14px 0 0;
+  color: var(--ink-2);
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 10px;
+  margin-top: 22px;
+}
+
 .card-sheet {
   max-height: 84vh;
   max-height: 84dvh;
