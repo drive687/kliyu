@@ -1848,6 +1848,7 @@ PHOTO_STYLE_PROMPTS = {
     "japanese": "日式高级感生活摄影：自然窗光、低饱和、克制留白、胶片颗粒、真实的衣物与生活细节、不经意的抓拍感",
     "chinese": "中式高级感生活摄影：东方审美、木质纹理与暖光、克制构图、生活气息、柔和胶片质感",
     "atmospheric": "氛围感电影剧照：柔和侧光、浅景深、自然颗粒、生活细节、不经意的抓拍感",
+    "editorial": "时尚杂志艺术写真：有设计的摆拍，电影感叙事，侧光/逆光/窗影/浅景深，低饱和高级色，胶片颗粒，构图有留白但不直白；局部裁切、前景遮挡和光影代替正面展示，克制有张力、有看点。",
 }
 PHOTO_POV_LEAD = (
     "角色第一人称视角（POV，镜头就是角色自己的眼睛），不出现角色的脸；"
@@ -1874,6 +1875,8 @@ PHOTO_NEGATIVE_PROMPT = (
 
 def _photo_style(raw: Any) -> str:
     s = clean_text(raw, 40).lower()
+    if "editorial" in s or "艺术" in s or "写真" in s or "大片" in s or "摆拍" in s:
+        return "editorial"
     if "韩漫" in s or "动漫" in s or "anime" in s or "manga" in s or "hanman" in s:
         return "hanman"
     if "日" in s or "japanese" in s or s == "jp":
