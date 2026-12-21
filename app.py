@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.1-2026-12-21"
+BUILD = "0.12.2-2026-12-21"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -1842,6 +1842,119 @@ def generate_seedream_image(prompt: str, size: str) -> Tuple[bytes, str]:
     return raw, mime
 
 
+PHOTO_BLOCK_RE = re.compile(r"```[ \t]*photo[ \t]*\r?\n([\s\S]*?)```", re.I)
+PHOTO_STYLE_PROMPTS = {
+    "hanman": "现代韩漫风格人物插画：利落线稿、克制的自然上色、清爽的生活感、神情自然，像一帧有故事的漫画分镜",
+    "japanese": "日式高级感生活摄影：自然窗光、低饱和、克制留白、胶片颗粒、真实的衣物与生活细节、不经意的抓拍感",
+    "chinese": "中式高级感生活摄影：东方审美、木质纹理与暖光、克制构图、生活气息、柔和胶片质感",
+    "atmospheric": "氛围感电影剧照：柔和侧光、浅景深、自然颗粒、生活细节、不经意的抓拍感",
+}
+PHOTO_NEGATIVE_PROMPT = (
+    "画面里不要出现文字、水印、标志、二维码；不要塑料皮肤、过度磨皮、过度对称、影楼摆拍、廉价特效，"
+    "不要一眼假的 AI 感，保留生活痕迹与自然光。"
+)
+
+
+def _photo_style(raw: Any) -> str:
+    s = clean_text(raw, 40).lower()
+    if "韩漫" in s or "动漫" in s or "anime" in s or "manga" in s or "hanman" in s:
+        return "hanman"
+    if "日" in s or "japanese" in s or s == "jp":
+        return "japanese"
+    if "中" in s or "chinese" in s or s == "cn":
+        return "chinese"
+    if "氛围" in s or "电影" in s or "atmos" in s or "cinema" in s or "film" in s:
+        return "atmospheric"
+    return "atmospheric"
+
+
+def extract_photo_request(content: str) -> Tuple[str, Optional[Dict[str, str]]]:
+    """取出模型写的 ```photo JSON 块；没有就原样返回。所有 photo 块都从显示文字里删除。"""
+    matches = list(PHOTO_BLOCK_RE.finditer(content or ""))
+    if not matches:
+        return content, None
+    clean = PHOTO_BLOCK_RE.sub("", content or "")
+    clean = re.sub(r"\n{3,}", "\n\n", clean).strip()
+    raw = matches[0].group(1).strip()
+    try:
+        parsed = json.loads(raw)
+    except Exception:
+        start, end = raw.find("{"), raw.rfind("}")
+        try:
+            parsed = json.loads(raw[start:end + 1]) if start >= 0 and end > start else None
+        except Exception:
+            parsed = None
+    if not isinstance(parsed, dict):
+        try:
+            with (DATA_DIR / "photo_parse_failures.log").open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"at": now_ts(), "raw": raw[:1600]}, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+        return clean, None
+    kind = clean_text(parsed.get("kind"), 20).lower()
+    kind = "selfie" if kind in ("selfie", "portrait", "自拍") else "scene"
+    prompt = re.sub(r"\s+", " ", str(parsed.get("prompt") or "")).strip()[:1400]
+    if not prompt:
+        return clean, None
+    return clean, {"kind": kind, "style": _photo_style(parsed.get("style")), "prompt": prompt}
+
+
+def build_photo_prompt(photo: Dict[str, str]) -> str:
+    style = photo.get("style") if photo.get("style") in PHOTO_STYLE_PROMPTS else "atmospheric"
+    prompt = photo.get("prompt") or ""
+    lead = "自拍视角，以角色本人为画面主体，镜头像随手举起手机；" if photo.get("kind") == "selfie" else "以角色眼前的生活场景为主体，人物可以自然入镜；"
+    return "%s。%s%s。%s" % (
+        PHOTO_STYLE_PROMPTS[style], lead, prompt,
+        PHOTO_NEGATIVE_PROMPT,
+    )[:1900]
+
+
+def auto_character_image(uid: int, pid: int, photo: Dict[str, str]) -> Dict[str, Any]:
+    """聊天里模型请求的角色图：固定 1K，自动预扣，失败退回，成功先落 generated_images。"""
+    cost = int(IMAGE_PRICES_CENTS["1K"])
+    prompt = build_photo_prompt(photo)
+    try:
+        with _db_lock, db() as conn:
+            cur = conn.execute(
+                "UPDATE users SET balance_cents = balance_cents - ? "
+                "WHERE id = ? AND balance_cents >= ?", (cost, uid, cost)
+            )
+            if cur.rowcount != 1:
+                return {"ok": False, "error": "余额不足，这张图没发出来。角色发图 1K 18 分/张。"}
+        try:
+            raw, mime = generate_seedream_image(prompt, "1K")
+        except Exception as e:
+            with _db_lock, db() as conn:
+                conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (cost, uid))
+                bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                add_ledger(conn, uid, "image_refund", cost, bal, "角色发图失败退回 · 1K", "")
+            try:
+                with (DATA_DIR / "photo_generation_failures.log").open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({"at": now_ts(), "persona_id": pid, "error": str(e)[:500]},
+                                        ensure_ascii=False) + "\n")
+            except OSError:
+                pass
+            return {"ok": False, "error": "这张图没发出来，18 分已退回。"}
+        try:
+            with _db_lock, db() as conn:
+                cur = conn.execute(
+                    "INSERT INTO generated_images(owner_id, persona_id, prompt, model, size, cost_cents, mime, image, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (uid, pid, prompt, IMAGE_MODEL, "1K", cost, mime, sqlite3.Binary(raw), now_ts()),
+                )
+                return {"ok": True, "image_id": int(cur.lastrowid), "cost": cost}
+        except Exception:
+            traceback.print_exc()
+            with _db_lock, db() as conn:
+                conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (cost, uid))
+                bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                add_ledger(conn, uid, "image_refund", cost, bal, "角色发图保存失败退回 · 1K", "")
+            return {"ok": False, "error": "这张图没发出来，18 分已退回。"}
+    except Exception:
+        traceback.print_exc()
+        return {"ok": False, "error": "这张图没发出来，请稍后再试。"}
+
+
 def parse_once_with_model(text: str, model: str,
                           usage: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
     messages = [
@@ -3621,16 +3734,30 @@ class Handler(BaseHTTPRequestHandler):
                         }, ensure_ascii=False) + "\n")
                 except OSError:
                     pass
+
+            # 对话预估多收的部分先退回；随后若模型请求了角色发图，再从余额按 1K 预扣。
             with _db_lock, db() as conn:
                 if charged_est != settled:
                     conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
                                  (charged_est - settled, uid))
+
+            content, photo_req = extract_photo_request(content)
+            photo_state: Dict[str, Any] = {"ok": False, "cost": 0, "image_id": 0, "error": ""}
+            if photo_req:
+                photo_state = auto_character_image(uid, pid, photo_req)
+            image_ok = bool(photo_state.get("ok"))
+            image_id = int(photo_state.get("image_id") or 0) if image_ok else 0
+            image_cost = int(photo_state.get("cost") or 0) if image_ok else 0
+            image_error = "" if image_ok else str(photo_state.get("error") or "")
+            total_cost = settled + image_cost
+
+            with _db_lock, db() as conn:
                 if regenerate_id:
                     conn.execute("DELETE FROM messages WHERE persona_id = ? AND id >= ?", (pid, regenerate_id))
                 cur = conn.execute(
-                    "INSERT INTO messages (persona_id, role, content, model, created_at, cost_cents) "
-                    "VALUES (?, 'assistant', ?, ?, ?, ?)",
-                    (pid, content, chosen_model, now_ts(), settled),
+                    "INSERT INTO messages (persona_id, role, content, model, created_at, cost_cents, image_id) "
+                    "VALUES (?, 'assistant', ?, ?, ?, ?, ?)",
+                    (pid, content, chosen_model, now_ts(), total_cost, image_id),
                 )
                 aid = cur.lastrowid
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
@@ -3638,10 +3765,14 @@ class Handler(BaseHTTPRequestHandler):
                 detail = ("重新生成 · " if regenerate_id else "对话 · ") + chosen_model
                 if settled < actual:
                     detail += "（用量超出预估，按预扣封顶）"
-                add_ledger(conn, uid, "chat", -settled, bal, detail, str(aid))
+                add_ledger(conn, uid, "chat", -settled, bal + image_cost, detail, str(aid))
+                if image_ok:
+                    add_ledger(conn, uid, "image", -image_cost, bal,
+                               "角色发图 · %s · 1K" % IMAGE_MODEL, str(aid))
             emit({
                 "done": True, "message_id": aid, "model": chosen_model,
-                "cost": settled, "balance_cents": bal,
+                "cost": total_cost, "balance_cents": bal,
+                "image_id": image_id, "image_cost": image_cost, "image_error": image_error,
                 "user_message_id": user_msg_id,
                 "usage": {"prompt_tokens": pt, "completion_tokens": ct},
             })

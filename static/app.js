@@ -788,6 +788,7 @@
           "</button>" +
         "</form>" +
         '<p class="composer-hint">Enter 发送 · Shift + Enter 换行</p>' +
+        '<p class="composer-charge">TA 发图：1K · 18 分/张 · 自动扣，失败退回</p>' +
       "</div>" +
       '<div class="multi-bar" id="multi-bar" hidden>' +
         '<span id="multi-count">已选 0 条</span>' +
@@ -849,7 +850,7 @@
       imgLink.className = "msg-image-link";
       var imgEl = document.createElement("img");
       imgEl.src = "/api/images/" + m.image_id;
-      imgEl.alt = "AI 生成的插画";
+      imgEl.alt = "角色发来的图片";
       imgEl.loading = "lazy";
       imgLink.appendChild(imgEl);
       fig.appendChild(imgLink);
@@ -859,7 +860,7 @@
       imgFoot.download = "跨领域-插画-" + m.image_id + ".webp";
       imgFoot.textContent = "下载图片";
       fig.appendChild(imgFoot);
-      body.appendChild(fig);
+      body.insertBefore(fig, text);
     }
     if (isA) {
       var costEl = messageCostEl(m.cost_cents);
@@ -996,7 +997,7 @@
       '<div class="export-head"><p class="eyebrow">生成插画 · Seedream 5.5 · 按张收费</p>' +
         '<button type="button" class="sheet-close" id="image-close" aria-label="关闭">×</button></div>' +
       "<h2>想画什么？</h2>" +
-      '<p class="image-charge-note"><strong>收费提醒：</strong>生成插画按张收费，只有你点下面的「确认生成」按钮才会扣一次；取消、关闭、生成失败都不扣钱。文档导出和图纸渲染不收费。</p>' +
+      '<p class="image-charge-note"><strong>收费提醒：</strong>聊天里 TA 发图会自动按 1K ' + money(SEEDREAM_PRICES["1K"]) + ' /张扣费（失败退回）；这个手动入口只有点「确认生成」才扣一次，取消／关闭都不扣。文档导出和图纸渲染不收费。</p>' +
       '<label class="image-label" for="image-prompt">画面描述</label>' +
       '<textarea id="image-prompt" maxlength="1000" rows="4" placeholder="比如：雨夜的旧书店，暖黄灯光，水彩插画，画面里不要文字"></textarea>' +
       '<div class="image-size-row">' +
@@ -2040,14 +2041,18 @@
           role: "assistant",
           content: assistantContent,
           cost_cents: typeof doneEvent.cost === "number" ? doneEvent.cost : 0,
-          edited_at: 0
+          edited_at: 0,
+          image_id: doneEvent.image_id || 0
         });
       }
       if (doneEvent && typeof doneEvent.balance_cents === "number" && state.user) {
         state.user.balance_cents = doneEvent.balance_cents;
       }
       if (typeof doneEvent.cost === "number") {
-        showToast("已重新生成 · 本轮 " + money(doneEvent.cost) + " · 余额 " + money(doneEvent.balance_cents), 4800);
+        var regenToast = "已重新生成 · 本轮 " + money(doneEvent.cost);
+        if (doneEvent.image_cost) regenToast += "（含角色图 " + money(doneEvent.image_cost) + "）";
+        if (doneEvent.image_error) regenToast += " · " + doneEvent.image_error;
+        showToast(regenToast + " · 余额 " + money(doneEvent.balance_cents), 5200);
       }
       if (state.chat === chat && doneEvent.model &&
           doneEvent.model !== chat.persona.chat_model) {
@@ -2277,14 +2282,18 @@
                 role: "assistant",
                 content: assistantContent,
                 cost_cents: doneEvent && typeof doneEvent.cost === "number" ? doneEvent.cost : 0,
-                edited_at: 0
+                edited_at: 0,
+                image_id: doneEvent && doneEvent.image_id ? doneEvent.image_id : 0
               });
             }
             if (doneEvent && typeof doneEvent.balance_cents === "number" && state.user) {
               state.user.balance_cents = doneEvent.balance_cents;
             }
             if (doneEvent && typeof doneEvent.cost === "number") {
-              showToast("本轮 " + money(doneEvent.cost) + " · 余额 " + money(doneEvent.balance_cents), 4800);
+              var chatToast = "本轮 " + money(doneEvent.cost);
+              if (doneEvent.image_cost) chatToast += "（含角色图 " + money(doneEvent.image_cost) + "）";
+              if (doneEvent.image_error) chatToast += " · " + doneEvent.image_error;
+              showToast(chatToast + " · 余额 " + money(doneEvent.balance_cents), 5200);
             }
           if (state.chat === chat && doneEvent && doneEvent.model &&
                 doneEvent.model !== chat.persona.chat_model) {
@@ -2501,9 +2510,10 @@
         '<span class="price-turns">¥10 ≈ 短 ' + esc(hint.short) + " 轮 / 长 " + esc(hint.long) + " 轮</span></div>";
     }).join("") + "</div>" +
       '<p class="muted small">计价 = 输入 token × 输入价 + 输出 token × 输出价，按百万 token 折算；每次调用最低 1 分。</p>' +
-      '<p class="muted small">生成插画（Seedream 5.5）：' +
+      '<p class="muted small">聊天里 TA 发图（Seedream 5.5）：自动按 1K ' + money(SEEDREAM_PRICES["1K"]) + " /张生成并直接扣费，失败退回。</p>" +
+      '<p class="muted small">右上角手动「生成插画」：' +
         ["1K", "2K", "4K"].map(function (k) { return k + " " + money(SEEDREAM_PRICES[k]); }).join(" / ") +
-        "，按张计费（上游价）；只有确认生成才扣，取消或失败不扣。文档导出与图纸不收费。</p>";
+        "，确认后才扣，失败退回。文档导出与图纸渲染不收费。</p>";
   }
 
   function renderRecharge() {
