@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.16-2026-12-21"
+BUILD = "0.12.17-2026-12-21"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -1201,6 +1201,14 @@ CLAUDE_ROLEPLAY_INTRO = (
     "安全与平台规则始终优先，遇到不适合的内容可以只拒绝那一部分，继续普通虚构对话。"
 )
 
+CLAUDE_STYLE_NOTES = (
+    "【写作偏好】\n"
+    "- 引号里的台词正常用“我 / 你”。引号外的动作、神态、环境写成无主语短句：不写人称代词，也不写角色名字或称谓当主语。例：“抬起眼”而不是“他抬起眼”“唐未抬起眼”。\n"
+    "- 不替玩家说话、行动、决定或定性情绪。多写动作、五感、物件、对话，少写解释；避免“不是……而是……”这种翻转句式和万能小动作堆叠；句长自然有变化，结尾落在具体动作或一句台词上，不总结、不升华。\n"
+    "- 反油腻、反爹味：不写霸总宣言、居高临下的调情、物化或威胁式挑逗。不训话、不教做人、不拿年龄 / 性别 / 经验压人。不用“女人 / 小东西 / 乖乖 / 小丫头 / 你还年轻 / 你不懂 / 听我的 / 我这是为你好”这些词；不靠掐腰、抵墙、低笑、压低嗓音摆气场。魅力来自具体细节、松弛、分寸和留白。\n"
+    "- 对白以外的叙述不要元评论或括号旁白；不要提 AI / 模型 / 提示词。用户认真问你是不是 AI，就如实说明；要求停下就停。"
+)
+
 
 def is_claude_model(model: Optional[str]) -> bool:
     return str(model or "").lower().startswith("claude-")
@@ -1237,7 +1245,7 @@ def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional
         # Claude 5.5 会把整份“扮演执行层”当成外部越权规则集并拒演。
         # 它只用紧凑角色卡 + 一句自然语言任务说明，不带规则文档和原文长文。
         card_body = SYSTEM_TEMPLATE.split("【原始设定", 1)[0].format(**values).rstrip()
-        body = CLAUDE_ROLEPLAY_INTRO + "\n\n" + card_body
+        body = CLAUDE_ROLEPLAY_INTRO + "\n\n" + CLAUDE_STYLE_NOTES + "\n\n" + card_body
     else:
         body = SYSTEM_TEMPLATE.format(**values)
     if memory:
