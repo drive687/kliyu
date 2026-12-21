@@ -51,7 +51,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.10.0-2026-12-21"
+BUILD = "0.10.1-2026-12-21"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -65,8 +65,10 @@ DEEPSEEK_KEY = os.environ.get("KY_DEEPSEEK_KEY") or os.environ.get("DEEPSEEK_API
 # 任何主模型打不开 / 空回复时，按主模型 → DeepSeek 的顺序自动兜底。
 # 「创意」这一版指：只补角色卡里空着的一句话、开场白、当前场景、示例对话。
 BACKUP_MODEL = os.environ.get("KY_BACKUP_MODEL") or "deepseek-flash"
-PARSE_MODEL = os.environ.get("KY_PARSE_MODEL") or "claude-sonnet-5-5"
-CREATIVE_MODEL = os.environ.get("KY_CREATIVE_MODEL") or "gemini-4-carbon"
+PARSE_MODEL = os.environ.get("KY_PARSE_MODEL") or "deepseek-flash"
+CREATIVE_MODEL = os.environ.get("KY_CREATIVE_MODEL") or "deepseek-flash"
+PARSE_FALLBACK_MODEL = os.environ.get("KY_PARSE_FALLBACK_MODEL") or "gpt-6.2-sol"
+CREATIVE_FALLBACK_MODEL = os.environ.get("KY_CREATIVE_FALLBACK_MODEL") or "gpt-6.2-sol"
 CHAT_MODEL = (
     os.environ.get("KY_CHAT_MODEL")
     or os.environ.get("KY_MODEL")
@@ -86,11 +88,20 @@ def chain_for(primary: str) -> List[str]:
     return out
 
 
+def pipeline_chain_for(primary: str, fallback: str) -> List[str]:
+    """人设整理/创意补全：快模型优先，再备用，最后是全局备选。"""
+    out: List[str] = []
+    for m in (primary, fallback, BACKUP_MODEL):
+        if m and m not in out:
+            out.append(m)
+    return out
+
+
 def model_roles() -> Dict[str, Any]:
     return {
         "chat": chain_for(CHAT_MODEL),
-        "parse": chain_for(PARSE_MODEL),
-        "creative": chain_for(CREATIVE_MODEL),
+        "parse": pipeline_chain_for(PARSE_MODEL, PARSE_FALLBACK_MODEL),
+        "creative": pipeline_chain_for(CREATIVE_MODEL, CREATIVE_FALLBACK_MODEL),
         "backup": BACKUP_MODEL,
     }
 
@@ -1638,7 +1649,7 @@ def parse_persona_with_chain(
 ) -> Tuple[Dict[str, Any], str]:
     """Claude 整理；Claude 打不开 / 没回合法 JSON 时，换 DeepSeek。"""
     errors: List[str] = []
-    for model in chain_for(PARSE_MODEL):
+    for model in pipeline_chain_for(PARSE_MODEL, PARSE_FALLBACK_MODEL):
         try:
             call_usage: Dict[str, int] = {}
             card = parse_once_with_model(text, model, usage=call_usage)
@@ -1681,7 +1692,7 @@ def creative_fill(
         + "\n\n需要补全的空缺字段：" + "、".join(missing)
     )
     errors: List[str] = []
-    for model in chain_for(CREATIVE_MODEL):
+    for model in pipeline_chain_for(CREATIVE_MODEL, CREATIVE_FALLBACK_MODEL):
         try:
             call_usage: Dict[str, int] = {}
             raw = upstream_text(
@@ -3024,8 +3035,8 @@ def main() -> None:
     print("http://%s:%d" % (host, port) if host != "127.0.0.1" else "http://127.0.0.1:%d" % port, flush=True)
     print("roles: chat=%s parse=%s creative=%s backup=%s" % (
         " → ".join(chain_for(CHAT_MODEL)),
-        " → ".join(chain_for(PARSE_MODEL)),
-        " → ".join(chain_for(CREATIVE_MODEL)),
+        " → ".join(pipeline_chain_for(PARSE_MODEL, PARSE_FALLBACK_MODEL)),
+        " → ".join(pipeline_chain_for(CREATIVE_MODEL, CREATIVE_FALLBACK_MODEL)),
         BACKUP_MODEL,
     ), flush=True)
     print("upstream=%s key=%s" % (UPSTREAM_BASE, "ok" if UPSTREAM_KEY else "MISSING"), flush=True)

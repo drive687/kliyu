@@ -10,12 +10,12 @@
 
 | 角色 | 模型 | 负责什么 |
 |---|---|---|
-| 整理 | Claude Sonnet 5.5（`claude-sonnet-5-5`） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
-| 创意 | Gemini 4 Carbon（`gemini-4-carbon`） | 只补空字段：一句话、开场白、当前场景、示例对话 |
+| 整理 | DeepSeek Flash 官方（`deepseek-flash`） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
+| 创意 | DeepSeek Flash 官方（`deepseek-flash`） | 只补空字段：一句话、开场白、当前场景、示例对话 |
 | 聊天（默认） | GPT-6.3 Astra（`gpt-6.3-astra`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
 | 备选 | DeepSeek Flash（`deepseek-flash`） | 玩家选的模型（或整理/创意的主模型）打不开或空回复时，自动顶上 |
 
-Gemini 用的不是最强的 Gemini 4 Neon；选 Carbon 是因为实测快（约 3 秒）且能出可用的创意句。全走无限那个上游，不是自部署模型。
+2026-12-21 提速：整理/创意默认改为 DeepSeek Flash 官方直连；实测同一段 285 字人设，旧 Claude Sonnet 仅整理就要 **56.85 秒**，DeepSeek Flash 整理 3.49 秒 + 创意补全 1.70 秒，共 **5.19 秒**。DeepSeek Flash 失败时按序回退到 gpt-6.2-sol（可用 `KY_PARSE_MODEL` / `KY_CREATIVE_MODEL` / `KY_PARSE_FALLBACK_MODEL` / `KY_CREATIVE_FALLBACK_MODEL` 覆盖）。
 
 ## 扮演执行层
 
@@ -73,6 +73,12 @@ Gemini 用的不是最强的 Gemini 4 Neon；选 Carbon 是因为实测快（约
 - **自动备选**：选中的模型（或 Claude / Gemini / GPT 主模型）没回上来，换 DeepSeek Flash
 - **角色卡**：聊天里点顶部名字，看完整角色卡（性格、口吻、背景、原始设定……）
 - **删除角色**（连同对话）
+
+## 人设整理提速（0.10.1）
+
+- 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（官方直连）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
+- 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
+- 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
 ## 长期记忆 / 跨平台旧对话（0.10.0）
 
