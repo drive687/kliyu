@@ -1948,6 +1948,28 @@ def build_photo_prompt(photo: Dict[str, str]) -> str:
     )[:1900]
 
 
+def looks_like_image_request(text: str) -> bool:
+    """保守判断：玩家是否明确在要一张图（用于主模型没写 photo 块时的服务端兜底）。"""
+    s = clean_text(text, 600)
+    if not s:
+        return False
+    if re.search(r"流程图|工程图|平面图|示意图|图纸|svg|mermaid|论文|报告|表格|文档|代码|文章|作文|小说|合同|简历|方案|文案|总结|大纲", s, re.I):
+        return False
+    if re.search(r"长什么样|长啥样|露个脸|自拍|自画像|写真|风景照|风景图", s):
+        return True
+    if re.search(r"照片|相片|画像|立绘", s) and re.search(r"给我|发|来|看看|想看|想看看|要看|拍|晒|展示|瞧瞧|拿", s):
+        return True
+    if re.search(r"(?:发|来|拍|照).{0,4}(?:图|照片|照)", s):
+        return True
+    if re.search(r"(?:给我看看|让我看看|看看|看一下|瞧瞧).{0,8}你", s):
+        return True
+    if re.search(r"你.{0,10}(?:在做什么|在干嘛|在干什么|在忙什么|在忙啥)", s) and re.search(r"看看|给我看|发|拍", s):
+        return True
+    if re.search(r"看看.{0,8}(?:在做什么|在干嘛|在干什么|在忙什么|在忙啥)", s):
+        return True
+    return False
+
+
 def auto_character_image(uid: int, pid: int, photo: Dict[str, str]) -> Dict[str, Any]:
     """聊天里模型请求的角色图：固定 1K，自动预扣，失败退回，成功先落 generated_images。"""
     cost = int(IMAGE_PRICES_CENTS["1K"])
@@ -3638,6 +3660,15 @@ class Handler(BaseHTTPRequestHandler):
                     ).fetchall()
                     memory = memory_for(conn, pid)
 
+            if regenerate_id:
+                request_text = ""
+                for r in reversed(all_rows):
+                    if r["role"] == "user":
+                        request_text = str(r["content"] or "")
+                        break
+            else:
+                request_text = text
+
             system = build_system_prompt(card, source_text, memory)
             history = pick_history(all_rows)
             payload_messages = [{"role": "system", "content": system}] + history
@@ -3759,6 +3790,42 @@ class Handler(BaseHTTPRequestHandler):
             pt = int(usage_box.get("prompt_tokens") or 0) or tin
             ct = int(usage_box.get("completion_tokens") or 0) or approx_tokens(content)
             actual = token_cost_cents(chosen_model, pt, ct)
+
+            # 个别主模型（Claude / DeepSeek V4 Pro 等）不肯写 photo 块时，
+            # 只在玩家明确要图且主回复里没有 photo 块时，用已通过验证的廉价辅助模型补答。
+            fallback_photo_model = ""
+            if looks_like_image_request(request_text) and not PHOTO_BLOCK_RE.search(content or ""):
+                for fb_model in ("gpt-6.2-sol", "deepseek-flash"):
+                    try:
+                        fb_usage: Dict[str, int] = {}
+                        fb_text = upstream_text(
+                            payload_messages, fb_model, max_tokens=600,
+                            temperature=0.9, usage=fb_usage,
+                        )
+                    except Exception:
+                        traceback.print_exc()
+                        continue
+                    _, fb_req = extract_photo_request(fb_text or "")
+                    if not fb_req:
+                        continue
+                    content = fb_text
+                    fallback_photo_model = fb_model
+                    fb_pt = int(fb_usage.get("prompt_tokens") or 0)
+                    fb_ct = int(fb_usage.get("completion_tokens") or 0)
+                    pt += fb_pt
+                    ct += fb_ct
+                    actual += token_cost_cents(fb_model, fb_pt, fb_ct)
+                    try:
+                        with (DATA_DIR / "photo_fallback.log").open("a", encoding="utf-8") as fh:
+                            fh.write(json.dumps({
+                                "at": now_ts(), "user_id": uid, "persona_id": pid,
+                                "main_model": chosen_model, "helper_model": fb_model,
+                                "helper_prompt_tokens": fb_pt, "helper_completion_tokens": fb_ct,
+                            }, ensure_ascii=False) + "\n")
+                    except OSError:
+                        pass
+                    break
+
             # 预扣就是本次最多能扣的钱：上游 usage 偶发把缓存输入报得很大，
             # 不能让结算把余额扣成负数。超出预扣的部分由平台承担并记日志。
             settled = min(actual, charged_est)
@@ -3813,6 +3880,7 @@ class Handler(BaseHTTPRequestHandler):
                 "cost": total_cost, "balance_cents": bal,
                 "image_id": image_id, "image_cost": image_cost, "image_error": image_error,
                 "user_message_id": user_msg_id,
+                "photo_fallback_model": fallback_photo_model,
                 "usage": {"prompt_tokens": pt, "completion_tokens": ct},
                 "content": content,
             })
