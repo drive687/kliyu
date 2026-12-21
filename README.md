@@ -12,7 +12,7 @@
 |---|---|---|
 | 整理 | DeepSeek Flash 官方（`deepseek-flash`） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
 | 创意 | DeepSeek Flash 官方（`deepseek-flash`） | 只补空字段：一句话、开场白、当前场景、示例对话 |
-| 聊天（默认） | GPT-6.3 Astra（`gpt-6.3-astra`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
+| 聊天（默认） | Claude Sonnet 5.5（`claude-sonnet-5-5`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
 | 角色发图 | GPT Image 2.5（`gpt-image-2.5`） | P8 `photo` 块自动出 1K 图，**33 分/张**；手动「生成插画」同价 |
 | 备选 | DeepSeek Flash（`deepseek-flash`） | 玩家选的模型（或整理/创意的主模型）打不开或空回复时，自动顶上 |
 
@@ -80,6 +80,13 @@
 - 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（官方直连）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
+
+## 0.12.16 短提示验证通过，恢复 Claude 默认
+
+- 0.12.15 的 Claude 短提示通过两段原来会拒演的真实上下文验证：闻烬（早餐那段）正常回角色台词；祝眠（hello）在清掉被拒演污染的记忆后，用祝眠口吻回了「hello」。
+- 已恢复 Claude Sonnet 5.5 为默认模型；21 个初始示例角色全部恢复 Claude；3 个自添角色不动（其中一个闻烬仍是用户自选 Claude，两个未改）。
+- 已清掉祝眠那条被 Claude 拒演污染的记忆 `persona_id=38`；旧对话里还留着当时的拒演聊天，可在第一条拒演回复上「重新生成」；闻烬（id=24）的旧拒演消息也还在，同样重生成即可（闻烬记忆本身没污染）。
+- 其他模型（GPT / Gemini / DeepSeek 等）仍用完整扮演执行层；只有 Claude 用短提示，不含规则文档、原文和 P8 发图协议。Claude 要图时如果没写 photo 块，服务端会用辅助模型补（已有逻辑）。
 
 ## 0.12.14 Claude 专用短提示（不走扮演执行层）
 
@@ -291,7 +298,7 @@ python3 app.py
 |---|---|---|
 | `KY_ZL_KEY` | 无（必须） | 上游 key；也兼容 `ZL_KEY` |
 | `KY_UPSTREAM_BASE` | `https://api.zhankaiai.cn` | 上游地址；兼容 `ZL_BASE` |
-| `KY_CHAT_MODEL` | `gpt-6.3-astra` | 聊天模型（旧变量 `KY_MODEL` 仍兼容） |
+| `KY_CHAT_MODEL` | `claude-sonnet-5-5` | 聊天模型（旧变量 `KY_MODEL` 仍兼容） |
 | `KY_PARSE_MODEL` | `deepseek-flash` | 整理人设的模型（0.10.1 起，官方直连） |
 | `KY_CREATIVE_MODEL` | `deepseek-flash` | 创意补全的模型（0.10.1 起，官方直连） |
 | `KY_PARSE_FALLBACK_MODEL` | `gpt-6.2-sol` | 整理失败后的备用模型 |
