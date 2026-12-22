@@ -1083,7 +1083,7 @@ def list_personas(conn: sqlite3.Connection, owner_id: int) -> List[Dict[str, Any
 
 
 def seed_demo_personas(conn: sqlite3.Connection, owner_id: int, force: bool = False) -> int:
-    """验证邮箱后，给新玩家复制 9 个 Gemini 示例角色（只复制角色卡，不复制别人的对话）。"""
+    """验证邮箱后，给新玩家复制 10 个 Gemini 示例角色（只复制角色卡，不复制别人的对话）。"""
     if not force and conn.execute("SELECT 1 FROM personas WHERE owner_id = ? LIMIT 1", (owner_id,)).fetchone():
         return 0
     made = 0
