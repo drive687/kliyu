@@ -49,6 +49,33 @@
     toastTimer = setTimeout(function () { toastEl.classList.remove("show"); }, ms || 3200);
   }
 
+  var confirmDialogResolve = null;
+
+  function confirmDialog(message) {
+    var dialog = document.getElementById("confirm-dialog");
+    if (!dialog) {
+      try { return Promise.resolve(window.confirm(message)); }
+      catch (e) { return Promise.resolve(false); }
+    }
+    if (dialog.open || confirmDialogResolve) return Promise.resolve(false);
+    var copy = document.getElementById("confirm-message");
+    if (copy) copy.textContent = String(message || "");
+    return new Promise(function (resolve) {
+      confirmDialogResolve = resolve;
+      if (typeof dialog.showModal === "function") dialog.showModal();
+      else { confirmDialogResolve = null; resolve(window.confirm(message)); }
+    });
+  }
+
+  function finishConfirmDialog(ok) {
+    if (!confirmDialogResolve) return;
+    var resolve = confirmDialogResolve;
+    confirmDialogResolve = null;
+    var dialog = document.getElementById("confirm-dialog");
+    if (dialog && dialog.open) dialog.close();
+    resolve(!!ok);
+  }
+
   function money(cents) {
     return "¥" + (Number(cents || 0) / 100).toFixed(2);
   }
@@ -1743,12 +1770,14 @@
     dialog.innerHTML = cardSheetHTML(chat.persona);
     $("#sheet-close").addEventListener("click", function () { dialog.close(); });
     $("#delete-persona").addEventListener("click", function () {
-      if (!window.confirm("删除「" + chat.persona.name + "」和所有对话？这不可撤销。")) return;
-      api("/api/personas/" + chat.personaId, { method: "DELETE" }).then(function () {
-        dialog.close();
-        location.hash = "#/";
-      }).catch(function (err) {
-        showToast(err.message || "删除失败。");
+      confirmDialog("删除「" + chat.persona.name + "」和所有对话？这不可撤销。").then(function (ok) {
+        if (!ok) return;
+        api("/api/personas/" + chat.personaId, { method: "DELETE" }).then(function () {
+          dialog.close();
+          location.hash = "#/";
+        }).catch(function (err) {
+          showToast(err.message || "删除失败。");
+        });
       });
     });
     if (typeof dialog.showModal === "function") dialog.showModal();
@@ -2028,9 +2057,9 @@
         } else if (act === "multi") {
           startSelection(m.id);
         } else if (act === "delete") {
-          if (window.confirm("删除这条消息？删掉的内容也会从长期记忆里清掉重建。")) {
-            deleteMessages([m.id]);
-          }
+          confirmDialog("删除这条消息？删掉的内容也会从长期记忆里清掉重建。").then(function (ok) {
+            if (ok) deleteMessages([m.id]);
+          });
         }
       });
     });
@@ -2070,10 +2099,11 @@
       var text = $("#edit-message-text").value.trim();
       if (!text) { showToast("消息不能是空的。"); return; }
       if (text.length > 4000) { showToast("这太长了，最多 4000 字。"); return; }
-      if (!window.confirm(isA
+      confirmDialog(isA
         ? "保存后会删掉后面 " + later + " 条消息，确定？"
-        : "保存后会删掉这条和后面 " + later + " 条消息，并让 TA 按新文字重新回答。确定？")) return;
-      saveEditedMessage(m, text);
+        : "保存后会删掉这条和后面 " + later + " 条消息，并让 TA 按新文字重新回答。确定？").then(function (ok) {
+          if (ok) saveEditedMessage(m, text);
+        });
     });
     if (typeof dialog.showModal === "function") dialog.showModal();
     else dialog.setAttribute("open", "");
@@ -2143,10 +2173,11 @@
     }
     if (idx < 0) return;
     var later = chat.messages.length - idx - 1;
-    if (!window.confirm("重新生成这条回复？" +
+    confirmDialog("重新生成这条回复？" +
       (later ? "它后面的 " + later + " 条消息会一起删掉。" : "") +
-      "这次会按正常一轮扣费。")) return;
-    chat.streaming = true;
+      "这次会按正常一轮扣费。").then(function (ok) {
+        if (!ok) return;
+        chat.streaming = true;
     chat.messages = chat.messages.slice(0, idx);
     rebuildThread();
     var scroller = $("#chat-scroll");
@@ -2208,6 +2239,7 @@
           if (ri && document.body.contains(ri)) ri.focus();
         }
       }
+    });
     });
   }
 
@@ -2333,9 +2365,9 @@
     if (multiDelete) multiDelete.addEventListener("click", function () {
       var list = selectedMessages();
       if (!list.length) return;
-      if (window.confirm("删除选中的 " + list.length + " 条消息？删掉的内容也会从长期记忆里清掉重建。")) {
-        deleteMessages(list.map(function (m) { return m.id; }));
-      }
+      confirmDialog("删除选中的 " + list.length + " 条消息？删掉的内容也会从长期记忆里清掉重建。").then(function (ok) {
+        if (ok) deleteMessages(list.map(function (m) { return m.id; }));
+      });
     });
   }
 
@@ -2946,18 +2978,26 @@
         b.addEventListener("click", function () {
           var action = b.getAttribute("data-review");
           var oid = b.getAttribute("data-order");
-          if (action === "reject" && !window.confirm("确定拒绝 " + oid + "？")) return;
-          b.disabled = true;
-          api("/api/admin/order-review", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id: oid, action: action })
-          }).then(function () {
-            showToast(action === "approve" ? "已通过，余额已加到对方账户。" : "已拒绝。");
-            renderAdmin();
-          }).catch(function (err) {
-            showToast(err.message || "处理失败。", 4600);
-            b.disabled = false;
-          });
+          var submitReview = function () {
+            b.disabled = true;
+            api("/api/admin/order-review", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ id: oid, action: action })
+            }).then(function () {
+              showToast(action === "approve" ? "已通过，余额已加到对方账户。" : "已拒绝。");
+              renderAdmin();
+            }).catch(function (err) {
+              showToast(err.message || "处理失败。", 4600);
+              b.disabled = false;
+            });
+          };
+          if (action === "reject") {
+            confirmDialog("确定拒绝 " + oid + "？").then(function (ok) {
+              if (ok) submitReview();
+            });
+            return;
+          }
+          submitReview();
         });
       });
       $("#admin-code-form").addEventListener("submit", function (e) {
@@ -3338,9 +3378,11 @@
         .catch(function (e) { showToast(e.message || "没改成功。"); });
     });
     $("#appearance-reset").addEventListener("click", function () {
-      if (!window.confirm("把这个角色的头像、气泡和背景都恢复默认？")) return;
-      patchAppearance(pid, { avatar: "", theme: "", background_preset: "", background_image: "" }, "已恢复默认外观。")
-        .catch(function (e) { showToast(e.message || "没改成功。"); });
+      confirmDialog("把这个角色的头像、气泡和背景都恢复默认？").then(function (ok) {
+        if (!ok) return;
+        patchAppearance(pid, { avatar: "", theme: "", background_preset: "", background_image: "" }, "已恢复默认外观。")
+          .catch(function (e) { showToast(e.message || "没改成功。"); });
+      });
     });
   }
 
@@ -3666,6 +3708,27 @@
       setInterval(function () {
         if (!document.hidden) checkForUpdate(false);
       }, 60000);
+    }
+    var confirmDialogEl = document.getElementById("confirm-dialog");
+    if (confirmDialogEl) {
+      var confirmOk = document.getElementById("confirm-ok");
+      if (confirmOk) confirmOk.addEventListener("click", function () { finishConfirmDialog(true); });
+      var confirmCancel = document.getElementById("confirm-cancel");
+      if (confirmCancel) confirmCancel.addEventListener("click", function () { finishConfirmDialog(false); });
+      confirmDialogEl.addEventListener("click", function (ev) {
+        if (ev.target === confirmDialogEl) finishConfirmDialog(false);
+      });
+      confirmDialogEl.addEventListener("cancel", function (ev) {
+        ev.preventDefault();
+        finishConfirmDialog(false);
+      });
+      confirmDialogEl.addEventListener("close", function () {
+        if (confirmDialogResolve) {
+          var resolve = confirmDialogResolve;
+          confirmDialogResolve = null;
+          resolve(false);
+        }
+      });
     }
     window.addEventListener("hashchange", route);
     api("/api/me").then(function (d) {

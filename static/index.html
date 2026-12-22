@@ -16,7 +16,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/static/styles.css?v=0.12.21">
+  <link rel="stylesheet" href="/static/styles.css?v=0.12.22">
 </head>
 <body>
   <div id="app"><div class="loading">……</div></div>
@@ -52,6 +52,17 @@
     </div>
   </dialog>
 
+  <dialog id="confirm-dialog" class="card-dialog confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <div class="card-sheet confirm-sheet">
+      <h2 id="confirm-title">请确认</h2>
+      <p id="confirm-message" class="confirm-message"></p>
+      <div class="confirm-actions">
+        <button type="button" class="btn btn-ghost" id="confirm-cancel">取消</button>
+        <button type="button" class="btn btn-ink" id="confirm-ok">确定</button>
+      </div>
+    </div>
+  </dialog>
+
   <section id="gate" class="gate" role="dialog" aria-modal="true"
            aria-labelledby="gate-title" aria-describedby="gate-desc" hidden>
     <div class="gate-card">
@@ -79,7 +90,7 @@
     <div class="loading">跨领域需要启用 JavaScript 才能使用。</div>
   </noscript>
 
-  <script src="/static/app.js?v=0.12.21"></script>
+  <script src="/static/app.js?v=0.12.22"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", function () {
