@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.20-2026-12-22"
+BUILD = "0.12.21-2026-12-22"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -80,7 +80,8 @@ CHAT_MODEL = (
 )
 
 # 2026-12-20: Claude Opus 5.5 的上游 usage 把 prompt cache 读/写放大成 30 万+ prompt_tokens，
-# 单轮结算异常。先从前端可选聊天模型里下掉；等上游口径明确后再决定是否恢复。
+# 单轮结算异常，先下架。2026-12-22 用户确认不再使用：价格表和目录快照已删；
+# 这里保留过滤，挡住无限 catalog 里仍会返回的同名项。
 DISABLED_CHAT_MODELS = {"claude-opus-5-5"}
 
 
@@ -212,7 +213,7 @@ PARSE_MAX_TOKENS = 2600
 MEMORY_MODEL = os.environ.get("KY_MEMORY_MODEL") or "deepseek-flash"
 MEMORY_UPDATE_EVERY = 8
 IMAGE_MODEL = "gpt-image-2.5"
-IMAGE_PRICES_CENTS = {"1K": 33}
+IMAGE_PRICES_CENTS = {"1K": 43}
 IMAGE_SIZES = {"1K": "1024x1024"}
 MAX_IMPORT_FILE_BYTES = 12 * 1024 * 1024
 MAX_IMPORT_REQUEST_BYTES = 20_000_000
@@ -277,7 +278,7 @@ def send_mail(to: str, subject: str, body: str) -> bool:
 
 
 def load_chat_prices() -> Dict[str, Dict[str, float]]:
-    """价格快照（分 / 百万 token），与无限 2026-12-20 的售价同价。"""
+    """价格快照（分 / 百万 token），按领域上游 2026-12-22 粉丝价 ×1.30 取整。"""
     try:
         d = json.loads(CHAT_PRICES_FILE.read_text(encoding="utf-8"))
         src = d.get("chat") if isinstance(d, dict) else None

@@ -194,7 +194,7 @@
     amber: { label: "琥珀", meBg: "#876126", meDeep: "#6a4817", meInk: "#fff9e8", aiBg: "#f4ead1", aiInk: "#4a3a1e" }
   };
   var CHAT_THEME_ORDER = ["sage", "clay", "rose", "ocean", "plum", "amber"];
-  var IMAGE_PRICES = { "1K": 33 };
+  var IMAGE_PRICES = { "1K": 43 };
 
   function autoThemeKey(persona) {
     var s = String((persona && persona.name) || "") + "|" +
@@ -909,7 +909,7 @@
         "</form>" +
         '<p class="composer-hint">Enter 发送 · Shift + Enter 换行 · 长按消息可编辑</p>' +
         '<p class="composer-queue" id="composer-queue" hidden></p>' +
-        '<p class="composer-charge">TA 发图：1K · 33 分/张 · 自动扣，失败退回</p>' +
+        '<p class="composer-charge">TA 发图：1K · 43 分/张 · 自动扣，失败退回</p>' +
       "</div>" +
       '<div class="multi-bar" id="multi-bar" hidden>' +
         '<span id="multi-count">已选 0 条</span>' +

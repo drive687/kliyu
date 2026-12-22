@@ -35,13 +35,6 @@
     "badge": ""
   },
   {
-    "id": "claude-opus-5-5",
-    "name": "Claude Opus 5.5",
-    "group": "旗舰",
-    "note": "长文写作与复杂推理，单价最高",
-    "badge": "高价"
-  },
-  {
     "id": "gemini-4-carbon",
     "name": "Gemini 4 Carbon",
     "group": "深度推理",

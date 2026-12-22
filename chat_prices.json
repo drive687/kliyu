@@ -1,14 +1,10 @@
 {
-  "source": "mywuxian.com api/models + pricing 2026-12-22, markup 1.25",
+  "source": "domain fan pricing 2026-12-22, markup 1.30 (ceil to cent); DeepSeek models stay on official-direct pricing",
   "unit": "cents per 1,000,000 tokens",
   "chat": {
-    "claude-opus-5-5": {
-      "in": 5907,
-      "out": 25313
-    },
     "claude-sonnet-5-5": {
-      "in": 22,
-      "out": 102
+      "in": 59,
+      "out": 293
     },
     "deepseek-flash": {
       "in": 260,
@@ -19,52 +15,52 @@
       "out": 3422
     },
     "gemini-4-carbon": {
-      "in": 1050,
-      "out": 5232
+      "in": 1092,
+      "out": 5441
     },
     "gemini-4-hydrogen": {
-      "in": 323,
-      "out": 1598
+      "in": 336,
+      "out": 1662
     },
     "gemini-4-neon": {
-      "in": 1283,
-      "out": 6405
+      "in": 1334,
+      "out": 6662
     },
     "glm-5.3-flash": {
-      "in": 507,
-      "out": 1350
+      "in": 527,
+      "out": 1404
     },
     "gpt-6-astra": {
-      "in": 188,
-      "out": 938
+      "in": 195,
+      "out": 975
     },
     "gpt-6.2-sol": {
-      "in": 120,
-      "out": 589
+      "in": 125,
+      "out": 613
     },
     "gpt-6.3-astra": {
-      "in": 180,
-      "out": 900
+      "in": 188,
+      "out": 936
     },
     "mimo-v2.6-pro": {
-      "in": 169,
-      "out": 338
+      "in": 176,
+      "out": 351
     },
     "minimax-m4": {
-      "in": 149,
-      "out": 574
+      "in": 155,
+      "out": 597
     },
     "glm-5.3": {
-      "in": 40,
-      "out": 125
+      "in": 42,
+      "out": 130
     },
     "glm-5.3-flashx": {
-      "in": 22,
-      "out": 79
+      "in": 23,
+      "out": 82
     },
     "kimi-k3.1-pro": {
-      "in": 157,
-      "out": 782
+      "in": 163,
+      "out": 813
     }
   }
 }

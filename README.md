@@ -13,7 +13,7 @@
 | 整理 | DeepSeek Flash 官方（`deepseek-flash`） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
 | 创意 | DeepSeek Flash 官方（`deepseek-flash`） | 只补空字段：一句话、开场白、当前场景、示例对话 |
 | 聊天（默认） | Claude Sonnet 5.5（`claude-sonnet-5-5`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
-| 角色发图 | GPT Image 2.5（`gpt-image-2.5`） | P8 `photo` 块自动出 1K 图，**33 分/张**；手动「生成插画」同价 |
+| 角色发图 | GPT Image 2.5（`gpt-image-2.5`） | P8 `photo` 块自动出 1K 图，**43 分/张**；手动「生成插画」同价 |
 | 备选 | DeepSeek Flash（`deepseek-flash`） | 玩家选的模型（或整理/创意的主模型）打不开或空回复时，自动顶上 |
 
 2026-12-21 提速：整理/创意默认改为 DeepSeek Flash 官方直连；实测同一段 285 字人设，旧 Claude Sonnet 仅整理就要 **56.85 秒**，DeepSeek Flash 整理 3.49 秒 + 创意补全 1.70 秒，共 **5.19 秒**。DeepSeek Flash 失败时按序回退到 gpt-6.2-sol（可用 `KY_PARSE_MODEL` / `KY_CREATIVE_MODEL` / `KY_PARSE_FALLBACK_MODEL` / `KY_CREATIVE_FALLBACK_MODEL` 覆盖）。
@@ -31,7 +31,7 @@
 
 同一个角色、同一张角色卡、同一份聊天记录——只换背后说话的模型。
 
-- 可选项来自无限 `/api/models` 的聊天模型目录（现在 13 个：GPT、Claude、Gemini、GLM、DeepSeek、MiMo、MiniMax…），带分组和介绍；缓存 5 分钟，连不上就用快照。
+- 可选项来自无限 `/api/models` 的聊天模型目录（现在 15 个：GPT、Claude、Gemini、GLM、DeepSeek、MiMo、MiniMax…），带分组和介绍；缓存 5 分钟，连不上就用快照。
 - 新建角色的「确认」页可以直接选；创建后，聊天页右上角的模型按钮随时可换。
 - 选择存在 `personas.chat_model` 上，按角色记住；不复制角色、不改人设、不清对话。换了之后是在原来的对话上接着说。
 - 选的模型就是「主模型」；它打不开或空回复时，仍是 DeepSeek Flash 自动顶上（会提示这次是备选答的）。
@@ -70,7 +70,7 @@
 - **新建角色**：粘贴文字或上传 `.txt / .md / .json / .docx` → Claude 整理 + Gemini 补全空缺 → 可以逐项改 → 创建。`.docx` 用 `POST /api/extract-docx`（登录且验证邮箱后），服务器只读 `word/document.xml` 抽段落文字，5 MB 上限，整份文档不分格式只取正文
 - 整理解析容错：`extract_json_object` 可容忍模型回复前后的解释文字、代码围栏、未转义换行和尾逗号；模型回了非 JSON 会先让同一模型再试一次（失败调用不计用户用量），两个模型都失败才 502；失败原文会记到 `data/parse_failures.log` 供排查
 - **聊天**：流式回复，按角色卡的口吻说话；消息存在服务端 SQLite
-- **玩家选模型**：每个角色单独选聊天模型；创建前能选，聊天页右上角随时换（**Claude Opus 5.5 已于 2026-12-20 暂时从可选列表和价格表下掉**：Claude 上游 usage 会把缓存输入报成 30 万+ prompt_tokens，单轮可异常扣到 ¥21.16）
+- **玩家选模型**：每个角色单独选聊天模型；创建前能选，聊天页右上角随时换（**Claude Opus 5.5 已于 2026-12-22 删除，不再使用**：此前因上游 usage 把缓存输入报成 30 万+ prompt_tokens、单轮可异常扣到 ¥21.16 而下架，现从价格表和目录快照中彻底删掉）
 - **自动备选**：选中的模型（或 Claude / Gemini / GPT 主模型）没回上来，换 DeepSeek Flash
 - **角色卡**：聊天里点顶部名字，看完整角色卡（性格、口吻、背景、原始设定……）
 - **删除角色**（连同对话）
@@ -80,6 +80,14 @@
 - 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（官方直连）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
+
+## 0.12.21 文本调价到 1.30× 上游；删除 Claude Opus 5.5
+
+- 2026-12-22：除两个 DeepSeek 外，13 个按领域上游粉丝价计价的文本模型统一改成 **上游 ×1.30，向上取整到分**，写入 `chat_prices.json`：Claude Sonnet 5.5 59/293、Gemini 4 Carbon 1092/5441、Gemini 4 Hydrogen 336/1662、Gemini 4 Neon 1334/6662、GLM 5.3 Flash 527/1404、GPT-6 Astra 195/975、GPT-6.2 Sol 125/613、GPT-6.3 Astra 188/936、MiMo V2.6 Pro 176/351、MiniMax M4 155/597、GLM 5.3 42/130、GLM 5.3 FlashX 23/82、Kimi K3.1 Pro 163/813（分 / 百万 token）。
+- 两个 DeepSeek（`deepseek-flash` 260/1037、`deepseek-v4-pro` 1141/3422）走官方直连价，不套 1.30×，维持原价。
+- GPT Image 2.5 · 1K：33 → **43 分/张**。`app.py` 的 `IMAGE_PRICES_CENTS`、`static/app.js` 的 `IMAGE_PRICES` 和输入框提示同步改。
+- 用户确认不再用 Claude Opus 5.5：从 `chat_prices.json` 和 `model_catalog_fallback.json` 删除；`DISABLED_CHAT_MODELS` 保留，用来挡住无限 `/api/models` 里仍会返回的同名项。
+- `BUILD` → 0.12.21-2026-12-22，`static/index.html` 的 `?v=` 同步升到 0.12.21。
 
 ## 0.12.20 补上上游新上的 3 个文本模型及价格
 
