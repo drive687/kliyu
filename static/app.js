@@ -13,7 +13,7 @@
 
   var state = {
     personas: [],
-    rosterTab: "story",
+    rosterTab: "companion",
     rosterGender: "",
     newSource: "",
     newDraft: null,
@@ -392,7 +392,7 @@
 
   function rosterAreaHTML(personas) {
     var tab = state.rosterTab;
-    if (tab !== "story" && tab !== "companion" && tab !== "added") tab = "story";
+    if (tab !== "story" && tab !== "companion" && tab !== "added") tab = "companion";
     var tabs = ROSTER_TABS.map(function (t) {
       var n = rosterTabItems(personas, t.key).length;
       return '<button type="button" class="roster-tab' + (tab === t.key ? " is-active" : "") +
@@ -439,7 +439,7 @@
     area.addEventListener("click", function (ev) {
       var tab = ev.target.closest ? ev.target.closest("[data-roster-tab]") : null;
       if (tab) {
-        state.rosterTab = tab.getAttribute("data-roster-tab") || "story";
+        state.rosterTab = tab.getAttribute("data-roster-tab") || "companion";
         renderRosterArea();
         return;
       }
