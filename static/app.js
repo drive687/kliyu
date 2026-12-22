@@ -907,13 +907,14 @@
             '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4M5 9l5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
           "</button>" +
         "</form>" +
-        '<p class="composer-hint">Enter 发送 · Shift + Enter 换行</p>' +
+        '<p class="composer-hint">Enter 发送 · Shift + Enter 换行 · 长按消息可编辑</p>' +
         '<p class="composer-queue" id="composer-queue" hidden></p>' +
         '<p class="composer-charge">TA 发图：1K · 33 分/张 · 自动扣，失败退回</p>' +
       "</div>" +
       '<div class="multi-bar" id="multi-bar" hidden>' +
         '<span id="multi-count">已选 0 条</span>' +
         '<div class="multi-actions">' +
+          '<button type="button" class="multi-btn" id="multi-edit">编辑</button>' +
           '<button type="button" class="multi-btn" id="multi-copy">复制</button>' +
           '<button type="button" class="multi-btn" id="multi-export">导出</button>' +
           '<button type="button" class="multi-btn is-danger" id="multi-delete">删除</button>' +
@@ -1453,6 +1454,8 @@
       var b = document.getElementById(id);
       if (b) b.disabled = !count;
     });
+    var multiEdit = document.getElementById("multi-edit");
+    if (multiEdit) multiEdit.disabled = count !== 1;
   }
 
   function startSelection(initialId) {
@@ -2305,6 +2308,17 @@
     }
     var multiCancel = $("#multi-cancel");
     if (multiCancel) multiCancel.addEventListener("click", stopSelection);
+    var multiEdit = $("#multi-edit");
+    if (multiEdit) multiEdit.addEventListener("click", function () {
+      var list = selectedMessages();
+      if (list.length !== 1) {
+        showToast("多选时一次只能编辑一条消息。", 3200);
+        return;
+      }
+      var selected = list[0];
+      stopSelection();
+      openEditMessage(selected);
+    });
     var multiCopy = $("#multi-copy");
     if (multiCopy) multiCopy.addEventListener("click", function () {
       var list = selectedMessages();
@@ -2349,7 +2363,11 @@
 
   function sendChat(queuedText) {
     var chat = state.chat;
-    if (!chat || chat.selecting) return;
+    if (!chat) return;
+    if (chat.selecting) {
+      showToast("正在多选消息：点底部「编辑」，或点「取消」回到聊天。", 3600);
+      return;
+    }
     var ta = $("#chat-input");
     var sendBtn = $("#send-btn");
     var scroller = $("#chat-scroll");
