@@ -1,5 +1,5 @@
 {
-  "source": "mywuxian.com api/models + pricing 2026-12-20, markup 1.25",
+  "source": "mywuxian.com api/models + pricing 2026-12-22, markup 1.25",
   "unit": "cents per 1,000,000 tokens",
   "chat": {
     "claude-opus-5-5": {
@@ -53,6 +53,18 @@
     "minimax-m4": {
       "in": 149,
       "out": 574
+    },
+    "glm-5.3": {
+      "in": 40,
+      "out": 125
+    },
+    "glm-5.3-flashx": {
+      "in": 22,
+      "out": 79
+    },
+    "kimi-k3.1-pro": {
+      "in": 157,
+      "out": 782
     }
   }
 }

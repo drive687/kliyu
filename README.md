@@ -44,7 +44,7 @@
   - 金额 ¥1–¥5000；`pay_cents` 自动加 1–99 分尾数区分订单，不是手续费，全额到账。
   - 未标记付款 15 分钟失效；点了「我已付款」后 24 小时等站长审核。站长页面 `/admin` 可以「通过 / 拒绝」；通过后余额 = `pay_cents`（含尾数）。
   - 兑换码 `KY…`：站长生成，一次性使用；`/recharge` 可以兑。
-- 计价：`chat_prices.json` 是 2026-12-20 的价目快照（输入/输出，分 / 百万 token），`/api/pricing` 可读。
+- 计价：`chat_prices.json` 是 2026-12-22 的价目快照（输入/输出，分 / 百万 token），`/api/pricing` 可读。
   前端不再提“和无限同价”，只显示价格表和「按模型用量计费」。公式：
   `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。 **聊天结算最多只扣当次预扣的钱**：上游 usage 偶发把 Claude 的缓存输入报得极大（曾出现 23.5k 估算 → 321k prompt_tokens，一条 Claude Opus 5.5 要 ¥21.16 → 负余额）；现在超出预扣部分平台承担，写 `data/chat_cost_overruns.log`，不会再出现负余额。
 - 管理员首页/充值页/我的：`#/admin`、`#/recharge`、`#/me`、`#/login`；`GET /api/me`, `/api/pricing`, `/api/orders`, `/api/ledger`；`POST /api/orders`, `/api/orders/mark-paid`, `/api/redeem`, `/api/admin/codes`, `/api/admin/order-review`。
@@ -80,6 +80,12 @@
 - 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（官方直连）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
+
+## 0.12.20 补上上游新上的 3 个文本模型及价格
+
+- 11:02 上游 `/api/models` 新上 `glm-5.3`、`glm-5.3-flashx`、`kimi-k3.1-pro`；上游目录、`kinds.chat`、`prices.chat` 均已有。线上目录会自动跟随，目前已显示 15 个可选（+被屏蔽的 Claude Opus 5.5 共 16 个）。
+- `chat_prices.json` 补上三项（延续原来的 1.25×上游输入/输出，向上取整到分）：GLM 5.3 40/125、GLM 5.3 FlashX 22/79、Kimi K3.1 Pro 157/782（分 / 百万 token）。
+- 同时更新 `model_catalog_fallback.json`；否则新模型之前没有价格会按最低 1 分结算。发布后查看 `/api/models` 的 turns 估算和 `/api/pricing`。
 
 ## 0.12.19 多选栏可直接编辑；编辑/发送被状态挡住时给提示
 
