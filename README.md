@@ -39,7 +39,7 @@
 ## 账号 / 钱包 / 计费（2026-12-20）
 
 - `users` + HMAC 签名的 `ky_session` cookie（30 天，HttpOnly，SameSite=Lax）；密码 PBKDF2-SHA256。邮箱作登录名；注册后发验证链接（48 小时）。
-- 每个角色有 `owner_id`，所有角色 / 消息接口都按当前登录用户过滤。迁移时 `owner_id=0` 的旧 7 个角色归站长；新用户注册时是空列表，**验证邮箱后自动复制 7 个 Gemini 示例角色**（只复制角色卡和开场白，不复制任何人的对话）。站长用 `KY_ADMIN_EMAIL` / `KY_ADMIN_PASSWORD` 在 `init_db()` 里建（已有账号不重置密码）。
+- 每个角色有 `owner_id`，所有角色 / 消息接口都按当前登录用户过滤。迁移时 `owner_id=0` 的旧 7 个角色归站长；新用户注册时是空列表，**验证邮箱后自动复制 9 个 Gemini 示例角色**（只复制角色卡和开场白，不复制任何人的对话）。站长用 `KY_ADMIN_EMAIL` / `KY_ADMIN_PASSWORD` 在 `init_db()` 里建（已有账号不重置密码）。
 - 充值：沿用无限支付宝二维码 `static/payqr.png` + 站长微信 `static/wxqr.png`。跨领域订单 ID 是 `KY-…`，独立 `orders` / `codes` / `ledger` 表，不和无限串账。
   - 金额 ¥1–¥5000；`pay_cents` 自动加 1–99 分尾数区分订单，不是手续费，全额到账。
   - 未标记付款 15 分钟失效；点了「我已付款」后 24 小时等站长审核。站长页面 `/admin` 可以「通过 / 拒绝」；通过后余额 = `pay_cents`（含尾数）。
@@ -48,8 +48,8 @@
   前端不再提“和无限同价”，只显示价格表和「按模型用量计费」。公式：
   `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。 **聊天结算最多只扣当次预扣的钱**：上游 usage 偶发把 Claude 的缓存输入报得极大（曾出现 23.5k 估算 → 321k prompt_tokens，一条 Claude Opus 5.5 要 ¥21.16 → 负余额）；现在超出预扣部分平台承担，写 `data/chat_cost_overruns.log`，不会再出现负余额。
 - 管理员首页/充值页/我的：`#/admin`、`#/recharge`、`#/me`、`#/login`；`GET /api/me`, `/api/pricing`, `/api/orders`, `/api/ledger`；`POST /api/orders`, `/api/orders/mark-paid`, `/api/redeem`, `/api/admin/codes`, `/api/admin/order-review`。
-- 邮箱验证 / 找回密码：`POST /api/verify`（token 来自邮件）、`/api/resend-verify`、`/api/forgot`、`/api/reset`；页面 `#/verify`、`#/forgot`、`#/reset`。验证前不能新建/聊天/充值（403），验证后送 7 个示例角色。重置 token 30 分钟有效；忘记密码页无论邮箱是否存在都统一返回成功。
-- 新用户赠送：验证邮箱成功后送 **¥1.88**（188 分，`KY_REGISTER_BONUS_CENTS`）；记 `users.bonus_cents` 并写一条 `bonus` 账本。照无限的模式，同一 `signup_ip` 只送一次（`signup_ip` 在注册时记）。之后同 IP 的新号仍能验证、拿 7 个示例角色，但不再送钱。
+- 邮箱验证 / 找回密码：`POST /api/verify`（token 来自邮件）、`/api/resend-verify`、`/api/forgot`、`/api/reset`；页面 `#/verify`、`#/forgot`、`#/reset`。验证前不能新建/聊天/充值（403），验证后送 9 个示例角色。重置 token 30 分钟有效；忘记密码页无论邮箱是否存在都统一返回成功。
+- 新用户赠送：验证邮箱成功后送 **¥1.88**（188 分，`KY_REGISTER_BONUS_CENTS`）；记 `users.bonus_cents` 并写一条 `bonus` 账本。照无限的模式，同一 `signup_ip` 只送一次（`signup_ip` 在注册时记）。之后同 IP 的新号仍能验证、拿 9 个示例角色，但不再送钱。
 - 验证页每 2.5 秒轮询 `/api/me`：手机上点完验证链接，另一个仍开着 `#/verify` 的页面会自动跳到角色列表；另有「我已点过验证，刷新状态」按钮。
 - 邮件走和无限同一套 SMTP（`KY_SMTP_HOST/PORT/USER/PASS` 从无限 env 复制），发件显示「跨领域」、主题带【跨领域】。本地 `KY_SITE_URL` 用本机地址，服务器是 `https://kliyu.cn`。
 - 通用支付回调（非支付宝/微信官方签名）：`POST /api/payments/callback`，header `X-KY-Callback-Token` = `KY_PAY_CALLBACK_TOKEN`，body `{"order_id","amount_cents","transaction_id"}`；金额必须等于 `pay_cents`，通过则自动到账、写入 `pay_ref`、幂等。官方支付宝/微信自动回调还需要官方商户 AppID/商户号、私钥/证书等，当前仍保留站长人工审核。
@@ -59,7 +59,7 @@
 
 - **18+ 门**（原型阶段是自述年龄，不是实名核验）
 - **装到桌面（PWA）**：manifest + service worker + 图标；首页/登录页/「我的」有入口，`#/install` 分 iPhone / 安卓 / 电脑给安装步骤；Chrome 的 `beforeinstallprompt` 可一键安装
-- **独立账号**：邮箱 + 密码注册 / 登录；注册后验证邮箱 + 自动得到 7 个示例角色；账号、角色、对话和余额都与无限分开
+- **独立账号**：邮箱 + 密码注册 / 登录；注册后验证邮箱 + 自动得到 9 个示例角色；账号、角色、对话和余额都与无限分开
 - **钱包 / 充值**：充值页、支付宝扫码（复用无限收款码）、微信加站长、KY- 开头的独立订单、兑换码、站长审核
 - **按量计费**：按模型输入 / 输出 token 扣费；聊天、角色整理和创意补全都扣；每次调用最低 1 分
 - **每轮花费可见**：每条 AI 回复下面显示「本轮花费 ¥x.xx」（`messages.cost_cents`，新消息起有；历史消息不补）。
@@ -80,6 +80,17 @@
 - 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（官方直连）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
+
+## 0.12.27 两张新示例角色：贺砚书 / 林知野（ex-skill 蒸馏）
+
+- 示例角色 7 → **9 张**（5 男 / 4 女）：新增 2 张剧情型。
+- **贺砚书**（`samples/gemini-08-story_cardiologist.json`）：34 岁，心外科副主任医师；回避型，把关心全办成事、一句爱打死不说。
+- **林知野**（`samples/gemini-09-story_designer.json`）：29 岁，独立视觉设计师；焦虑型，爱就直说、要当场讲清楚。
+- 两张卡由 ex-skill 的 5 层 Persona（Layer 0–4：硬规则 / 身份 / 说话风格 / 情感模式 / 关系行为）改写成跨领域字段：`goal_now` / `secret` / `stake` / `stress_tell` / `attitude` / `body` + 8 条 personality + 4 组 examples；`source_text` 用短叙事版，不把 ex-skill 的规则原文写进 prompt（避免 Claude 把它当成越权规则）。
+- 文案「7 个示例角色」→「9 个示例角色」：`app.py` 两封验证邮件、`static/app.js` 两处、README 当前说明。
+- 已有账号：上线后为已注册用户补发这 2 张示例角色（`is_sample=1`，带开场白），不动原有角色和对话。
+- `BUILD` → 0.12.27-2026-12-22。
+- 上线前已验证：`normalize_card` 后两张卡全部字段在上限内；示例 JSON 可被 `seed_demo_personas` 读取。
 
 ## 0.12.26 上架「千问 3.7 Plus」（不鸣AI）
 
