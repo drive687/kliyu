@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.23-2026-12-22"
+BUILD = "0.12.24-2026-12-22"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -64,6 +64,18 @@ UPSTREAM_BASE = (
 UPSTREAM_KEY = os.environ.get("KY_ZL_KEY") or os.environ.get("ZL_KEY") or ""
 DEEPSEEK_BASE = (os.environ.get("KY_DEEPSEEK_BASE") or "https://api.deepseek.com").rstrip("/")
 DEEPSEEK_KEY = os.environ.get("KY_DEEPSEEK_KEY") or os.environ.get("DEEPSEEK_API_KEY") or ""
+BUMING_BASE = (os.environ.get("KY_BUMING_BASE") or "https://api.lk888.ai").rstrip("/")
+BUMING_KEY = os.environ.get("KY_BUMING_KEY") or ""
+BUMING_CHAT_MODELS = {"qwen3.7-plus"}
+EXTRA_CHAT_MODELS = [
+    {
+        "id": "qwen3.7-plus",
+        "name": "千问 3.7 Plus",
+        "group": "千问",
+        "note": "阿里云百炼千问 3.7 Plus，新一代原生多模态旗舰模型，支持100万Token超长上下文、深度思考与联网搜索，在复杂推理、代码编程与多模态理解上全面升级。",
+        "badge": "新",
+    },
+]
 
 # 角色分工：Claude 整理 · Gemini 创意补全 · GPT 聊天 · DeepSeek 备选
 # 任何主模型打不开 / 空回复时，按主模型 → DeepSeek 的顺序自动兜底。
@@ -156,6 +168,18 @@ def _fallback_chat_models() -> List[Dict[str, str]]:
     return items
 
 
+def _with_extra_chat_models(items: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """不鸣AI 的模型不在无限的目录里；只有配了 key 才出现在界面里。"""
+    out = [dict(m) for m in items]
+    if not BUMING_KEY:
+        return out
+    have = {m.get("id") for m in out}
+    for m in EXTRA_CHAT_MODELS:
+        if m["id"] not in have:
+            out.append(dict(m))
+    return out
+
+
 def get_chat_models(force: bool = False) -> Dict[str, Any]:
     """用户可选的聊天模型清单。
 
@@ -177,7 +201,9 @@ def get_chat_models(force: bool = False) -> Dict[str, Any]:
             kinds = (data.get("kinds") or {}).get("chat") if isinstance(data, dict) else None
             allowed = set(kinds) if isinstance(kinds, list) and kinds else None
             raw_items = catalog.get("chat") if isinstance(catalog, dict) else None
-            items = _attach_round_estimates(_clean_model_items(raw_items, allowed))
+            items = _attach_round_estimates(
+                _with_extra_chat_models(_clean_model_items(raw_items, allowed))
+            )
             if items:
                 cached.update({"at": now, "items": items, "source": "live"})
                 return {"items": items, "default": CHAT_MODEL, "source": "live"}
@@ -187,7 +213,7 @@ def get_chat_models(force: bool = False) -> Dict[str, Any]:
             # 无限暂时连不上：继续用上一份，不反复等超时
             cached["at"] = now
             return {"items": cached["items"], "default": CHAT_MODEL, "source": "cache"}
-        items = _attach_round_estimates(_fallback_chat_models())
+        items = _attach_round_estimates(_with_extra_chat_models(_fallback_chat_models()))
         cached.update({"at": now, "items": items, "source": "fallback"})
         return {"items": items, "default": CHAT_MODEL, "source": "fallback"}
 
@@ -1717,7 +1743,11 @@ def upstream_open(
     stream: bool = False,
     timeout: int = 240,
 ):
-    if str(model).lower().startswith("deepseek"):
+    if str(model).lower() in BUMING_CHAT_MODELS:
+        upstream_base, upstream_key = BUMING_BASE, BUMING_KEY
+        if not upstream_key:
+            raise UpstreamError("未配置不鸣AI key（KY_BUMING_KEY）。")
+    elif str(model).lower().startswith("deepseek"):
         upstream_base, upstream_key = DEEPSEEK_BASE, DEEPSEEK_KEY
         if not upstream_key:
             raise UpstreamError("未配置 DeepSeek 官方 key（KY_DEEPSEEK_KEY）。")
@@ -2498,6 +2528,7 @@ class Handler(BaseHTTPRequestHandler):
                     "roles": model_roles(),
                     "upstream_configured": bool(UPSTREAM_KEY),
                     "deepseek_official_configured": bool(DEEPSEEK_KEY),
+                    "buming_configured": bool(BUMING_KEY),
                 },
             )
         if path == "/api/me":

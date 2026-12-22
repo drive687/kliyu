@@ -81,6 +81,13 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.24 接入「千问 3.7 Plus」（不鸣AI）
+
+- 新模型 `qwen3.7-plus`，展示名「千问 3.7 Plus」，分组「千问」，标记「新」。独立 provider 路由到 `https://api.lk888.ai/v1/chat/completions`，Bearer `KY_BUMING_KEY`；不把 `ZL_KEY` 发给不鸣AI。
+- `KY_BUMING_KEY` 写入 env；`KY_BUMING_BASE` 默认 `https://api.lk888.ai`。只有配了 key，目录才追加这个模型；原无限模型列表不动。
+- 价格用这把 key 在「自定义」策略里唯一的渠道 `BY-default`：上游输入 2.0184 / 输出 8.0388 元每百万 token；按 0.12.21 的 1.30× 规则、向上取整到分 = 站内 **263 / 1046 分**（¥2.63 / ¥10.46 每百万 token）。
+- 接入后 `/api/health` 多返回 `buming_configured`；`/api/models` 走正常合并，默认仍是 Claude Sonnet 5.5。
+
 ## 0.12.23 修复“给我看看雪球”不触发角色发图
 
 - 原因：`looks_like_image_request("给我看看雪球")` 为 False。原规则只认“照片/图片/自拍”等词，或“给我看看你”；这句没有图片名词，也没说“你”，所以跳过 Claude 的 photo 兜底。Claude 短提示又不含 P8，只能文字拒绝“无法生成图片”。
@@ -353,6 +360,8 @@ python3 app.py
 | `KY_BACKUP_MODEL` | `deepseek-flash` | 备选；上面三个失败时自动兜底 |
 | `KY_DEEPSEEK_KEY` | 无 | DeepSeek 官方 key，只在 env，不进 repo |
 | `KY_DEEPSEEK_BASE` | `https://api.deepseek.com` | DeepSeek 官方地址 |
+| `KY_BUMING_KEY` | 无 | 不鸣AI key；配置后目录追加 `qwen3.7-plus`，只在 env |
+| `KY_BUMING_BASE` | `https://api.lk888.ai` | 不鸣AI 地址（该 key 实测用这个域名） |
 | `KY_MODEL_CATALOG_URL` | `https://mywuxian.com/api/models` | 玩家可选模型目录；取不到用快照 |
 | `KY_PORT` | `8781` | 端口 |
 | `KY_HOST` | `127.0.0.1` | 默认只听本机 |
