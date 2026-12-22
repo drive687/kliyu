@@ -103,5 +103,12 @@
     "group": "GLM",
     "note": "GLM 5.3：智谱旗舰文本模型，1M上下文。按 token 计费：输入 ¥0.32/百万、输出 ¥1.00/百万，缓存",
     "badge": ""
+  },
+  {
+    "id": "gemini-4-argon",
+    "name": "Gemini 4 Argon",
+    "group": "Gemini",
+    "note": "Gemini 4 文本模型 · 按 token 计费",
+    "badge": ""
   }
 ]

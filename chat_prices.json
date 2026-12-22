@@ -14,6 +14,10 @@
       "in": 1141,
       "out": 3422
     },
+    "gemini-4-argon": {
+      "in": 49,
+      "out": 241
+    },
     "gemini-4-carbon": {
       "in": 1092,
       "out": 5441
