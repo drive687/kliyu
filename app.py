@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.22-2026-12-22"
+BUILD = "0.12.23-2026-12-22"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -2006,6 +2006,11 @@ def looks_like_image_request(text: str) -> bool:
     if re.search(r"长什么样|长啥样|露个脸|自拍|自画像|写真|风景照|风景图", s):
         return True
     if re.search(r"照片|相片|画像|立绘", s) and re.search(r"给我|发|来|看看|想看|想看看|要看|拍|晒|展示|瞧瞧|拿", s):
+        return True
+    # “给我看看雪球 / 让我看看小猫”里没写“照片”，但明确是要看一个东西。
+    # 排除“这题怎么做 / 方案 / 代码”等文字请求，避免误触发辅助出图。
+    if (re.search(r"(?:给我看(?:看|下|一下)?|让我看(?:看|下|一下)?|想看看?|要看|给我瞧瞧|让我瞧瞧).{1,10}[。！？!?]*$", s)
+            and not re.search(r"怎么|如何|为什么|啥意思|什么意思|建议|看法|意见|分析|想法|写|解|做|办|题|文字|话|字", s)):
         return True
     if re.search(r"(?:想看|我要看|给我看|让我看).{0,12}你", s) or re.search(r"你.{0,20}(?:给我看|让我看|我要看)", s):
         return True
