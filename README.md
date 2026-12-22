@@ -81,11 +81,19 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.28 两张新示例角色转「陪伴型」
+
+- 按用户要求（主打陪伴型）：**贺砚书 / 林知野** 两张卡的 `type` 由 `story` 改为 **`companion`**；角色内容、开场白、对话不动。
+- 示例文件改名：`samples/gemini-08-companion_cardiologist.json`、`samples/gemini-09-companion_designer.json`；文件内 `key` 同步为 `companion_cardiologist` / `companion_designer`。
+- 存量账号：4 个账号的 8 条 `personas.card` 中 `type` 同步改为 `companion`（备份后执行；is_sample 仍为 1）。
+- `BUILD` → 0.12.28-2026-12-22；`static/index.html` 的 `?v=` → 0.12.28。
+- 0.12.27 节说的「新增 2 张剧情型」是上线当时的状态；当前为 **9 张示例：5 男 / 4 女，5 张陪伴型（含新 2 张） + 4 张剧情型**。
+
 ## 0.12.27 两张新示例角色：贺砚书 / 林知野（ex-skill 蒸馏）
 
 - 示例角色 7 → **9 张**（5 男 / 4 女）：新增 2 张剧情型。
-- **贺砚书**（`samples/gemini-08-story_cardiologist.json`）：34 岁，心外科副主任医师；回避型，把关心全办成事、一句爱打死不说。
-- **林知野**（`samples/gemini-09-story_designer.json`）：29 岁，独立视觉设计师；焦虑型，爱就直说、要当场讲清楚。
+- **贺砚书**（`samples/gemini-08-story_cardiologist.json`（后改名为 `gemini-08-companion_cardiologist.json`））：34 岁，心外科副主任医师；回避型，把关心全办成事、一句爱打死不说。
+- **林知野**（`samples/gemini-09-story_designer.json`（后改名为 `gemini-09-companion_designer.json`））：29 岁，独立视觉设计师；焦虑型，爱就直说、要当场讲清楚。
 - 两张卡由 ex-skill 的 5 层 Persona（Layer 0–4：硬规则 / 身份 / 说话风格 / 情感模式 / 关系行为）改写成跨领域字段：`goal_now` / `secret` / `stake` / `stress_tell` / `attitude` / `body` + 8 条 personality + 4 组 examples；`source_text` 用短叙事版，不把 ex-skill 的规则原文写进 prompt（避免 Claude 把它当成越权规则）。
 - 文案「7 个示例角色」→「9 个示例角色」：`app.py` 两封验证邮件、`static/app.js` 两处、README 当前说明。
 - 已有账号：上线后为已注册用户补发这 2 张示例角色（`is_sample=1`，带开场白），不动原有角色和对话。
