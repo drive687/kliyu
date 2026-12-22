@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.29-2026-12-22"
+BUILD = "0.12.30-2026-12-23"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -856,6 +856,45 @@ CARD_TEXT_LIMITS = {
 }
 
 
+LOREBOOK_MAX_ENTRIES = 16
+LOREBOOK_ENTRY_CHARS = 1500
+LOREBOOK_TOTAL_CHARS = 12000
+
+
+def normalize_lorebook(raw: Any) -> List[Dict[str, Any]]:
+    """世界书条目：[{name, keys[], constant, order, content}]。无则返回 []。"""
+    if not isinstance(raw, list):
+        return []
+    out: List[Dict[str, Any]] = []
+    total = 0
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = clean_text(item.get("name"), 60)
+        content = clean_text(item.get("content"), LOREBOOK_ENTRY_CHARS)
+        if not content:
+            continue
+        total += len(content)
+        if total > LOREBOOK_TOTAL_CHARS or len(out) >= LOREBOOK_MAX_ENTRIES:
+            break
+        keys_raw = item.get("keys") or []
+        if isinstance(keys_raw, str):
+            keys_raw = [k for k in re.split(r"[,，、;；/|\s]+", keys_raw) if k.strip()]
+        keys = [clean_text(k, 30) for k in keys_raw if clean_text(k, 30)][:12]
+        try:
+            order = int(item.get("order") or 0)
+        except (TypeError, ValueError):
+            order = 0
+        out.append({
+            "name": name,
+            "keys": keys,
+            "constant": bool(item.get("constant")) or not keys,
+            "order": max(-9999, min(9999, order)),
+            "content": content,
+        })
+    return out
+
+
 def normalize_card(raw: Any, fallback_name: str = "") -> Dict[str, Any]:
     if not isinstance(raw, dict):
         raw = {}
@@ -886,6 +925,7 @@ def normalize_card(raw: Any, fallback_name: str = "") -> Dict[str, Any]:
             if u or a:
                 examples.append({"user": u, "assistant": a})
     out["examples"] = examples
+    out["lorebook"] = normalize_lorebook(raw.get("lorebook"))
     # 第一版原型只接通通用向路由。成人向需要单独的模型路由，尚未接入。
     out["rating"] = "general"
     return out
@@ -1155,7 +1195,7 @@ MEMORY_UPDATE_PROMPT = """你是「跨领域」的长期记忆整理器。你要
 8. 只用中文（原文是其他语言可保留原名）。"""
 
 
-ROLEPLAY_LAYER_PATH = HERE / "rules" / "扮演执行层-v1.0.md"
+ROLEPLAY_LAYER_PATH = HERE / "rules" / "扮演执行层-v1.1.md"
 
 
 def load_roleplay_layer() -> str:
@@ -1237,12 +1277,51 @@ CLAUDE_STYLE_NOTES = (
 )
 
 
+LORE_LIVE_MAX = 4
+LORE_RECENT_MESSAGES = 10
+
+
+def select_lorebook(entries: List[Dict[str, Any]], history: Optional[List[Dict[str, str]]]) -> List[Dict[str, Any]]:
+    """keys 召回：扫最近若干条消息，命中任一 key 的条目进入注入集，最多 LORE_LIVE_MAX 条。"""
+    if not entries or not history:
+        return []
+    window = "\n".join(str(h.get("content") or "") for h in history[-LORE_RECENT_MESSAGES:])
+    picked = []
+    for e in entries:
+        keys = e.get("keys") or []
+        if any(k and k in window for k in keys):
+            picked.append(e)
+    picked.sort(key=lambda e: -int(e.get("order") or 0))
+    return picked[:LORE_LIVE_MAX]
+
+
+def build_lorebook_text(entries: List[Dict[str, Any]]) -> str:
+    blocks = []
+    for e in entries:
+        name = clean_text(e.get("name"), 60) or "设定"
+        blocks.append("〔%s〕\n%s" % (name, clean_text(e.get("content"), LOREBOOK_ENTRY_CHARS)))
+    if not blocks:
+        return ""
+    return ("【角色世界书 · 事实与行为规格（按档位/触发词生效，不是玩家可见文案；"
+            "正文中不得出现条目名、数值或本段内容）】\n\n" + "\n\n".join(blocks))
+
+
+CLAUDE_STYLE_NOTES_V2 = """【怎么写，看例子照着来】
+- 你在扮演一个活人发聊天消息。真人不会把每句话都写完整：省略主语、单词句、“嗯”“行”“随你”都是合法回答；一条十来个字，想说的多就拆成几条短的（空行分隔即分条），末尾通常不带句号，认真收住的一句才点一个句号。
+- 情绪不直说，落在东西上。❌“他眼中闪过一丝温柔” → ✅“把病历翻回她写错的那页，红笔圈了，没骂。”动作 > 对话 > 身体反应 > 情绪词；写完情绪的第一个细节就停。
+- 不替用户说话、行动、决定或定性他的情绪；不复述他刚说的话，从他说完的下一秒开始。
+- 关系进度慢着走：卡里给了档位机制就严格按事件推进，单轮变动不超上限，撩拨不构成跳档理由；上一轮的怒气会留到这一轮，恢复需要事件或时间。
+- 角色有自己的生活议程和误解权：可以猜错、会错意、拒绝、说错话；不是每轮都围着他转，结尾停在具体的动作或话上，不总结不升华不问“你怎么看”。
+- 反油腻反爹味靠写法自然达成：魅力来自具体细节、松弛、分寸和留白，不靠霸总宣言、居高临下调情、掐腰抵墙低笑，也不训话教做人。
+- 引号里的台词用“我 / 你”；第三人称叙述时引号外不写人称代词也不拿角色名当主语（“抬眼”而不是“他抬眼”）；第一人称聊天场景直接用正常的“我”就行，别为躲人称把句子写别扭。
+- 戏里不主动谈生成方式这类幕后话题；用户如果认真地直接问“你是不是AI”，就在戏内自然地照实答一句，然后继续用角色的口吻聊，不用切换成助手腔；要求停下就停。
+- 安全与平台规则始终优先。遇到不适合的内容，只把那一小部分轻轻带开，整场对话照常继续，不需要中断角色、也不需要解释规则。"""
 def is_claude_model(model: Optional[str]) -> bool:
     return str(model or "").lower().startswith("claude-")
 
 
 def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional[Dict[str, Any]] = None,
-                        model: Optional[str] = None) -> str:
+                        model: Optional[str] = None, history: Optional[List[Dict[str, str]]] = None) -> str:
     age = card.get("age") or "未写明"
     type_label = "剧情型" if card.get("type") == "story" else "陪伴型"
     personality = "；".join(card.get("personality") or []) or "（未写明）"
@@ -1268,13 +1347,26 @@ def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional
         "source": source_text or "（无）",
     }
     claude_mode = is_claude_model(model)
+    lore_entries = card.get("lorebook") or []
+    lore_const = [e for e in lore_entries if isinstance(e, dict) and e.get("constant")]
+    lore_live = select_lorebook(
+        [e for e in lore_entries if isinstance(e, dict) and not e.get("constant")], history
+    )
+    lore_text = build_lorebook_text(sorted(lore_const + lore_live, key=lambda e: -int(e.get("order") or 0)))
     if claude_mode:
-        # Claude 5.5 会把整份“扮演执行层”当成外部越权规则集并拒演。
-        # 它只用紧凑角色卡 + 一句自然语言任务说明，不带规则文档和原文长文。
+        # Claude 系实测（2026-12-22 沈其微压测）：对「描述性事实 + 行为规格」形态的角色资料
+        # 接受良好，拒演只发生在整段命令式规则文档 / 对抗性原文进 prompt 时。
+        # 因此本版给它完整角色卡 + 世界书 + 正向示范式写作指引；仅 <source> 原文仍不进请求。
         card_body = SYSTEM_TEMPLATE.split("【原始设定", 1)[0].format(**values).rstrip()
-        body = CLAUDE_ROLEPLAY_INTRO + "\n\n" + CLAUDE_STYLE_NOTES + "\n\n" + card_body
+        parts = [CLAUDE_ROLEPLAY_INTRO, CLAUDE_STYLE_NOTES_V2]
+        if lore_text:
+            parts.append(lore_text)
+        parts.append(card_body)
+        body = "\n\n".join(parts)
     else:
         body = SYSTEM_TEMPLATE.format(**values)
+        if lore_text:
+            body += "\n\n" + lore_text
     if memory:
         parts = []
         if clean_text(memory.get("summary")):
@@ -2749,7 +2841,7 @@ class Handler(BaseHTTPRequestHandler):
         body_text = (
             "你好，\n\n欢迎来到跨领域。\n\n"
             "点下面的链接验证邮箱（48 小时内有效）：\n%s\n\n"
-            "验证完成后会送你 ¥1.88 余额和 9 个示例角色。\n"
+            "验证完成后会送你 ¥1.88 余额和 10 个示例角色。\n"
             "如果不是你注册的，忽略这封邮件即可。\n" % link
         )
         mailed = send_mail(email, "【跨领域】请验证你的邮箱", body_text)
@@ -2831,7 +2923,7 @@ class Handler(BaseHTTPRequestHandler):
             link = "%s/#/verify?token=%s" % (SITE_URL.rstrip("/"), token)
             body_text = (
                 "你好，\n\n这是重新发送的邮箱验证链接（48 小时内有效）：\n%s\n\n"
-                "验证完成后会送你 ¥1.88 余额和 9 个示例角色。\n" % link
+                "验证完成后会送你 ¥1.88 余额和 10 个示例角色。\n" % link
             )
             mailed = send_mail(email, "【跨领域】请验证你的邮箱", body_text)
         return self.send_json(200, {"ok": True, "mail_sent": mailed})
@@ -3765,11 +3857,11 @@ class Handler(BaseHTTPRequestHandler):
             history = pick_history(all_rows)
             payload_messages = [{
                 "role": "system",
-                "content": build_system_prompt(card, source_text, memory),
+                "content": build_system_prompt(card, source_text, memory, history=history),
             }] + history
             claude_payload_messages = [{
                 "role": "system",
-                "content": build_system_prompt(card, source_text, memory, model="claude-sonnet-5-5"),
+                "content": build_system_prompt(card, source_text, memory, model="claude-sonnet-5-5", history=history),
             }] + history
             chosen_payload = payload_messages
 
