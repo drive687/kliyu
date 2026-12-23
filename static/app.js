@@ -2534,8 +2534,14 @@
     var interrupted = false;
     var interruptedUserMessageId = 0;
     var liveScheduled = false;
+    var liveStopped = false;
+    var liveTimer = 0;
+    var stopLiveAssistant = function () {
+      liveStopped = true;
+      if (liveTimer) { clearTimeout(liveTimer); liveTimer = 0; }
+    };
     var drawLiveAssistant = function () {
-      if (state.chat !== chat || !assistantContent) return;
+      if (liveStopped || state.chat !== chat || !assistantContent) return;
       var liveOld = thread.querySelector(".msg-live");
       var liveNew = messageEl({ role: "assistant", content: assistantContent }, chat.persona);
       liveNew.classList.add("msg-live");
@@ -2544,9 +2550,9 @@
       scrollBottom(scroller);
     };
     var scheduleLiveAssistant = function () {
-      if (liveScheduled) return;
+      if (liveStopped || liveScheduled) return;
       liveScheduled = true;
-      setTimeout(function () { liveScheduled = false; drawLiveAssistant(); }, 50);
+      liveTimer = setTimeout(function () { liveScheduled = false; liveTimer = 0; drawLiveAssistant(); }, 50);
     };
     var handleBlock = function (block) {
       var lines = block.split("\n");
@@ -2592,6 +2598,7 @@
           if (r.done) {
             buf += decoder.decode();
             if (buf.trim()) handleBlock(buf);
+            stopLiveAssistant();
             if (interrupted) {
               if (state.chat === chat) {
                 chat.messages.push({
@@ -2656,6 +2663,7 @@
       return pump();
     }).catch(function (err) {
       // 失败：把刚画的两条收回去，跟服务器对齐
+      stopLiveAssistant();
       failed = true;
       userEl.remove();
       if (ta && document.body.contains(ta)) {

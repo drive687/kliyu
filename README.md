@@ -81,6 +81,14 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.38 修复流式临时气泡在 done 后补画 → 同一条回复显示两遍
+
+- 用户截图：陆朝「昨晚没睡好?」连续出现两个气泡（第二个没有「本轮花费」，但有头像/名字）。
+- 对照 staging SQLite：只有一条 assistant 消息（id 165，content「昨晚没睡好？」）。所以是前端重复。
+- 根因：0.12.36 的 `scheduleLiveAssistant()` 用 50ms setTimeout；最后一片 delta 排的 timer 在 `rebuildThread()` 之后才触发。`drawLiveAssistant` 发现 `.msg-live` 已被 rebuild 清掉，就又 append 了一个带最终内容的 live 气泡 → 与正式气泡并存。
+- 修复：新增 `liveStopped` + `liveTimer`；`stopLiveAssistant()`（flag + clearTimeout）在 r.done 处理（rebuild 前）和 catch 开头调用；`drawLiveAssistant`/`scheduleLiveAssistant` 开头检查 liveStopped。临时气泡只在流式过程中出现，结束后永不补画。
+- 版本 BUILD 0.12.38-2026-12-23，static/app.js?v=0.12.38（staging）。
+
 ## 0.12.37 修复 interrupt 未消费请求体导致 keep-alive 下一请求 501
 
 - staging 用户报：千问 3.7 Plus 下连发后 toast「请求失败（501）」。
