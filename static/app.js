@@ -750,6 +750,7 @@
           fieldHTML({ id: "f-tagline", label: "一句话", value: card.tagline || "", placeholder: "用一句话介绍 TA" }) +
           '<div class="field">' +
             '<p class="field-label" id="type-label">类型</p>' +
+            '<p class="hint type-choice-note">是纯粹的陪伴还是极致的演绎。世上无后悔药，请慎重选择你与TA的路。</p>' +
             '<div class="type-options" role="radiogroup" aria-labelledby="type-label">' +
               option("companion", "陪伴型", typeDesc("companion")) +
               option("story", "剧情型", typeDesc("story")) +

@@ -81,6 +81,13 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.45 新建角色类型选择下加提醒文案
+
+- `renderReview` 的类型 field：`类型` label 下、两个 .type-option 上新增
+  `<p class="hint type-choice-note">是纯粹的陪伴还是极致的演绎。世上无后悔药，请慎重选择你与TA的路。</p>`
+  ＋ CSS `.field .hint.type-choice-note{margin:4px 0 10px;color:var(--ink-2);font-size:13px}`。
+- BUILD 0.12.45 / ?v=0.12.45；staging + prod。
+
 ## 0.12.44 文案更新：公告收短 + 三类 tab 介绍
 
 - 更新公告正文改为：「由于更换玩法调整，玩家自建的角色已清空，连同其聊天记录，请重新添卡。给你添麻烦了。」（tag 仍「更新」；前面「更新：」由 tag 承担，不重复写在正文）。

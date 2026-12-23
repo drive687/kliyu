@@ -3756,3 +3756,9 @@ body.chat-mode {
 .msg-u.msg-pending .msg-text {
   opacity: .72;
 }
+
+.field .hint.type-choice-note {
+  margin: 4px 0 10px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
