@@ -3,11 +3,12 @@
  * 页面 → 网络优先，失败回退缓存的 index
  * 静态资源 → 缓存优先、后台刷新；其他同源 GET 仍网络优先
  */
-const VERSION = "kliyu-v2";
+const VERSION = "kliyu-v3-square";
 const SHELL = [
   "/",
   "/index.html",
   "/static/styles.css",
+  "/static/square-v3.css",
   "/static/app.js",
   "/static/favicon.svg",
   "/static/icon-192.png",

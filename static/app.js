@@ -15,6 +15,7 @@
     personas: [],
     rosterTab: "companion",
     rosterGender: "",
+    rosterQuery: "",
     newSource: "",
     newDraft: null,
     newFilled: [],
@@ -180,16 +181,13 @@
     return "";
   }
 
-  var DEFAULT_AVATAR_SVG = '<svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">' +
-    '<circle cx="32" cy="21" r="11.5" fill="currentColor"/>' +
-    '<path d="M11 62c1.8-14.6 9.5-23.5 21-23.5S51.2 47.4 53 62" fill="currentColor"/>' +
-  "</svg>";
-
   function avatarHTML(name, image, extraClass) {
     var safe = safeImageURL(image);
     if (!safe) {
-      return '<span class="avatar avatar-default' + (extraClass ? " " + extraClass : "") +
-        '" aria-hidden="true">' + DEFAULT_AVATAR_SVG + "</span>";
+      var tone = toneClass(name);
+      return '<span class="avatar avatar-default ' + tone + (extraClass ? " " + extraClass : "") +
+        '" aria-hidden="true"><span class="avatar-letter">' +
+        esc(firstChar(name) || "?") + "</span></span>";
     }
     return '<span class="avatar has-img' + (extraClass ? " " + extraClass : "") +
       '" aria-hidden="true"><img src="' + esc(safe) + '" alt=""></span>';
@@ -213,24 +211,18 @@
   }
 
   var CHAT_THEMES = {
-    sage: { label: "墨绿", meBg: "#315c45", meDeep: "#244936", meInk: "#fffaf1", aiBg: "#e4ebdf", aiInk: "#23392c" },
-    clay: { label: "陶土", meBg: "#8a4b2b", meDeep: "#6b351d", meInk: "#fff8ed", aiBg: "#f4e7da", aiInk: "#482c1d" },
-    rose: { label: "樱粉", meBg: "#995264", meDeep: "#7a3b4e", meInk: "#fff7f6", aiBg: "#f6e7e9", aiInk: "#4b3035" },
-    ocean: { label: "海蓝", meBg: "#335b78", meDeep: "#25465f", meInk: "#f6fbff", aiBg: "#e3edf5", aiInk: "#263d50" },
-    plum: { label: "紫藤", meBg: "#5a4674", meDeep: "#46345e", meInk: "#fbf6ff", aiBg: "#ece4f3", aiInk: "#352b45" },
-    amber: { label: "琥珀", meBg: "#876126", meDeep: "#6a4817", meInk: "#fff9e8", aiBg: "#f4ead1", aiInk: "#4a3a1e" }
+    sage: { label: "雾绿", meBg: "#e5ece6", meDeep: "#dbe6dd", meInk: "#283137", aiBg: "#ffffff", aiInk: "#283137" },
+    clay: { label: "浅砂", meBg: "#f1e9e0", meDeep: "#e8ded3", meInk: "#283137", aiBg: "#ffffff", aiInk: "#283137" },
+    rose: { label: "灰粉", meBg: "#f1e6e9", meDeep: "#eadadd", meInk: "#283137", aiBg: "#ffffff", aiInk: "#283137" },
+    ocean: { label: "雾蓝", meBg: "#e4edf3", meDeep: "#d8e4ed", meInk: "#283137", aiBg: "#ffffff", aiInk: "#283137" },
+    plum: { label: "灰紫", meBg: "#ebe7f0", meDeep: "#e1dbe9", meInk: "#283137", aiBg: "#ffffff", aiInk: "#283137" },
+    amber: { label: "浅杏", meBg: "#f1eadc", meDeep: "#e8dfce", meInk: "#283137", aiBg: "#ffffff", aiInk: "#283137" }
   };
   var CHAT_THEME_ORDER = ["sage", "clay", "rose", "ocean", "plum", "amber"];
   var IMAGE_PRICES = { "1K": 43 };
 
   function autoThemeKey(persona) {
-    var s = String((persona && persona.name) || "") + "|" +
-      String(((persona && persona.card) || {}).type || "companion");
-    var h = 0;
-    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-    var keys = ((persona && persona.card && persona.card.type) === "story")
-      ? ["ocean", "plum", "clay"] : ["sage", "rose", "amber"];
-    return keys[h % keys.length];
+    return "ocean";
   }
 
   function chatThemeKey(persona) {
@@ -267,9 +259,30 @@
 
   var BRAND_SVG =
     '<svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">' +
-      '<circle class="mark-ink" cx="16" cy="20" r="11.5"/>' +
-      '<circle class="mark-accent" cx="24" cy="20" r="11.5"/>' +
+      '<rect class="mark-ink" x="4.5" y="5" width="23" height="23" rx="1"/>' +
+      '<rect class="mark-accent" x="12.5" y="12" width="23" height="23" rx="1"/>' +
+      '<path class="mark-overlap" d="M12.5 12h15v16h-15z"/>' +
     "</svg>";
+
+  var SQ_ICONS = {
+    search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    back: '<path d="m15 5-7 7 7 7"/>',
+    more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
+    book: '<path d="M12 5.5C9.7 4 6.7 3.7 3.5 4.5v14c3.2-.8 6.2-.5 8.5 1 2.3-1.5 5.3-1.8 8.5-1v-14c-3.2-.8-6.2-.5-8.5 1Zm0 0v14"/>',
+    image: '<rect x="3.5" y="3.5" width="17" height="16" rx="1.5"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m20 16-5-5L4 20"/>',
+    card: '<rect x="4" y="3" width="16" height="18" rx="1.5"/><circle cx="12" cy="9" r="2.5"/><path d="M7.5 18c1.2-2.5 7.8-2.5 9 0"/>',
+    chat: '<path d="M4 4.5h16v13H9l-5 3v-16Z"/><path d="M8 9h8m-8 4h5"/>',
+    compose: '<path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/>',
+    person: '<circle cx="12" cy="7.5" r="3.8"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19 12c0-.4 0-.8-.1-1.2l2-1.5-2-3.4-2.4 1c-.6-.5-1.3-.9-2-1.2L14 3h-4l-.5 2.7c-.7.3-1.4.7-2 1.2l-2.4-1-2 3.4 2 1.5c-.1.4-.1.8-.1 1.2s0 .8.1 1.2l-2 1.5 2 3.4 2.4-1c.6.5 1.3.9 2 1.2L10 21h4l.5-2.7c.7-.3 1.4-.7 2-1.2l2.4 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z"/>'
+  };
+
+  function sqIcon(name, cls) {
+    return '<svg class="sq-icon' + (cls ? " " + esc(cls) : "") +
+      '" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+      (SQ_ICONS[name] || "") + "</svg>";
+  }
 
   function brandHTML() {
     return '<a class="brand" href="#/" aria-label="跨领域 首页">' + BRAND_SVG + "<span>跨领域</span></a>";
@@ -394,104 +407,214 @@
     return typeDesc(tab);
   }
 
-  function rosterAreaHTML(personas) {
+  function convTimeText(ts) {
+    var d = new Date(Number(ts || 0) * 1000);
+    if (!ts || !isFinite(d.getTime())) return "";
+    var now = new Date();
+    var today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    var day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    var diff = Math.round((today - day) / 86400000);
+    if (diff <= 0) {
+      return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+    }
+    if (diff === 1) return "昨天";
+    if (diff > 1 && diff < 7) return "周" + ["日", "一", "二", "三", "四", "五", "六"][d.getDay()];
+    if (d.getFullYear() === now.getFullYear()) return (d.getMonth() + 1) + "月" + d.getDate() + "日";
+    return d.getFullYear() + "年" + (d.getMonth() + 1) + "月" + d.getDate() + "日";
+  }
+
+  function lastPersonaId() {
+    try { return Number(localStorage.getItem("ky_last_persona_id") || 0); }
+    catch (e) { return 0; }
+  }
+
+  function rememberPersonaId(pid) {
+    try { localStorage.setItem("ky_last_persona_id", String(pid)); }
+    catch (e) { /* storage is optional */ }
+  }
+
+  function sqListTitle(tab) {
+    if (tab === "story") return "你的剧情角色";
+    if (tab === "added") return "你的已加角色";
+    return "你的陪伴角色";
+  }
+
+  function conversationHTML(p, activeId) {
+    var selected = Number(activeId) === Number(p.id);
+    var preview = p.last_content || p.tagline || "开始一段对话";
+    var timeLabel = p.message_count ? convTimeText(p.updated_at) : "新";
+    return '<a class="conversation' + (selected ? " selected" : "") +
+      '" href="#/chat/' + p.id + '"' + (selected ? ' aria-current="page"' : "") +
+      ' title="' + esc(p.name + " · " + preview) + '">' +
+      avatarHTML(p.name, p.avatar, "conv-avatar") +
+      '<span class="conversation-copy">' +
+        '<span class="conversation-top">' +
+          '<span class="conversation-name">' + esc(p.name) + "</span>" +
+          '<span class="conversation-time">' + esc(timeLabel) + "</span>" +
+        "</span>" +
+        '<span class="conversation-preview">' + esc(preview) + "</span>" +
+      "</span>" +
+    "</a>";
+  }
+
+  function sidebarRosterHTML(personas, activeId) {
     var tab = state.rosterTab;
     if (tab !== "story" && tab !== "companion" && tab !== "added") tab = "companion";
     var tabs = ROSTER_TABS.map(function (t) {
       var n = rosterTabItems(personas, t.key).length;
-      return '<button type="button" class="roster-tab' + (tab === t.key ? " is-active" : "") +
-        '" role="tab" aria-selected="' + (tab === t.key ? "true" : "false") +
-        '" data-roster-tab="' + t.key + '">' + esc(t.label) +
-        '<span class="roster-tab-n">' + n + "</span></button>";
-    }).join("");
-    var genders = [
-      { key: "male", icon: "♂", label: "只看男性" },
-      { key: "female", icon: "♀", label: "只看女性" }
-    ];
-    var genderBtns = genders.map(function (g) {
-      var active = !state.rosterGender || state.rosterGender === g.key;
-      return '<button type="button" class="gender-btn' + (active ? " is-active" : "") +
-        '" data-roster-gender="' + g.key + '" aria-pressed="' +
-        (active ? "true" : "false") +
-        '" aria-label="' + g.label + '" title="' + g.label + '">' + g.icon + "</button>";
+      return '<button type="button" class="sq-tab" role="tab"' +
+        ' aria-selected="' + (tab === t.key ? "true" : "false") + '"' +
+        ' aria-controls="conversation-list" data-roster-tab="' + t.key + '"' +
+        ' id="roster-tab-' + t.key + '">' + esc(t.label) +
+        "<small>" + n + "</small></button>";
     }).join("");
     var items = rosterTabItems(personas, tab);
+    var query = String(state.rosterQuery || "").trim().toLowerCase();
     if (state.rosterGender) {
       items = items.filter(function (p) { return p.gender === state.rosterGender; });
     }
-    var body = items.length
-      ? '<div class="persona-grid">' + items.map(personaCardHTML).join("") + "</div>"
-      : '<div class="roster-empty"><span>' +
-        (tab === "added" ? "还没有已加的角色。" : "这个分类里还没有角色。") +
-        '</span><a class="text-link" href="#/new">去新建 →</a></div>';
-    return '<div class="roster-toolbar">' +
-        '<div class="roster-tabs" role="tablist" aria-label="角色分类">' + tabs + "</div>" +
-        '<div class="roster-genders" role="group" aria-label="按性别筛选">' + genderBtns + "</div>" +
+    if (query) {
+      items = items.filter(function (p) {
+        return [p.name, p.tagline, p.last_content].some(function (part) {
+          return String(part || "").toLowerCase().indexOf(query) >= 0;
+        });
+      });
+    }
+    var genderOptions = '<option value=""' + (!state.rosterGender ? " selected" : "") + '>全部</option>' +
+      '<option value="male"' + (state.rosterGender === "male" ? " selected" : "") + '>男</option>' +
+      '<option value="female"' + (state.rosterGender === "female" ? " selected" : "") + '>女</option>';
+    var list = items.length
+      ? items.map(function (p) { return conversationHTML(p, activeId); }).join("")
+      : '<div class="list-empty"><strong>' +
+          (query ? "没有找到相关角色" : (tab === "added" ? "还没有已加的角色" : "这个分类里还没有角色")) +
+          "</strong><p>" + (query ? "换个名字或关键词试试。" : "从你最想见的那个人开始。") +
+          '</p><a class="text-link" href="#/new">＋ 新建角色 →</a></div>';
+    return '<div class="sq-tabs" role="tablist" aria-label="角色分类">' + tabs + "</div>" +
+      '<div class="sq-list-head"><span id="sq-list-title">' + sqListTitle(tab) + "</span>" +
+        '<label class="sq-filter"><span class="sr-only">按性别筛选</span>' +
+        '<select id="roster-gender" aria-label="按性别筛选">' + genderOptions + "</select></label>" +
       "</div>" +
-      '<p class="type-desc roster-desc">' + esc(rosterDesc(tab)) + "</p>" + body;
+      '<div class="conversation-list" id="conversation-list" role="tabpanel" aria-labelledby="roster-tab-' + tab + '">' +
+        list +
+      "</div>";
+  }
+
+  function sqBrandHTML() {
+    return '<a class="brand sq-brand" href="#/" aria-label="跨领域 首页">' + BRAND_SVG +
+      '<span class="sq-brand-copy"><strong>跨领域</strong><small>在这里，慢慢靠近。</small></span></a>';
+  }
+
+  function sqMobileNavHTML() {
+    return '<nav class="sq-mobile-nav" aria-label="主要导航">' +
+      '<a class="is-active" href="#/">' + sqIcon("chat") + "聊天</a>" +
+      '<a href="#/new">' + sqIcon("compose") + "新建</a>" +
+      '<a href="#/me">' + sqIcon("person") + "我的</a>" +
+    "</nav>";
+  }
+
+  function sidebarHTML(activeId) {
+    var u = state.user || {};
+    var userAvatar = avatarHTML("我", u.avatar, "sq-me");
+    return '<aside class="sq-side" aria-label="角色与会话">' +
+      '<div class="side-brand-row">' + sqBrandHTML() +
+        '<a class="sq-new-mobile" href="#/new" aria-label="新建角色" title="新建角色">' + sqIcon("plus") + "</a>" +
+      "</div>" +
+      '<label class="sq-search">' + sqIcon("search") +
+        '<input id="roster-search" type="search" autocomplete="off" aria-label="搜索角色或聊天"' +
+          ' placeholder="搜索角色或聊天" value="' + esc(state.rosterQuery || "") + '">' +
+        "<kbd>⌘ K</kbd>" +
+      "</label>" +
+      '<div class="sq-roster" id="roster-area">' + sidebarRosterHTML(state.personas || [], activeId) + "</div>" +
+      '<div class="sq-side-bottom">' +
+        '<details class="sq-notices"><summary>公告与更新</summary>' +
+          '<div class="sq-notices-body">' + announcementHTML() + "</div>" +
+        "</details>" +
+        '<div class="sq-quick">' +
+          '<a href="#/new">' + sqIcon("plus") + "新建角色</a>" +
+          '<button type="button" data-side-tab="added">' + sqIcon("card") + "已加角色</button>" +
+        "</div>" +
+        '<div class="sq-user">' + userAvatar +
+          '<a class="sq-user-link" href="#/me"><strong>我的空间</strong><small>钱包 ' +
+            esc(money(u.balance_cents || 0)) + "</small></a>" +
+          '<a class="sq-gear" href="#/settings" aria-label="外观与设置" title="外观与设置">' + sqIcon("settings") + "</a>" +
+        "</div>" +
+      "</div>" +
+      sqMobileNavHTML() +
+    "</aside>";
+  }
+
+  function welcomeHTML() {
+    return '<main class="sq-main sq-welcome">' +
+      '<div class="sq-welcome-inner">' +
+        '<div class="sq-welcome-art" aria-hidden="true"><i></i><i></i></div>' +
+        '<p class="sq-welcome-kicker">从第一句话开始</p>' +
+        "<h1>把一个人，<br>放进方寸之间。</h1>" +
+        '<p class="sq-welcome-copy">上传一段设定，写下第一句话。TA 会有自己的口吻、脾气，和留在你这里的每一段对话。</p>' +
+        '<div class="sq-welcome-actions">' +
+          '<a class="btn btn-ink" href="#/new">＋ 新建角色</a>' +
+          '<a class="btn btn-ghost" href="#/install">装到桌面</a>' +
+        "</div>" +
+        '<p class="sq-welcome-foot">角色由 AI 扮演 · 对话只保存在你的账号里</p>' +
+      "</div>" +
+    "</main>";
+  }
+
+  function homeHTML(personas) {
+    return '<div class="sq-app is-home">' +
+      sidebarHTML(null) +
+      welcomeHTML() +
+    "</div>";
   }
 
   function renderRosterArea() {
     var area = document.getElementById("roster-area");
     if (!area) return;
-    area.innerHTML = rosterAreaHTML(state.personas || []);
+    var activeId = state.chat ? state.chat.personaId : null;
+    area.innerHTML = sidebarRosterHTML(state.personas || [], activeId);
   }
 
   function wireRosterArea() {
     var area = document.getElementById("roster-area");
-    if (!area) return;
-    area.addEventListener("click", function (ev) {
-      var tab = ev.target.closest ? ev.target.closest("[data-roster-tab]") : null;
-      if (tab) {
+    if (area) {
+      area.addEventListener("click", function (ev) {
+        var tab = ev.target.closest ? ev.target.closest("[data-roster-tab]") : null;
+        if (!tab) return;
         state.rosterTab = tab.getAttribute("data-roster-tab") || "companion";
         renderRosterArea();
-        return;
-      }
-      var gender = ev.target.closest ? ev.target.closest("[data-roster-gender]") : null;
-      if (gender) {
-        var v = gender.getAttribute("data-roster-gender");
-        state.rosterGender = state.rosterGender === v ? "" : v;
+        var fresh = document.querySelector('[data-roster-tab="' + state.rosterTab + '"]');
+        if (fresh) fresh.focus();
+      });
+      area.addEventListener("change", function (ev) {
+        if (!ev.target || ev.target.id !== "roster-gender") return;
+        state.rosterGender = ev.target.value || "";
         renderRosterArea();
-      }
-    });
-  }
-
-  function homeHTML(personas) {
-    var count = personas.length ? personas.length + " 位" : "";
-    return '<div class="page home">' +
-      topbarHTML() +
-      '<main class="home-main">' +
-        announcementHTML() +
-        '<section class="hero">' +
-          '<div class="hero-copy">' +
-            '<p class="eyebrow">把设定带进来</p>' +
-            "<h1>把你想的<br>那个人，<br><span class=\"h1-em\">带进来。</span></h1>" +
-            '<p class="lede">上传一段人设。TA 会有自己的口吻、脾气，和开口说的第一句话。</p>' +
-            '<div class="hero-actions">' +
-              '<a class="btn btn-ink" href="#/new">＋ 新建角色</a>' +
-              '<a class="btn btn-ghost" href="#/install">装到桌面</a>' +
-            "</div>" +
-          "</div>" +
-          '<div class="hero-art" aria-hidden="true">' +
-            '<div class="hero-art-inner">' +
-              vennSvg("hero-venn") +
-              '<p class="art-caption">两个世界，在这里重叠。</p>' +
-            "</div>" +
-          "</div>" +
-        "</section>" +
-        '<section class="roster" aria-labelledby="roster-title">' +
-          '<div class="section-head">' +
-            '<h2 id="roster-title">你的角色</h2>' +
-            '<span class="count">' + esc(count) + "</span>" +
-          "</div>" +
-          '<div id="roster-area">' + rosterAreaHTML(personas) + "</div>" +
-        "</section>" +
-      "</main>" +
-      '<footer class="foot">' +
-        "<span>跨领域 · 第一步原型</span>" +
-        '<span>角色由 AI 扮演 · 对话保存在你的账号里 · <a class="foot-link" href="#/privacy">隐私说明</a></span>' +
-      "</footer>" +
-    "</div>";
+        var select = document.getElementById("roster-gender");
+        if (select) select.focus();
+      });
+    }
+    var search = document.getElementById("roster-search");
+    if (search) {
+      search.addEventListener("input", function () {
+        state.rosterQuery = search.value || "";
+        renderRosterArea();
+      });
+      search.addEventListener("keydown", function (ev) {
+        if (ev.key !== "Escape") return;
+        search.value = "";
+        state.rosterQuery = "";
+        renderRosterArea();
+        search.blur();
+      });
+    }
+    var side = document.querySelector(".sq-side");
+    if (side) {
+      side.addEventListener("click", function (ev) {
+        var quick = ev.target.closest ? ev.target.closest("[data-side-tab]") : null;
+        if (!quick) return;
+        state.rosterTab = quick.getAttribute("data-side-tab") || "added";
+        renderRosterArea();
+      });
+    }
   }
 
   function renderHome() {
@@ -506,6 +629,18 @@
       if (seq !== state.renderSeq) return;
       state.personas = (data && data.items) || [];
       app.innerHTML = homeHTML(state.personas);
+      var isDesktop = window.matchMedia
+        ? window.matchMedia("(min-width: 761px)").matches
+        : window.innerWidth > 760;
+      if (isDesktop && state.personas.length) {
+        var preferred = state.personas.filter(function (p) {
+          return Number(p.id) === lastPersonaId();
+        })[0];
+        var picked = preferred || state.personas[0];
+        history.replaceState(null, "", "#/chat/" + picked.id);
+        route();
+        return;
+      }
       wireRosterArea();
     }).catch(function (err) {
       if (seq !== state.renderSeq) return;
@@ -901,9 +1036,10 @@
     var pageClass = "page chat-page" +
       (prefs.hide_own_avatar ? " hide-own-avatar" : "") +
       (prefs.hide_other_avatar ? " hide-other-avatar" : "");
-    return '<div class="' + pageClass + '">' +
+    return '<div class="sq-app is-chat">' + sidebarHTML(persona.id) +
+    '<div class="sq-main"><div class="' + pageClass + '">' +
       '<header class="chat-header"><div class="chat-header-inner">' +
-        '<a class="back" href="#/" aria-label="返回角色列表">←</a>' +
+        '<a class="back" href="#/" aria-label="返回角色列表">' + sqIcon("back") + "</a>" +
         '<button type="button" class="who" id="open-card" aria-label="查看角色卡">' +
           avatarHTML(persona.name, (persona.appearance || {}).avatar) +
           '<span class="who-text">' +
@@ -912,14 +1048,20 @@
             '<span class="who-typing" id="chat-typing" role="status" aria-live="polite" hidden>对方正在输入中</span>' +
           "</span>" +
         "</button>" +
-        '<button type="button" class="model-btn" id="model-btn" aria-label="切换聊天模型">' +
-          '<span class="model-btn-lead">模型</span>' +
-          '<span class="model-btn-name" id="model-btn-name">' + esc(modelLabel) + "</span>" +
-          '<span class="model-caret" aria-hidden="true">▾</span>' +
-        "</button>" +
-        '<button type="button" class="chat-more-btn" id="chat-more-btn" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">⋯</button>' +
+        '<div class="sq-header-actions">' +
+          '<a class="sq-header-link" href="#/memory/' + persona.id + '" aria-label="共同记录" title="共同记录">' +
+            sqIcon("book") + "<span>共同记录</span></a>" +
+          '<button type="button" class="model-btn" id="model-btn" aria-label="切换聊天模型">' +
+            '<span class="model-btn-lead">模型</span>' +
+            '<span class="model-btn-name" id="model-btn-name">' + esc(modelLabel) + "</span>" +
+            '<span class="model-caret" aria-hidden="true">▾</span>' +
+          "</button>" +
+          '<button type="button" class="chat-more-btn" id="chat-more-btn" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">' +
+            sqIcon("more") + "</button>" +
+        "</div>" +
       "</div>" +
       '<div class="chat-menu" id="chat-menu" role="menu" hidden>' +
+        '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="model">切换聊天模型</button>' +
         '<a class="chat-menu-item" role="menuitem" href="#/appearance/' + persona.id + '">更改外观</a>' +
         '<a class="chat-menu-item" role="menuitem" href="#/memory/' + persona.id + '">导入旧对话</a>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="image">生成插画 · 按张收费</button>' +
@@ -929,19 +1071,32 @@
       "</div>" +
       "</header>" +
       '<main class="chat-scroll" id="chat-scroll">' +
-        '<div class="chat-thread" id="chat-thread"></div>' +
+        '<div class="chat-thread" id="chat-thread" role="log" aria-live="polite" aria-label="对话消息"></div>' +
       "</main>" +
       '<div class="composer-dock">' +
         '<form class="composer" id="composer" autocomplete="off">' +
           '<label class="sr-only" for="chat-input">对 ' + name + " 说</label>" +
-          '<textarea id="chat-input" rows="1" maxlength="4000" placeholder="和 ' + name + ' 说点什么…"></textarea>' +
-          '<button class="send" id="send-btn" type="submit" aria-label="发送">' +
-            '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4M5 9l5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
-          "</button>" +
+          '<textarea id="chat-input" rows="1" maxlength="4000" placeholder="想说什么，都可以从这里开始。"></textarea>' +
+          '<div class="composer-bottom">' +
+            '<div class="composer-tools">' +
+              '<a class="composer-tool" href="#/memory/' + persona.id + '" aria-label="共同记录" title="共同记录">' +
+                sqIcon("book") + "</a>" +
+              '<button type="button" class="composer-tool" id="composer-image-btn" aria-label="生成插画" title="生成插画">' +
+                sqIcon("image") + "</button>" +
+              '<button type="button" class="composer-tool" id="composer-card-btn" aria-label="查看角色卡" title="查看角色卡">' +
+                sqIcon("card") + "</button>" +
+            "</div>" +
+            '<div class="send-area">' +
+              '<span class="keyboard-hint">Enter 发送 · Shift + Enter 换行</span>' +
+              '<button class="send" id="send-btn" type="submit" aria-label="发送">' +
+                '<span class="sq-send-label">发送</span>' +
+                '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4M5 9l5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+              "</button>" +
+            "</div>" +
+          "</div>" +
         "</form>" +
-        '<p class="composer-hint">Enter 发送 · Shift + Enter 换行 · 长按消息可编辑</p>' +
         '<p class="composer-queue" id="composer-queue" hidden></p>' +
-        '<p class="composer-charge">TA 发图：1K · 43 分/张 · 自动扣，失败退回</p>' +
+        '<p class="composer-note">AI 角色 · 回复由模型生成 · 角色发图 1K / 43 分每张</p>' +
       "</div>" +
       '<div class="multi-bar" id="multi-bar" hidden>' +
         '<span id="multi-count">已选 0 条</span>' +
@@ -958,7 +1113,7 @@
       '<dialog class="card-dialog edit-dialog" id="edit-dialog" aria-label="编辑消息"></dialog>' +
       '<dialog class="card-dialog export-dialog" id="export-dialog" aria-label="导出文件"></dialog>' +
       '<dialog class="card-dialog image-dialog" id="image-dialog" aria-label="生成插画"></dialog>' +
-    "</div>";
+    "</div></div></div>";
   }
 
   function messageEl(m, persona) {
@@ -1414,10 +1569,6 @@
     var thread = $("#chat-thread");
     if (!chat || !thread) return;
     thread.innerHTML = "";
-    var note = document.createElement("p");
-    note.className = "chat-note";
-    note.textContent = "你正在和 AI 扮演的「" + chat.persona.name + "」对话。TA 不是真人，回复由模型生成。";
-    thread.appendChild(note);
     var msgs = chat.messages || [];
     msgs.forEach(function (m) { thread.appendChild(messageEl(m, chat.persona)); });
     (chat.pendingSends || []).forEach(function (pendingText) {
@@ -1458,7 +1609,7 @@
     var page = $(".chat-page");
     var scroller = $("#chat-scroll");
     if (!chat || !page || !scroller) return;
-    var theme = CHAT_THEMES[chatThemeKey(chat.persona)] || CHAT_THEMES.sage;
+    var theme = CHAT_THEMES[chatThemeKey(chat.persona)] || CHAT_THEMES.ocean;
     page.style.setProperty("--bubble-me", theme.meBg);
     page.style.setProperty("--bubble-me-2", theme.meDeep);
     page.style.setProperty("--bubble-me-ink", theme.meInk);
@@ -1471,7 +1622,7 @@
     var app = chat.persona.appearance || {};
     if (app.background_image && safeImageURL(app.background_image)) {
       scroller.style.backgroundImage =
-        'linear-gradient(rgba(241,237,227,.79), rgba(241,237,227,.79)), url("' +
+        'linear-gradient(rgba(248,249,246,.88), rgba(248,249,246,.88)), url("' +
         app.background_image + '")';
       scroller.style.backgroundSize = "cover";
       scroller.style.backgroundPosition = "center";
@@ -1629,8 +1780,13 @@
     state.chat = { personaId: pid, persona: null, messages: [], streaming: false,
       selecting: false, selected: {}, pendingSends: [] };
     app.innerHTML = '<div class="loading">……</div>';
-    api("/api/personas/" + pid).then(function (data) {
+    var listReq = api("/api/personas").then(function (d) {
+      state.personas = (d && d.items) || state.personas || [];
+      return state.personas;
+    }).catch(function () { return state.personas || []; });
+    Promise.all([api("/api/personas/" + pid), listReq]).then(function (results) {
       if (seq !== state.renderSeq) return;
+      var data = results[0];
       state.chat = {
         personaId: pid,
         persona: data.persona,
@@ -1640,8 +1796,17 @@
         selected: {},
         pendingSends: []
       };
+      var activeItem = state.personas.filter(function (p) { return Number(p.id) === Number(pid); })[0];
+      var activeVisible = activeItem && rosterTabItems(state.personas, state.rosterTab).some(function (p) {
+        return Number(p.id) === Number(pid);
+      });
+      if (activeItem && !activeVisible) {
+        state.rosterTab = activeItem.type === "story" ? "story" : "companion";
+      }
+      rememberPersonaId(pid);
       app.innerHTML = chatShellHTML(data.persona);
       rebuildThread();
+      wireRosterArea();
       wireChat();
       scrollBottom($("#chat-scroll"));
       loadModels().then(updateModelButton).catch(function () {});
@@ -2299,6 +2464,10 @@
     });
     $("#open-card").addEventListener("click", openCardDialog);
     $("#model-btn").addEventListener("click", openModelDialog);
+    var composerImage = $("#composer-image-btn");
+    if (composerImage) composerImage.addEventListener("click", openImageDialog);
+    var composerCard = $("#composer-card-btn");
+    if (composerCard) composerCard.addEventListener("click", openCardDialog);
 
     var thread = $("#chat-thread");
     if (thread) {
@@ -2370,6 +2539,7 @@
         closeChatMenu();
         if (item.tagName === "A") return;
         var action = item.getAttribute("data-chat-menu");
+        if (action === "model") openModelDialog();
         if (action === "image") openImageDialog();
         if (action === "card") openCardDialog();
         else if (action === "select") startSelection();
@@ -2803,7 +2973,7 @@
         state.user = data.user;
         state.verifyMailSent = isReg ? !!data.mail_sent : null;
         showToast(isReg ? "账号建好了。" : "欢迎回来。");
-        location.hash = data.user.verified ? "#/" : "#/verify";
+        location.replace(data.user.verified ? "#/" : "#/verify");
       }).catch(function (err) {
         showToast(err.message || "没成功，再试一次。", 4600);
         btn.disabled = false;
@@ -3583,7 +3753,7 @@
   function renderVerify(token) {
     ++state.renderSeq;
     state.chat = null;
-    if (state.user && state.user.verified) { location.hash = "#/"; return; }
+    if (state.user && state.user.verified) { location.replace("#/"); return; }
     if (token) {
       app.innerHTML = '<div class="loading">正在验证邮箱……</div>';
       api("/api/verify", {
@@ -3595,7 +3765,7 @@
         if (data.bonus_cents) bits.push(money(data.bonus_cents) + " 余额");
         if (data.seeded) bits.push(data.seeded + " 个示例角色");
         showToast(bits.length ? "邮箱验证成功，已到账：" + bits.join(" + ") + "。" : "邮箱验证成功。", 5200);
-        location.hash = "#/";
+        location.replace("#/");
       }).catch(function (err) {
         app.innerHTML = '<div class="page auth-page">' + topbarHTML() +
           '<main class="auth-main"><section class="auth-card">' +
@@ -3607,7 +3777,7 @@
       });
       return;
     }
-    if (!state.user) { location.hash = "#/login"; return; }
+    if (!state.user) { location.replace("#/login"); return; }
     var mailNote = state.verifyMailSent === false
       ? '<p class="auth-warn">刚才的验证邮件没发出去。可以点下面重新发送。</p>'
       : (state.verifyMailSent === true ? '<p class="muted small">验证邮件已发出，去收件箱看看，也看一下垃圾箱。</p>' : "");
@@ -3646,7 +3816,7 @@
         if (d && d.user && d.user.verified) {
           state.user = d.user;
           showToast("邮箱验证成功了，欢迎回来。", 4200);
-          location.hash = "#/";
+          location.replace("#/");
           return true;
         }
         return false;
@@ -3758,8 +3928,11 @@
     closeMessagePopover();
     closeChatMenu();
     var inChat = /^#\/chat\/\d+$/.test(hash);
+    var shellMode = inChat || hash === "#/" || hash === "#";
     document.documentElement.classList.toggle("chat-mode", inChat);
     document.body.classList.toggle("chat-mode", inChat);
+    document.documentElement.classList.toggle("sq-shell-mode", shellMode);
+    document.body.classList.toggle("sq-shell-mode", shellMode);
     if (inChat) window.scrollTo(0, 0);
     if (state.installPrompt) showInstallChip();
     if (hash === "#/verify") { renderVerify(parsed.query.token || ""); return; }
@@ -3769,15 +3942,15 @@
     if (hash === "#/privacy") { renderPrivacy(); return; }
     if (hash === "#/login" || hash === "#/login/register") {
       if (state.user) {
-        if (!state.user.verified) { location.hash = "#/verify"; return; }
-        location.hash = "#/";
+        if (!state.user.verified) { location.replace("#/verify"); return; }
+        location.replace("#/");
         return;
       }
       renderLogin(hash === "#/login/register" ? "register" : "login");
       return;
     }
-    if (!state.user) { location.hash = "#/login"; return; }
-    if (!state.user.verified) { location.hash = "#/verify"; return; }
+    if (!state.user) { location.replace("#/login"); return; }
+    if (!state.user.verified) { location.replace("#/verify"); return; }
     if (hash === "#/" || hash === "#") { renderHome(); return; }
     if (hash === "#/new") { renderNew(); return; }
     if (hash === "#/recharge") { renderRecharge(); return; }
@@ -3790,7 +3963,7 @@
     if (m) { renderChat(Number(m[1])); return; }
     var mm = hash.match(/^#\/memory\/(\d+)$/);
     if (mm) { renderMemory(Number(mm[1])); return; }
-    location.hash = "#/";
+    location.replace("#/");
   }
 
   function boot() {
@@ -3893,6 +4066,14 @@
       });
     }
     window.addEventListener("hashchange", route);
+    document.addEventListener("keydown", function (ev) {
+      if (!(ev.metaKey || ev.ctrlKey) || String(ev.key || "").toLowerCase() !== "k") return;
+      var search = document.getElementById("roster-search");
+      if (!search) return;
+      ev.preventDefault();
+      search.focus();
+      if (search.select) search.select();
+    });
     api("/api/me").then(function (d) {
       state.user = (d && d.user) || null;
     }).catch(function () {
