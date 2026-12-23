@@ -81,6 +81,12 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.43 备胎 deepseek-flash 也重试一次
+
+- 0.12.42 只重试了主模型；用坏模型名模拟主失败时发现 deepseek-flash 也能空回（「deepseek-flash 没有返回内容」→ 502）。直连复测它平时正常（含 reasoning_content 290字 + 正文），属偶发。
+- 改：模型链改为 `[primary, primary, backup, backup]`；每个模型：第一次失败等 0.4s 再试同模型一次，仍失败才走下一个。chat_fallback.log 会记所有 try。
+- BUILD 0.12.43 / ?v=0.12.43，仅 staging。
+
 ## 0.12.42 上游没接上：主模型重试一次 + 首次落盘失败日志
 
 - 用户反馈「有时候上游的模型会没接上」。staging 查证：persona 50 msg 223 的 model 是 deepseek-flash（12:12:22），说明那次 Claude 在开流前失败，自动切了备胎；但 `last_error` 没写任何日志，无法知道失败原因。

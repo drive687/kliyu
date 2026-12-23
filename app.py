@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.42-2026-12-23"
+BUILD = "0.12.43-2026-12-23"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -3983,12 +3983,15 @@ class Handler(BaseHTTPRequestHandler):
             first_piece = ""
             usage_box: Dict[str, int] = {}
             chat_tries: List[Dict[str, str]] = []
-            model_chain = chain_for(chat_primary)
-            # 主模型没接上先重试一次（等 0.4s），再换备胎：多数是上游瞬时抖动。
-            if model_chain:
-                model_chain = [model_chain[0]] + model_chain
+            base_chain = chain_for(chat_primary)
+            # 每个模型没接上都先重试一次（同一模型连试两次，等 0.4s），再换下一个：
+            # 实测上游 Claude / DeepSeek 都会偶发空回，不要一抽就换人或 502。
+            model_chain = []
+            for _m in base_chain:
+                model_chain.append(_m)
+                model_chain.append(_m)
             for attempt_i, model in enumerate(model_chain):
-                if attempt_i == 1 and chat_tries:
+                if attempt_i > 0 and chat_tries and model == model_chain[attempt_i - 1]:
                     time.sleep(0.4)
                 model_payload = claude_payload_messages if is_claude_model(model) else payload_messages
                 try:
