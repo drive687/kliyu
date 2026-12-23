@@ -1422,7 +1422,12 @@
     thread.appendChild(note);
     var msgs = chat.messages || [];
     msgs.forEach(function (m) { thread.appendChild(messageEl(m, chat.persona)); });
-    if (!msgs.length) {
+    (chat.pendingSends || []).forEach(function (pendingText) {
+      var pendingEl = messageEl({ role: "user", content: pendingText }, chat.persona);
+      pendingEl.classList.add("msg-pending");
+      thread.appendChild(pendingEl);
+    });
+    if (!msgs.length && !(chat.pendingSends || []).length) {
       var empty = document.createElement("p");
       empty.className = "chat-empty";
       empty.textContent = "还没开口。跟 TA 说第一句话吧。";
@@ -2417,10 +2422,16 @@
     if (chat.flushTimer) { clearTimeout(chat.flushTimer); chat.flushTimer = 0; }
     var batch = chat.pendingSends.splice(0);
     renderQueueHint(chat);
+    var threadNow = $("#chat-thread");
+    if (threadNow) {
+      var pend = threadNow.querySelectorAll(".msg-pending");
+      for (var pi = 0; pi < pend.length; pi++) pend[pi].remove();
+    }
     var joined = batch.join("\n\n");
     if (joined.length > 4000) {
       chat.pendingSends = batch.concat(chat.pendingSends || []);
       renderQueueHint(chat);
+      rebuildThread();
       showToast("一次连发太长了（合计超过 4000 字），删掉一点再发。", 3600);
       return;
     }
@@ -2442,7 +2453,20 @@
     ta.value = "";
     autoGrow(ta);
     renderQueueHint(chat);
-    if (!chat.streaming) {
+    if (chat.streaming) {
+      // 不等上一条回完：这条消息的气泡立刻上屏，回复流照常。
+      var threadNow = $("#chat-thread");
+      var scrollerNow = $("#chat-scroll");
+      if (threadNow) {
+        var pendingEl = messageEl({ role: "user", content: text }, chat.persona);
+        pendingEl.classList.add("msg-pending");
+        threadNow.appendChild(pendingEl);
+        if (scrollerNow) scrollBottom(scrollerNow);
+      }
+    } else {
+      rebuildThread();
+      var scrollerNow2 = $("#chat-scroll");
+      if (scrollerNow2) scrollBottom(scrollerNow2);
       if (chat.flushTimer) clearTimeout(chat.flushTimer);
       chat.flushTimer = setTimeout(function () { chat.flushTimer = 0; flushOutgoing(chat); }, 650);
     }

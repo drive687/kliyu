@@ -3750,3 +3750,9 @@ body.chat-mode {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+
+/* 0.12.35：用户连发后立刻上屏的待送达气泡 */
+.msg-u.msg-pending .msg-text {
+  opacity: .72;
+}
