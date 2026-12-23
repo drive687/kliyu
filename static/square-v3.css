@@ -332,9 +332,51 @@ body.sq-shell-mode {
 }
 
 .install-chip {
+  display: flex;
+  align-items: stretch;
+  padding: 0;
+  overflow: hidden;
   border-color: var(--ink);
   border-radius: var(--sq-radius);
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 12px;
+  line-height: 1.4;
   box-shadow: 0 8px 24px rgba(20, 20, 15, 0.16);
+}
+
+.install-chip-action,
+.install-chip-close {
+  display: inline-flex;
+  align-items: center;
+  min-height: 42px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.install-chip-action {
+  padding: 0 14px 0 16px;
+  white-space: nowrap;
+}
+
+.install-chip-action:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.install-chip-close {
+  justify-content: center;
+  width: 40px;
+  padding: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.2);
+  font-size: 20px;
+  line-height: 1;
+}
+
+.install-chip-close:hover {
+  background: rgba(255, 255, 255, 0.1);
 }
 
 .toast {
@@ -2094,6 +2136,25 @@ body.sq-shell-mode {
     bottom: calc(96px + env(safe-area-inset-bottom));
     text-align: center;
     width: max-content;
+  }
+
+  .install-chip {
+    max-width: calc(100vw - 24px);
+  }
+
+  .install-chip-action {
+    min-height: 44px;
+    padding: 0 13px 0 15px;
+  }
+
+  .install-chip-close {
+    width: 44px;
+    min-height: 44px;
+    font-size: 21px;
+  }
+
+  .install-chip.install-chip-with-nav {
+    bottom: calc(86px + env(safe-area-inset-bottom));
   }
 }
 

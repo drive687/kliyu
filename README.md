@@ -81,6 +81,17 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.48 手机端安装提示可以关闭了
+
+`beforeinstallprompt` 触发的底部「安装到桌面」原来是整块按钮，没有关闭入口，而且每次路由变化都会重新出现（20 秒定时移除只是暂时的）。现在：
+
+- 改成 `div#install-chip` 容器：左侧 `button.install-chip-action` 仍触发浏览器安装，右侧新增 `button.install-chip-close`（`aria-label="关闭安装提示"`，手机触摸区 44×44）。
+- 点 × 后把 `ky_install_chip_dismissed_v1=1` 写入 localStorage 并移除浮层；`showInstallChip()` 会先检查这个标记，刷新或切页后不再弹。`#/install` 页的一键安装不受影响。
+- 首页（有底部导航）的浮层定位到 `bottom: calc(86px + env(safe-area-inset-bottom))`，不再压住「聊天 / 新建 / 我的」；登录/验证页等没有底部导航的页面仍在安全区底部。外框、关闭区都沿用方角样式。
+- BUILD 0.12.48 / ?v=0.12.48；SW VERSION `kliyu-v5-install-close`。
+
+验证：模拟 `beforeinstallprompt`，手机 390×844 下关闭区可点、关闭后重载不再出现、安装 action 仍调用 `prompt()`，无 console/page error。预览 `_test/screens/mobile-install-prompt.png`。
+
 ## 0.12.47 聊天切换加速：缓存、预热、保留侧栏
 
 线上实测：服务器本地 `/api/personas/71` 仅需 4ms，但跨境链路单次 TTFB 约 1.0–1.3 秒；改版后的桌面每次切换还会重复请求 `/api/personas`，并且整页替换成 loading，造成明显闪空。0.12.47 做三件事：

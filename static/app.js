@@ -3505,19 +3505,38 @@
       window.navigator.standalone === true;
   }
 
+  var INSTALL_CHIP_KEY = "ky_install_chip_dismissed_v1";
+
+  function installChipDismissed() {
+    try { return localStorage.getItem(INSTALL_CHIP_KEY) === "1"; }
+    catch (e) { return false; }
+  }
+
+  function dismissInstallChip() {
+    try { localStorage.setItem(INSTALL_CHIP_KEY, "1"); }
+    catch (e) {}
+    var chip = document.getElementById("install-chip");
+    if (chip) chip.remove();
+  }
+
   function showInstallChip() {
-    if (isStandalone() || !state.installPrompt || document.getElementById("install-chip")) return;
+    if (isStandalone() || !state.installPrompt || installChipDismissed() ||
+        document.getElementById("install-chip")) return;
     var p = parseHash(location.hash || "#/").path;
     if (["#/", "#/login", "#/login/register", "#/verify", "#/install"].indexOf(p) < 0) return;
-    var b = document.createElement("button");
-    b.type = "button";
-    b.id = "install-chip";
-    b.className = "install-chip";
-    b.textContent = "安装「跨领域」到桌面";
-    b.addEventListener("click", function () {
+    var box = document.createElement("div");
+    box.id = "install-chip";
+    box.className = "install-chip" + (p === "#/" ? " install-chip-with-nav" : "");
+    box.setAttribute("role", "region");
+    box.setAttribute("aria-label", "安装到桌面提示");
+    var action = document.createElement("button");
+    action.type = "button";
+    action.className = "install-chip-action";
+    action.textContent = "安装「跨领域」到桌面";
+    action.addEventListener("click", function () {
       var ev = state.installPrompt;
       state.installPrompt = null;
-      if (b.parentNode) b.remove();
+      if (box.parentNode) box.remove();
       if (!ev) { location.hash = "#/install"; return; }
       try { ev.prompt(); } catch (e) {}
       if (ev.userChoice && ev.userChoice.then) {
@@ -3526,8 +3545,17 @@
         }).catch(function () {});
       }
     });
-    document.body.appendChild(b);
-    setTimeout(function () { if (b.parentNode) b.remove(); }, 20000);
+    var close = document.createElement("button");
+    close.type = "button";
+    close.className = "install-chip-close";
+    close.setAttribute("aria-label", "关闭安装提示");
+    close.title = "关闭安装提示";
+    close.textContent = "×";
+    close.addEventListener("click", dismissInstallChip);
+    box.appendChild(action);
+    box.appendChild(close);
+    document.body.appendChild(box);
+    setTimeout(function () { if (box.parentNode) box.remove(); }, 20000);
   }
 
   function renderInstall() {
