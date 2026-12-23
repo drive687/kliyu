@@ -297,6 +297,13 @@
       '<span class="notice-tag">公告</span>' +
       "<p>欢迎来到跨领域，带ta来到你的身边。制作不易，多多包涵。如有问题可通过" +
         '<a class="notice-link" href="/static/wxqr.png" target="_blank" rel="noopener" data-wecom-open>企业微信</a>联系我，只要不找茬都会尽量做好。</p>' +
+    "</section>" +
+    '<section class="site-notice" role="note" aria-label="12·23 更新公告">' +
+      '<span class="notice-tag">更新</span>' +
+      "<p><b>12·23 角色类型与示例角色调整：</b>剧情型 = 有场景、有剧情、有动作互动的演绎；" +
+        "陪伴型 = 古法聊天，只聊天、不演剧情，但仍然有人设。示例角色调整为 10 个：" +
+        "剧情型 6 个（4 男 2 女），陪伴型 4 个（2 男 2 女）。" +
+        "<b>玩家自建的角色已清空，连同其聊天记录，请重新添卡。</b>给你添麻烦了。</p>" +
     "</section>";
   }
 
@@ -2595,7 +2602,7 @@
           '<p class="eyebrow">' + (isReg ? "第一次来" : "欢迎回来") + "</p>" +
           "<h1>" + (isReg ? "先给自己留个位置。" : "回到你的角色身边。") + "</h1>" +
           '<p class="lede">跨领域现在需要账号。邮箱是登录名，验证邮件会发到它，也是找回密码的地方。' +
-            "新用户验证邮箱后送 ¥1.88 余额和 12 个示例角色。</p>" +
+            "新用户验证邮箱后送 ¥1.88 余额和 10 个示例角色。</p>" +
           '<form id="auth-form" class="auth-form" novalidate>' +
             '<div class="field"><label for="auth-email">邮箱</label>' +
               '<input id="auth-email" type="email" autocomplete="email" placeholder="name@example.com" maxlength="200"></div>' +
@@ -3456,7 +3463,7 @@
         '<p class="eyebrow">还差一步</p>' +
         "<h1>去邮箱里点一下那条链接。</h1>" +
         '<p class="lede">验证邮件发到了 <strong>' + esc(state.user.email) + "</strong>，48 小时内有效。" +
-          "验证后会送你 ¥1.88 余额和 12 个示例角色。</p>" +
+          "验证后会送你 ¥1.88 余额和 10 个示例角色。</p>" +
         mailNote +
         '<p class="muted small">如果已经在手机或另一个浏览器点过邮件里的链接，这个页面几秒内会自动跳到角色列表；也可以点下面手动刷新。</p>' +
         '<button type="button" class="btn btn-ghost auth-submit" id="verify-check" style="margin-top:10px">我已点过验证，刷新状态</button>' +

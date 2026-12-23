@@ -81,6 +81,17 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.33 示例角色重排（10张）+ 清空玩家自建卡 + 公告（仅 staging 验证，未发 prod）
+
+- **示例只留 10 张**：剧情型 6 张（4男2女）＝陆见川、虞清和、谢燃、贺砚书、唐未、沈其微；陪伴型 4 张（2男2女）＝林晚、周叙、宋弥、陆朝。
+  - 裁掉 4 张剧情示例：余声、祝眠、迟野、林知野 → 移到 `samples/retired/`。
+  - 新写 2 张陪伴型样板：宋弥（女，27，宠物医院夜班医生，嘴毒心软）、陆朝（男，27，面包店老板，话密不油）→ `samples/gemini-13-companion_ancient_vet.json` / `gemini-14-companion_ancient_baker.json`。都是无 scenario、无动作演绎的纯聊天卡。
+  - 示例角色文案 12→10（app.py ×2、static/app.js ×2）。
+- **staging 数据迁移** `ky_reset_roster_01233.py`：删除所有 is_sample=0 玩家自建 persona 及其 messages/memories/generated_images；删除已裁掉的 4 张示例（含 greeting）；给 2 个已验证账号补齐 10 张 example（补 4 张）；结果每账号 10 张（剧情 6 = 4M2F，陪伴 4 = 2M2F）。
+- **公告**：`announcementHTML()` 新增第二个 site-notice（tag：更新）说明类型调整、示例 10 张、**玩家自建角色连同聊天记录已清空，请重新添卡**。首页与登录/注册页都会显示。
+- **未发 prod**：本轮只 `deploy.sh staging`，BUILD 0.12.33 仅在 staging。正式站仍是 0.12.32，未被迁移脚本触碰。
+- 备份：`/opt/kliyu-staging/data/kuayulingyu.db.pre-0.12.33-roster-reset.db`
+
 ## 0.12.32 类型翻新：剧情型 / 陪伴型·古法聊天
 
 **新定义（2026-12-23 起）**

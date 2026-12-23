@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.32-2026-12-23"
+BUILD = "0.12.33-2026-12-23"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -2904,7 +2904,7 @@ class Handler(BaseHTTPRequestHandler):
         body_text = (
             "你好，\n\n欢迎来到跨领域。\n\n"
             "点下面的链接验证邮箱（48 小时内有效）：\n%s\n\n"
-            "验证完成后会送你 ¥1.88 余额和 12 个示例角色。\n"
+            "验证完成后会送你 ¥1.88 余额和 10 个示例角色。\n"
             "如果不是你注册的，忽略这封邮件即可。\n" % link
         )
         mailed = send_mail(email, "【跨领域】请验证你的邮箱", body_text)
@@ -2986,7 +2986,7 @@ class Handler(BaseHTTPRequestHandler):
             link = "%s/#/verify?token=%s" % (SITE_URL.rstrip("/"), token)
             body_text = (
                 "你好，\n\n这是重新发送的邮箱验证链接（48 小时内有效）：\n%s\n\n"
-                "验证完成后会送你 ¥1.88 余额和 12 个示例角色。\n" % link
+                "验证完成后会送你 ¥1.88 余额和 10 个示例角色。\n" % link
             )
             mailed = send_mail(email, "【跨领域】请验证你的邮箱", body_text)
         return self.send_json(200, {"ok": True, "mail_sent": mailed})
