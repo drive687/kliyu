@@ -24,6 +24,11 @@
     models: null,
     modelsPromise: null,
     chat: null,
+    chatCache: {},
+    chatPrefetching: {},
+    chatCacheEpoch: 0,
+    chatWarmTimer: 0,
+    chatWarmRunning: false,
     user: null,
     verifyMailSent: null,
     installPrompt: null,
@@ -591,6 +596,14 @@
         var select = document.getElementById("roster-gender");
         if (select) select.focus();
       });
+      var prefetchFrom = function (ev) {
+        var link = ev.target.closest ? ev.target.closest(".conversation") : null;
+        if (!link) return;
+        var hit = /^#\/chat\/(\d+)$/.exec(link.getAttribute("href") || "");
+        if (hit) prefetchChatDetail(Number(hit[1]));
+      };
+      area.addEventListener("pointerover", prefetchFrom);
+      area.addEventListener("focusin", prefetchFrom);
     }
     var search = document.getElementById("roster-search");
     if (search) {
@@ -642,6 +655,7 @@
         return;
       }
       wireRosterArea();
+      scheduleChatWarm(null);
     }).catch(function (err) {
       if (seq !== state.renderSeq) return;
       app.innerHTML = errorPageHTML(err.message);
@@ -1775,41 +1789,161 @@
     showToast("已导出 " + list.length + " 条。");
   }
 
+  var CHAT_CACHE_TTL = 5 * 60 * 1000;
+  var CHAT_PREFETCH_LIMIT = 12;
+
+  function chatCacheEntry(pid) {
+    var entry = state.chatCache[String(pid)];
+    if (!entry || Date.now() - entry.at > CHAT_CACHE_TTL) return null;
+    return entry;
+  }
+
+  function resetChatCache() {
+    state.chatCacheEpoch += 1;
+    state.chatCache = {};
+    state.chatPrefetching = {};
+    if (state.chatWarmTimer) {
+      clearTimeout(state.chatWarmTimer);
+      state.chatWarmTimer = 0;
+    }
+    state.chatWarmRunning = false;
+  }
+
+  function rememberActiveChat() {
+    var chat = state.chat;
+    if (!chat || !chat.persona || !chat.personaId) return;
+    state.chatCache[String(chat.personaId)] = {
+      persona: chat.persona,
+      messages: (chat.messages || []).slice(),
+      at: Date.now()
+    };
+  }
+
+  function ensureRosterTabFor(pid) {
+    var item = (state.personas || []).filter(function (p) {
+      return Number(p.id) === Number(pid);
+    })[0];
+    if (!item) return;
+    var visible = rosterTabItems(state.personas, state.rosterTab).some(function (p) {
+      return Number(p.id) === Number(pid);
+    });
+    if (!visible) state.rosterTab = item.type === "story" ? "story" : "companion";
+  }
+
+  function fetchChatDetail(pid) {
+    var key = String(pid);
+    var epoch = state.chatCacheEpoch;
+    if (state.chatPrefetching[key]) return state.chatPrefetching[key];
+    var req = api("/api/personas/" + pid).then(function (data) {
+      if (epoch === state.chatCacheEpoch) {
+        delete state.chatPrefetching[key];
+        state.chatCache[key] = {
+          persona: data.persona,
+          messages: data.messages || [],
+          at: Date.now()
+        };
+      }
+      return data;
+    }, function (err) {
+      if (epoch === state.chatCacheEpoch) delete state.chatPrefetching[key];
+      throw err;
+    });
+    state.chatPrefetching[key] = req;
+    return req;
+  }
+
+  function prefetchChatDetail(pid) {
+    var key = String(pid);
+    if (state.chat && Number(state.chat.personaId) === Number(pid)) return;
+    if (chatCacheEntry(pid) || state.chatPrefetching[key]) return;
+    fetchChatDetail(pid).catch(function () {});
+  }
+
+  function warmChatCache(activePid) {
+    if (state.chatWarmRunning) return;
+    var conn = navigator.connection || {};
+    if (conn.saveData || /(^|-)2g$/.test(conn.effectiveType || "")) return;
+    var ids = (state.personas || []).filter(function (p) {
+      return Number(p.id) !== Number(activePid) && !chatCacheEntry(p.id);
+    }).slice(0, CHAT_PREFETCH_LIMIT).map(function (p) { return p.id; });
+    if (!ids.length) return;
+    var queue = ids.slice();
+    var workers = 0;
+    state.chatWarmRunning = true;
+    function next() {
+      while (workers < 6 && queue.length) {
+        var id = queue.shift();
+        if (chatCacheEntry(id) || state.chatPrefetching[String(id)]) continue;
+        workers++;
+        fetchChatDetail(id).catch(function () {}).then(function () {
+          workers--;
+          next();
+        });
+      }
+      if (!workers && !queue.length) state.chatWarmRunning = false;
+    }
+    next();
+  }
+
+  function scheduleChatWarm(activePid) {
+    if (state.chatWarmTimer) clearTimeout(state.chatWarmTimer);
+    state.chatWarmTimer = setTimeout(function () {
+      state.chatWarmTimer = 0;
+      warmChatCache(activePid);
+    }, 350);
+  }
+
+  function paintChat(pid, data, seq, listScroll) {
+    if (seq !== state.renderSeq) return;
+    state.chat = {
+      personaId: pid,
+      persona: data.persona,
+      messages: data.messages || [],
+      streaming: false,
+      selecting: false,
+      selected: {},
+      pendingSends: []
+    };
+    ensureRosterTabFor(pid);
+    rememberPersonaId(pid);
+    app.innerHTML = chatShellHTML(data.persona);
+    rebuildThread();
+    wireRosterArea();
+    wireChat();
+    var list = document.getElementById("conversation-list");
+    if (list) list.scrollTop = listScroll || 0;
+    scrollBottom($("#chat-scroll"));
+    loadModels().then(updateModelButton).catch(function () {});
+    scheduleChatWarm(pid);
+  }
+
   function renderChat(pid) {
     var seq = ++state.renderSeq;
+    var list = document.getElementById("conversation-list");
+    var listScroll = list ? list.scrollTop : 0;
+    var cached = chatCacheEntry(pid);
+    if (cached) {
+      paintChat(pid, { persona: cached.persona, messages: cached.messages }, seq, listScroll);
+      return;
+    }
     state.chat = { personaId: pid, persona: null, messages: [], streaming: false,
       selecting: false, selected: {}, pendingSends: [] };
-    app.innerHTML = '<div class="loading">……</div>';
-    var listReq = api("/api/personas").then(function (d) {
-      state.personas = (d && d.items) || state.personas || [];
-      return state.personas;
-    }).catch(function () { return state.personas || []; });
-    Promise.all([api("/api/personas/" + pid), listReq]).then(function (results) {
-      if (seq !== state.renderSeq) return;
-      var data = results[0];
-      state.chat = {
-        personaId: pid,
-        persona: data.persona,
-        messages: data.messages || [],
-        streaming: false,
-        selecting: false,
-        selected: {},
-        pendingSends: []
-      };
-      var activeItem = state.personas.filter(function (p) { return Number(p.id) === Number(pid); })[0];
-      var activeVisible = activeItem && rosterTabItems(state.personas, state.rosterTab).some(function (p) {
-        return Number(p.id) === Number(pid);
-      });
-      if (activeItem && !activeVisible) {
-        state.rosterTab = activeItem.type === "story" ? "story" : "companion";
-      }
-      rememberPersonaId(pid);
-      app.innerHTML = chatShellHTML(data.persona);
-      rebuildThread();
+    ensureRosterTabFor(pid);
+    var hasList = (state.personas || []).length > 0;
+    if (hasList) {
+      app.innerHTML = '<div class="sq-app is-chat">' + sidebarHTML(pid) +
+        '<div class="sq-main"><div class="loading sq-main-loading">正在打开对话……</div></div></div>';
       wireRosterArea();
-      wireChat();
-      scrollBottom($("#chat-scroll"));
-      loadModels().then(updateModelButton).catch(function () {});
+    } else {
+      app.innerHTML = '<div class="loading">正在打开对话……</div>';
+    }
+    var listReq = hasList ? Promise.resolve(true) : api("/api/personas").then(function (d) {
+      state.personas = (d && d.items) || [];
+      return true;
+    }).catch(function () { return false; });
+    Promise.all([fetchChatDetail(pid), listReq]).then(function (results) {
+      if (seq !== state.renderSeq) return;
+      paintChat(pid, results[0], seq, listScroll);
     }).catch(function (err) {
       if (seq !== state.renderSeq) return;
       app.innerHTML = errorPageHTML(err.message || "这个角色不存在。");
@@ -1972,6 +2106,8 @@
         if (!ok) return;
         api("/api/personas/" + chat.personaId, { method: "DELETE" }).then(function () {
           dialog.close();
+          delete state.chatCache[String(chat.personaId)];
+          state.chat = null;
           location.hash = "#/";
         }).catch(function (err) {
           showToast(err.message || "删除失败。");
@@ -2033,6 +2169,7 @@
       if (state.chat === chat) {
         chat.persona.chat_model = data.persona.chat_model;
         chat.persona.updated_at = data.persona.updated_at;
+        rememberActiveChat();
         updateModelButton();
       }
       if (dialog) dialog.close();
@@ -2971,6 +3108,7 @@
         body: JSON.stringify(payload)
       }).then(function (data) {
         state.user = data.user;
+        resetChatCache();
         state.verifyMailSent = isReg ? !!data.mail_sent : null;
         showToast(isReg ? "账号建好了。" : "欢迎回来。");
         location.replace(data.user.verified ? "#/" : "#/verify");
@@ -3010,6 +3148,7 @@
     $("#me-logout").addEventListener("click", function () {
       api("/api/logout", { method: "POST" }).then(function () {
         state.user = null;
+        resetChatCache();
         showToast("已退出登录。");
         location.hash = "#/login";
       }).catch(function (err) {
@@ -3658,6 +3797,7 @@
       body: JSON.stringify(payload)
     }).then(function (d) {
       showToast(okMessage || "外观已保存。");
+      delete state.chatCache[String(pid)];
       if (location.hash === "#/appearance/" + pid) renderAppearancePage(pid, d.persona);
       return d;
     });
@@ -3839,6 +3979,7 @@
     $("#verify-logout").addEventListener("click", function () {
       api("/api/logout", { method: "POST" }).then(function () {
         state.user = null;
+        resetChatCache();
         location.hash = "#/login";
       }).catch(function () {});
     });
@@ -3913,6 +4054,7 @@
         body: JSON.stringify({ token: token, password: pw })
       }).then(function (data) {
         state.user = data.user;
+        resetChatCache();
         showToast("密码改好了。");
         location.hash = data.user.verified ? "#/" : "#/verify";
       }).catch(function (err) {
@@ -3925,6 +4067,7 @@
   function route() {
     var parsed = parseHash(location.hash || "#/");
     var hash = parsed.path;
+    rememberActiveChat();
     closeMessagePopover();
     closeChatMenu();
     var inChat = /^#\/chat\/\d+$/.test(hash);
