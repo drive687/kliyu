@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.41-2026-12-23"
+BUILD = "0.12.42-2026-12-23"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -3982,7 +3982,14 @@ class Handler(BaseHTTPRequestHandler):
             stream_iter: Optional[Iterator[str]] = None
             first_piece = ""
             usage_box: Dict[str, int] = {}
-            for model in chain_for(chat_primary):
+            chat_tries: List[Dict[str, str]] = []
+            model_chain = chain_for(chat_primary)
+            # 主模型没接上先重试一次（等 0.4s），再换备胎：多数是上游瞬时抖动。
+            if model_chain:
+                model_chain = [model_chain[0]] + model_chain
+            for attempt_i, model in enumerate(model_chain):
+                if attempt_i == 1 and chat_tries:
+                    time.sleep(0.4)
                 model_payload = claude_payload_messages if is_claude_model(model) else payload_messages
                 try:
                     resp = upstream_open(
@@ -3995,6 +4002,7 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 except Exception as e:
                     last_error = str(e)[:200]
+                    chat_tries.append({"model": model, "error": last_error})
                     resp = None
                     continue
                 try:
@@ -4006,14 +4014,29 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 except StopIteration:
                     last_error = "%s 没有返回内容" % model
+                    chat_tries.append({"model": model, "error": last_error})
                 except Exception as e:
                     last_error = "%s：%s" % (model, str(e)[:150])
+                    chat_tries.append({"model": model, "error": last_error})
                 try:
                     resp.close()
                 except Exception:
                     pass
                 resp = None
                 stream_iter = None
+
+            if chat_tries:
+                try:
+                    with (DATA_DIR / "chat_fallback.log").open("a", encoding="utf-8") as fh:
+                        fh.write(json.dumps({
+                            "at": now_ts(), "user_id": uid, "persona_id": pid,
+                            "requested": chat_primary, "used": chosen_model or "",
+                            "recovered": bool(chosen_model) and chosen_model == chat_primary,
+                            "tries": chat_tries,
+                        }, ensure_ascii=False) + "\n")
+                except OSError:
+                    pass
+                print("chat model attempt issues:", json.dumps(chat_tries, ensure_ascii=False)[:500], flush=True)
 
             if resp is None or stream_iter is None:
                 with db() as conn:

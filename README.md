@@ -81,6 +81,13 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.42 上游没接上：主模型重试一次 + 首次落盘失败日志
+
+- 用户反馈「有时候上游的模型会没接上」。staging 查证：persona 50 msg 223 的 model 是 deepseek-flash（12:12:22），说明那次 Claude 在开流前失败，自动切了备胎；但 `last_error` 没写任何日志，无法知道失败原因。
+- 改：api_chat 的 model chain 变成 `[primary, primary, backup...]`（在失败后 0.4s 重试主模型一次，再切备胎）。新增 `data/chat_fallback.log`：每次失败/重试记 `at/user_id/persona_id/requested/used/recovered/tries[{model,error}]`（不含 prompt 内容）；同时 print 到 journal。
+- 前端原有 toast「…这次没接上，DeepSeek Flash 代答」保留。
+- BUILD 0.12.42 / ?v=0.12.42，仅 staging。
+
 ## 0.12.41 客户端平滑打字机：上游突发 delta 也按节奏显形
 
 - 0.12.39/40 去掉了我们侧和上游 gzip 的攒包后，直连上游实测仍然「思考 4–5s → 111 个 delta 在 0.25 秒内一起到」——上游模型服务本身的突发流式，不是用户网络。
