@@ -113,8 +113,8 @@
   }
 
   var TYPE_DESC = {
-    story: "有场景、有剧情、有动作互动的角色扮演，TA 会演绎情节，把故事往前推。",
-    companion: "古法聊天：不演剧情、不写动作，只以这个人设和你一条条说话，把感情聊出来。"
+    story: "你的眼神胜过千言万语。",
+    companion: "美好与梦交织，于是我们产生联结。"
   };
 
   function typeDesc(type) {
@@ -298,12 +298,9 @@
       "<p>欢迎来到跨领域，带ta来到你的身边。制作不易，多多包涵。如有问题可通过" +
         '<a class="notice-link" href="/static/wxqr.png" target="_blank" rel="noopener" data-wecom-open>企业微信</a>联系我，只要不找茬都会尽量做好。</p>' +
     "</section>" +
-    '<section class="site-notice" role="note" aria-label="12·23 更新公告">' +
+    '<section class="site-notice" role="note" aria-label="更新公告">' +
       '<span class="notice-tag">更新</span>' +
-      "<p><b>12·23 角色类型与示例角色调整：</b>剧情型 = 有场景、有剧情、有动作互动的演绎；" +
-        "陪伴型 = 古法聊天，只聊天、不演剧情，但仍然有人设。示例角色调整为 10 个：" +
-        "剧情型 6 个（4 男 2 女），陪伴型 4 个（2 男 2 女）。" +
-        "<b>玩家自建的角色已清空，连同其聊天记录，请重新添卡。</b>给你添麻烦了。</p>" +
+      "<p>由于更换玩法调整，玩家自建的角色已清空，连同其聊天记录，请重新添卡。给你添麻烦了。</p>" +
     "</section>";
   }
 
@@ -393,7 +390,7 @@
   }
 
   function rosterDesc(tab) {
-    if (tab === "added") return "你自己添加的角色。";
+    if (tab === "added") return "我这死板的山 竟也会因你而哗然";
     return typeDesc(tab);
   }
 
