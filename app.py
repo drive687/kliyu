@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.38-2026-12-23"
+BUILD = "0.12.39-2026-12-23"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -2444,7 +2444,9 @@ def cancel_active_chat(pid: int) -> bool:
 
 def iter_sse_pieces(resp, usage: Optional[Dict[str, int]] = None) -> Iterator[str]:
     """从上游的 OpenAI 风格 SSE 流里逐个吐出正文片段。"""
-    lines = resp.iter_lines() if hasattr(resp, "iter_lines") else resp
+    # requests 的 iter_lines 默认 chunk_size=512：SSE 小包会被攒到 512 字节才吐出来，
+    # 前端看到的就成了「憋很久 → 一下全弹」。chunk_size=1 才会逐行即时。
+    lines = resp.iter_lines(chunk_size=1) if hasattr(resp, "iter_lines") else resp
     for raw_line in lines:
         line = raw_line.decode("utf-8", "replace").strip()
         if not line.startswith("data:"):
