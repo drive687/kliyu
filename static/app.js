@@ -986,11 +986,22 @@
     }
     var diagramParts = splitDiagramBlocks(m.content || "");
     var displayText = diagramParts ? diagramParts.text : (m.content || "");
-    var text = document.createElement("div");
-    text.className = "msg-text";
-    text.textContent = displayText;
-    if (!displayText && diagramParts) text.hidden = true;
-    body.appendChild(text);
+    var isCompanion = !!(persona && persona.card && persona.card.type === "companion");
+    var bubbleTexts = isCompanion ? splitMessageBubbles(displayText) : [displayText];
+    if (!bubbleTexts.length) bubbleTexts = [displayText];
+    var text = null;
+    bubbleTexts.forEach(function (part, bi) {
+      var bubble = document.createElement("div");
+      bubble.className = "msg-text";
+      if (bubbleTexts.length > 1) {
+        bubble.classList.add("msg-bubble");
+        if (bi === bubbleTexts.length - 1) bubble.classList.add("msg-bubble-last");
+      }
+      bubble.textContent = part;
+      if (!displayText && diagramParts) bubble.hidden = true;
+      body.appendChild(bubble);
+      if (!text) text = bubble;
+    });
     if (diagramParts && diagramParts.diagrams.length) {
       diagramParts.diagrams.forEach(function (d, i) {
         body.appendChild(makeDiagramCard(d, i, persona.name, m.id));
@@ -1061,6 +1072,18 @@
     if (!diagrams.length) return null;
     pieces.push(text.slice(last));
     return { text: pieces.join("").replace(/\n{3,}/g, "\n\n").trim(), diagrams: diagrams };
+  }
+
+  function splitMessageBubbles(text) {
+    var s = String(text || "").replace(/\r\n?/g, "\n").trim();
+    if (!s) return [];
+    var parts = s.split(/\n[ \t]*\n+/);
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i].trim();
+      if (p) out.push(p);
+    }
+    return out.length ? out : [s];
   }
 
   function hasDiagramBlock(content) {
@@ -2241,7 +2264,10 @@
         var btn = $("#send-btn");
         if (btn) btn.disabled = false;
         setChatTyping(false);
-        if (!sendNextQueued(chat)) {
+        if (chat.pendingSends && chat.pendingSends.length) {
+          if (chat.flushTimer) clearTimeout(chat.flushTimer);
+          chat.flushTimer = setTimeout(function () { chat.flushTimer = 0; flushOutgoing(chat); }, 250);
+        } else {
           var ri = $("#chat-input");
           if (ri && document.body.contains(ri)) ri.focus();
         }
@@ -2259,12 +2285,12 @@
     ta.addEventListener("keydown", function (event) {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault();
-        sendChat();
+        queueOutgoing();
       }
     });
     form.addEventListener("submit", function (event) {
       event.preventDefault();
-      sendChat();
+      queueOutgoing();
     });
     $("#open-card").addEventListener("click", openCardDialog);
     $("#model-btn").addEventListener("click", openModelDialog);
@@ -2383,21 +2409,43 @@
     if (!hint) return;
     var n = (chat && chat.pendingSends) ? chat.pendingSends.length : 0;
     hint.hidden = !n;
-    hint.textContent = n ? "已排队 " + n + " 条：当前回复结束后自动发送" : "";
+    hint.textContent = n ? "已连发 " + n + " 条：会一起发给 TA" : "";
   }
 
-  function sendNextQueued(chat) {
-    if (!chat || !chat.pendingSends || !chat.pendingSends.length) return false;
-    var next = chat.pendingSends.shift();
+  function flushOutgoing(chat) {
+    if (state.chat !== chat || chat.streaming || !chat.pendingSends || !chat.pendingSends.length) return;
+    if (chat.flushTimer) { clearTimeout(chat.flushTimer); chat.flushTimer = 0; }
+    var batch = chat.pendingSends.splice(0);
     renderQueueHint(chat);
-    chat.streaming = true;
-    setChatTyping(true);
-    setTimeout(function () {
-      if (state.chat !== chat) return;
-      chat.streaming = false;
-      sendChat(next);
-    }, 250);
-    return true;
+    var joined = batch.join("\n\n");
+    if (joined.length > 4000) {
+      chat.pendingSends = batch.concat(chat.pendingSends || []);
+      renderQueueHint(chat);
+      showToast("一次连发太长了（合计超过 4000 字），删掉一点再发。", 3600);
+      return;
+    }
+    sendChat(joined);
+  }
+
+  function queueOutgoing() {
+    var chat = state.chat;
+    if (!chat) return;
+    if (chat.selecting) { showToast("正在多选消息：点底部「编辑」，或点「取消」回到聊天。", 3600); return; }
+    var ta = $("#chat-input");
+    if (!ta) return;
+    var text = ta.value.trim();
+    if (!text) return;
+    if (text.length > 4000) { showToast("这太长了，分几段说给 TA 听。"); return; }
+    chat.pendingSends = chat.pendingSends || [];
+    if (chat.pendingSends.length >= 8) { showToast("先攒 8 条，等 TA 回完再加。", 3200); return; }
+    chat.pendingSends.push(text);
+    ta.value = "";
+    autoGrow(ta);
+    renderQueueHint(chat);
+    if (!chat.streaming) {
+      if (chat.flushTimer) clearTimeout(chat.flushTimer);
+      chat.flushTimer = setTimeout(function () { chat.flushTimer = 0; flushOutgoing(chat); }, 650);
+    }
   }
 
   function sendChat(queuedText) {
@@ -2568,8 +2616,9 @@
         var btn = $("#send-btn");
         if (btn) btn.disabled = false;
         setChatTyping(false);
-        if (!failed && sendNextQueued(chat)) {
-          // 已排好的下一条会在 250ms 后自动发；期间保持输入可用。
+        if (!failed && chat.pendingSends && chat.pendingSends.length) {
+          if (chat.flushTimer) clearTimeout(chat.flushTimer);
+          chat.flushTimer = setTimeout(function () { chat.flushTimer = 0; flushOutgoing(chat); }, 250);
         } else if (ta && document.body.contains(ta)) ta.focus();
       }
     });

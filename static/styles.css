@@ -1341,6 +1341,15 @@ textarea {
   user-select: none;
 }
 
+.msg-body .msg-text + .msg-text {
+  margin-top: 8px;
+}
+
+.msg-a .msg-text.msg-bubble:not(.msg-bubble-last)::before,
+.msg-u .msg-text.msg-bubble:not(.msg-bubble-last)::after {
+  display: none;
+}
+
 .msg-a .msg-text {
   font-family: var(--serif);
   font-size: 18.5px;
