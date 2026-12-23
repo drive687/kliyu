@@ -2533,9 +2533,11 @@
     var doneEvent = null;
     var interrupted = false;
     var interruptedUserMessageId = 0;
-    var liveScheduled = false;
+    var liveShown = 0;
     var liveStopped = false;
     var liveTimer = 0;
+    var liveDone = false;
+    var liveFinishCb = null;
     var stopLiveAssistant = function () {
       liveStopped = true;
       if (liveTimer) { clearTimeout(liveTimer); liveTimer = 0; }
@@ -2543,16 +2545,30 @@
     var drawLiveAssistant = function () {
       if (liveStopped || state.chat !== chat || !assistantContent) return;
       var liveOld = thread.querySelector(".msg-live");
-      var liveNew = messageEl({ role: "assistant", content: assistantContent }, chat.persona);
+      var liveNew = messageEl({ role: "assistant", content: assistantContent.slice(0, liveShown) }, chat.persona);
       liveNew.classList.add("msg-live");
       if (liveOld && liveOld.parentNode) liveOld.parentNode.replaceChild(liveNew, liveOld);
       else thread.appendChild(liveNew);
       scrollBottom(scroller);
     };
+    var tickLiveAssistant = function () {
+      liveTimer = 0;
+      if (liveStopped || state.chat !== chat) return;
+      if (liveShown < assistantContent.length) {
+        var remaining = assistantContent.length - liveShown;
+        var step = Math.max(1, Math.ceil(assistantContent.length / 70));
+        liveShown = Math.min(assistantContent.length, liveShown + step);
+        drawLiveAssistant();
+        liveTimer = setTimeout(tickLiveAssistant, 28);
+      } else if (liveDone && liveFinishCb) {
+        var doneCb = liveFinishCb;
+        liveFinishCb = null;
+        doneCb();
+      }
+    };
     var scheduleLiveAssistant = function () {
-      if (liveStopped || liveScheduled) return;
-      liveScheduled = true;
-      liveTimer = setTimeout(function () { liveScheduled = false; liveTimer = 0; drawLiveAssistant(); }, 50);
+      if (liveStopped || liveTimer) return;
+      liveTimer = setTimeout(tickLiveAssistant, 28);
     };
     var handleBlock = function (block) {
       var lines = block.split("\n");
@@ -2598,8 +2614,8 @@
           if (r.done) {
             buf += decoder.decode();
             if (buf.trim()) handleBlock(buf);
-            stopLiveAssistant();
             if (interrupted) {
+              stopLiveAssistant();
               if (state.chat === chat) {
                 chat.messages.push({
                   id: interruptedUserMessageId || undefined,
@@ -2615,41 +2631,58 @@
             if (failure) throw new Error(failure);
             if (!assistantContent.trim()) throw new Error("TA 没有回答，再试一次。");
             if (doneEvent && typeof doneEvent.content === "string") assistantContent = doneEvent.content;
-            if (state.chat === chat) {
-              chat.messages.push({
-                id: doneEvent && doneEvent.user_message_id ? doneEvent.user_message_id : undefined,
-                role: "user",
-                content: text,
-                edited_at: 0
-              });
-              chat.messages.push({
-                id: doneEvent && doneEvent.message_id ? doneEvent.message_id : undefined,
-                role: "assistant",
-                content: assistantContent,
-                cost_cents: doneEvent && typeof doneEvent.cost === "number" ? doneEvent.cost : 0,
-                edited_at: 0,
-                image_id: doneEvent && doneEvent.image_id ? doneEvent.image_id : 0
-              });
+            if (liveShown > assistantContent.length) liveShown = assistantContent.length;
+
+            var applyFinalReply = function () {
+              if (state.chat === chat) {
+                chat.messages.push({
+                  id: doneEvent && doneEvent.user_message_id ? doneEvent.user_message_id : undefined,
+                  role: "user",
+                  content: text,
+                  edited_at: 0
+                });
+                chat.messages.push({
+                  id: doneEvent && doneEvent.message_id ? doneEvent.message_id : undefined,
+                  role: "assistant",
+                  content: assistantContent,
+                  cost_cents: doneEvent && typeof doneEvent.cost === "number" ? doneEvent.cost : 0,
+                  edited_at: 0,
+                  image_id: doneEvent && doneEvent.image_id ? doneEvent.image_id : 0
+                });
+              }
+              if (doneEvent && typeof doneEvent.balance_cents === "number" && state.user) {
+                state.user.balance_cents = doneEvent.balance_cents;
+              }
+              if (doneEvent && typeof doneEvent.cost === "number") {
+                var chatToast = "本轮 " + money(doneEvent.cost);
+                if (doneEvent.image_cost) chatToast += "（含角色图 " + money(doneEvent.image_cost) + "）";
+                if (doneEvent.image_error) chatToast += " · " + doneEvent.image_error;
+                showToast(chatToast + " · 余额 " + money(doneEvent.balance_cents), 5200);
+              }
+              if (state.chat === chat && doneEvent && doneEvent.model &&
+                    doneEvent.model !== chat.persona.chat_model) {
+                showToast("「" + modelDisplayName(chat.persona.chat_model) + "」这次没接上，" +
+                  modelDisplayName(doneEvent.model) + " 代答。", 4200);
+              }
+              if (state.chat === chat) {
+                rebuildThread();
+                scrollBottom($("#chat-scroll"));
+              }
+            };
+            liveDone = true;
+            if (liveShown >= assistantContent.length) {
+              stopLiveAssistant();
+              applyFinalReply();
+              return;
             }
-            if (doneEvent && typeof doneEvent.balance_cents === "number" && state.user) {
-              state.user.balance_cents = doneEvent.balance_cents;
-            }
-            if (doneEvent && typeof doneEvent.cost === "number") {
-              var chatToast = "本轮 " + money(doneEvent.cost);
-              if (doneEvent.image_cost) chatToast += "（含角色图 " + money(doneEvent.image_cost) + "）";
-              if (doneEvent.image_error) chatToast += " · " + doneEvent.image_error;
-              showToast(chatToast + " · 余额 " + money(doneEvent.balance_cents), 5200);
-            }
-          if (state.chat === chat && doneEvent && doneEvent.model &&
-                doneEvent.model !== chat.persona.chat_model) {
-              showToast("「" + modelDisplayName(chat.persona.chat_model) + "」这次没接上，" +
-                modelDisplayName(doneEvent.model) + " 代答。", 4200);
-            }
-            if (state.chat === chat) {
-              rebuildThread();
-              scrollBottom($("#chat-scroll"));
-            }
-            return;
+            return new Promise(function (resolve) {
+              liveFinishCb = function () {
+                stopLiveAssistant();
+                applyFinalReply();
+                resolve();
+              };
+              scheduleLiveAssistant();
+            });
           }
           buf += decoder.decode(r.value, { stream: true });
           var idx;

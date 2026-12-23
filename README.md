@@ -81,6 +81,14 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.41 客户端平滑打字机：上游突发 delta 也按节奏显形
+
+- 0.12.39/40 去掉了我们侧和上游 gzip 的攒包后，直连上游实测仍然「思考 4–5s → 111 个 delta 在 0.25 秒内一起到」——上游模型服务本身的突发流式，不是用户网络。
+- 为体验补客户端平滑：`sendChat` live 流不再直接显示完整 `assistantContent`，改为 `liveShown` 前缀 + 28ms tick；每 tick 增 `max(1, ceil(len/70))` 字（约 2 秒把整条显完，按字数自动调节；短条更快）。
+- 收到 SSE done 后不立即 rebuild：`liveDone=true`；`r.done` 返回一个 Promise，等 `liveShown>=assistantContent.length` 后 `liveFinishCb` → `applyFinalReply()`（push messages、toast、rebuildThread）→ resolve → 外层 `.then` 才把 streaming 置 false / flush pending。这样不会提前重建或重复气泡（0.12.38 的 liveStopped 仍保留，catch/interrupted 立即停）。
+- `liveStopped` catch/interrupted；`stopLiveAssistant` 清 timer；done 走 reveal 完成再 stop。
+- BUILD 0.12.41 / ?v=0.12.41，仅 staging。
+
 ## 0.12.40 上游 SSE 禁用 gzip（Accept-Encoding: identity），避免网关攒包
 
 - 0.12.39 修了 requests iter_lines 512 字节缓冲；复测又遇到上游 `content-encoding: gzip`：同一 prompt，gzip 下 6 chunk 挤在 0.1s，identity 下 10 chunk 分散 0.9s。上游网关压缩缓冲也会把流式憋成一把。
