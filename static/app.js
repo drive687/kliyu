@@ -277,6 +277,8 @@
     book: '<path d="M12 5.5C9.7 4 6.7 3.7 3.5 4.5v14c3.2-.8 6.2-.5 8.5 1 2.3-1.5 5.3-1.8 8.5-1v-14c-3.2-.8-6.2-.5-8.5 1Zm0 0v14"/>',
     image: '<rect x="3.5" y="3.5" width="17" height="16" rx="1.5"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m20 16-5-5L4 20"/>',
     card: '<rect x="4" y="3" width="16" height="18" rx="1.5"/><circle cx="12" cy="9" r="2.5"/><path d="M7.5 18c1.2-2.5 7.8-2.5 9 0"/>',
+    upload: '<path d="M12 16V4m-4 4 4-4 4 4M4 20h16"/>',
+    text: '<path d="M5 6h14M5 11h14M5 16h9"/>',
     chat: '<path d="M4 4.5h16v13H9l-5 3v-16Z"/><path d="M8 9h8m-8 4h5"/>',
     compose: '<path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/>',
     person: '<circle cx="12" cy="7.5" r="3.8"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/>',
@@ -444,10 +446,28 @@
     return "你的陪伴角色";
   }
 
+  function readChatCount(pid) {
+    try {
+      var v = parseInt(localStorage.getItem("ky_chat_read_v1_" +
+        ((state.user && state.user.id) || 0) + "_" + pid), 10);
+      return isFinite(v) ? v : -1;
+    } catch (e) { return -1; }
+  }
+
+  function markChatRead(pid, count) {
+    try {
+      var key = "ky_chat_read_v1_" + ((state.user && state.user.id) || 0) + "_" + pid;
+      var old = readChatCount(pid);
+      if (Number(count || 0) > old) localStorage.setItem(key, String(Number(count || 0)));
+    } catch (e) {}
+  }
+
   function conversationHTML(p, activeId) {
     var selected = Number(activeId) === Number(p.id);
     var preview = p.last_content || p.tagline || "开始一段对话";
     var timeLabel = p.message_count ? convTimeText(p.updated_at) : "新";
+    var read = readChatCount(p.id);
+    var unread = Number(p.message_count || 0) > 0 && read >= 0 && Number(p.message_count) > read;
     return '<a class="conversation' + (selected ? " selected" : "") +
       '" href="#/chat/' + p.id + '"' + (selected ? ' aria-current="page"' : "") +
       ' title="' + esc(p.name + " · " + preview) + '">' +
@@ -455,7 +475,10 @@
       '<span class="conversation-copy">' +
         '<span class="conversation-top">' +
           '<span class="conversation-name">' + esc(p.name) + "</span>" +
-          '<span class="conversation-time">' + esc(timeLabel) + "</span>" +
+          '<span class="conversation-side">' +
+            '<span class="conversation-time">' + esc(timeLabel) + "</span>" +
+            (unread ? '<span class="conversation-unread">未读</span>' : "") +
+          "</span>" +
         "</span>" +
         '<span class="conversation-preview">' + esc(preview) + "</span>" +
       "</span>" +
@@ -524,6 +547,9 @@
       '<div class="side-brand-row">' + sqBrandHTML() +
         '<a class="sq-new-mobile" href="#/new" aria-label="新建角色" title="新建角色">' + sqIcon("plus") + "</a>" +
       "</div>" +
+      '<details class="sq-notices sq-notices-top"><summary>公告与更新</summary>' +
+        '<div class="sq-notices-body">' + announcementHTML() + "</div>" +
+      "</details>" +
       '<label class="sq-search">' + sqIcon("search") +
         '<input id="roster-search" type="search" autocomplete="off" aria-label="搜索角色或聊天"' +
           ' placeholder="搜索角色或聊天" value="' + esc(state.rosterQuery || "") + '">' +
@@ -531,9 +557,6 @@
       "</label>" +
       '<div class="sq-roster" id="roster-area">' + sidebarRosterHTML(state.personas || [], activeId) + "</div>" +
       '<div class="sq-side-bottom">' +
-        '<details class="sq-notices"><summary>公告与更新</summary>' +
-          '<div class="sq-notices-body">' + announcementHTML() + "</div>" +
-        "</details>" +
         '<div class="sq-quick">' +
           '<a href="#/new">' + sqIcon("plus") + "新建角色</a>" +
           '<button type="button" data-side-tab="added">' + sqIcon("card") + "已加角色</button>" +
@@ -1093,12 +1116,12 @@
           '<textarea id="chat-input" rows="1" maxlength="4000" placeholder="想说什么，都可以从这里开始。"></textarea>' +
           '<div class="composer-bottom">' +
             '<div class="composer-tools">' +
-              '<a class="composer-tool" href="#/memory/' + persona.id + '" aria-label="共同记录" title="共同记录">' +
-                sqIcon("book") + "</a>" +
-              '<button type="button" class="composer-tool" id="composer-image-btn" aria-label="生成插画" title="生成插画">' +
-                sqIcon("image") + "</button>" +
-              '<button type="button" class="composer-tool" id="composer-card-btn" aria-label="查看角色卡" title="查看角色卡">' +
-                sqIcon("card") + "</button>" +
+              '<button type="button" class="composer-tool" id="composer-file-btn" aria-label="上传文件" title="上传文件">' +
+                sqIcon("upload") + "<span>上传文件</span></button>" +
+              '<button type="button" class="composer-tool" id="composer-image-btn" aria-label="生成图片" title="生成图片（按张收费）">' +
+                sqIcon("image") + "<span>图片</span></button>" +
+              '<button type="button" class="composer-tool" id="composer-text-btn" aria-label="粘贴文本" title="粘贴文本">' +
+                sqIcon("text") + "<span>文本</span></button>" +
             "</div>" +
             '<div class="send-area">' +
               '<span class="keyboard-hint">Enter 发送 · Shift + Enter 换行</span>' +
@@ -1109,6 +1132,7 @@
             "</div>" +
           "</div>" +
         "</form>" +
+        '<input type="file" id="composer-file-input" accept=".txt,.md,.json,.docx,text/plain,text/markdown,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>' +
         '<p class="composer-queue" id="composer-queue" hidden></p>' +
         '<p class="composer-note">AI 角色 · 回复由模型生成 · 角色发图 1K / 43 分每张</p>' +
       "</div>" +
@@ -1127,6 +1151,18 @@
       '<dialog class="card-dialog edit-dialog" id="edit-dialog" aria-label="编辑消息"></dialog>' +
       '<dialog class="card-dialog export-dialog" id="export-dialog" aria-label="导出文件"></dialog>' +
       '<dialog class="card-dialog image-dialog" id="image-dialog" aria-label="生成插画"></dialog>' +
+      '<dialog class="card-dialog paste-dialog" id="paste-dialog" aria-label="粘贴文本">' +
+        '<div class="card-sheet paste-sheet">' +
+          '<div class="sheet-head"><div><p class="eyebrow">文本</p><h2 class="sheet-name">粘贴一段文字</h2></div>' +
+            '<button type="button" class="sheet-close" id="paste-close" aria-label="关闭">×</button></div>' +
+          '<label class="sr-only" for="paste-text">要放进输入框的文字</label>' +
+          '<textarea id="paste-text" rows="8" maxlength="4000" placeholder="把要发给 TA 的文字贴在这里……"></textarea>' +
+          '<div class="update-actions">' +
+            '<button type="button" class="btn btn-ghost" id="paste-cancel">取消</button>' +
+            '<button type="button" class="btn btn-ink" id="paste-insert">放入输入框</button>' +
+          "</div>" +
+        "</div>" +
+      "</dialog>" +
     "</div></div></div>";
   }
 
@@ -1812,6 +1848,7 @@
   function rememberActiveChat() {
     var chat = state.chat;
     if (!chat || !chat.persona || !chat.personaId) return;
+    markChatRead(chat.personaId, (chat.messages || []).length);
     state.chatCache[String(chat.personaId)] = {
       persona: chat.persona,
       messages: (chat.messages || []).slice(),
@@ -1895,10 +1932,16 @@
 
   function paintChat(pid, data, seq, listScroll) {
     if (seq !== state.renderSeq) return;
+    var messages = data.messages || [];
+    var item = (state.personas || []).filter(function (p) {
+      return Number(p.id) === Number(pid);
+    })[0];
+    if (item) item.message_count = Math.max(Number(item.message_count || 0), messages.length);
+    markChatRead(pid, messages.length);
     state.chat = {
       personaId: pid,
       persona: data.persona,
-      messages: data.messages || [],
+      messages: messages,
       streaming: false,
       selecting: false,
       selected: {},
@@ -1922,6 +1965,12 @@
     var list = document.getElementById("conversation-list");
     var listScroll = list ? list.scrollTop : 0;
     var cached = chatCacheEntry(pid);
+    var cachedItem = (state.personas || []).filter(function (p) {
+      return Number(p.id) === Number(pid);
+    })[0];
+    if (cached && cachedItem && Number(cachedItem.message_count || 0) > cached.messages.length) {
+      cached = null;
+    }
     if (cached) {
       paintChat(pid, { persona: cached.persona, messages: cached.messages }, seq, listScroll);
       return;
@@ -2603,8 +2652,80 @@
     $("#model-btn").addEventListener("click", openModelDialog);
     var composerImage = $("#composer-image-btn");
     if (composerImage) composerImage.addEventListener("click", openImageDialog);
-    var composerCard = $("#composer-card-btn");
-    if (composerCard) composerCard.addEventListener("click", openCardDialog);
+    function putIntoComposer(text, notice) {
+      var clean = String(text || "").replace(/^\uFEFF/, "").trim();
+      if (!clean) { showToast("这里没有可用的文字。"); return; }
+      var current = ta.value.trim();
+      var room = 4000 - current.length - (current ? 2 : 0);
+      if (room <= 0) { showToast("输入框已满（最多 4000 字）。"); return; }
+      var cut = clean.length > room;
+      if (cut) clean = clean.slice(0, room);
+      ta.value = current ? current + "\n\n" + clean : clean;
+      autoGrow(ta);
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+      showToast((notice || "已放入输入框") + (cut ? "（内容较长，已截到 4000 字）" : "，确认后再发送。"));
+    }
+    var composerFile = $("#composer-file-btn");
+    var composerFileInput = $("#composer-file-input");
+    if (composerFile && composerFileInput) {
+      composerFile.addEventListener("click", function () { composerFileInput.click(); });
+      composerFileInput.addEventListener("change", function () {
+        var file = composerFileInput.files && composerFileInput.files[0];
+        if (!file) return;
+        function finish(text) {
+          composerFileInput.value = "";
+          putIntoComposer(text, "已读入「" + file.name + "」");
+        }
+        function fail(msg) {
+          composerFileInput.value = "";
+          showToast(msg || "这个文件读不出来，换成 .txt / .md 试试。");
+        }
+        if (/\.docx$/i.test(file.name || "")) {
+          if (file.size > 5 * 1024 * 1024) { fail("Word 文档太大了（最多 5 MB）。"); return; }
+          showToast("正在读取 Word 文档…", 1400);
+          var reader = new FileReader();
+          reader.onload = function () {
+            var dataUrl = String(reader.result || "");
+            var comma = dataUrl.indexOf(",");
+            api("/api/extract-docx", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ data: comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl })
+            }).then(function (d) { finish(d && d.text); })
+              .catch(function (err) { fail((err && err.message) || "Word 文档读不出来。"); });
+          };
+          reader.onerror = function () { fail("这个 Word 文档读不出来。"); };
+          reader.readAsDataURL(file);
+          return;
+        }
+        if (file.size > 300 * 1024) { fail("这个文件太大了（最多 300 KB）。"); return; }
+        file.text().then(finish).catch(function () { fail("这个文件读不出来，换成 .txt / .md 试试。"); });
+      });
+    }
+    var composerText = $("#composer-text-btn");
+    var pasteDialog = $("#paste-dialog");
+    var pasteText = $("#paste-text");
+    if (composerText && pasteDialog && pasteText) {
+      var closePaste = function () {
+        if (pasteDialog.open) pasteDialog.close();
+        else pasteDialog.removeAttribute("open");
+      };
+      composerText.addEventListener("click", function () {
+        pasteText.value = "";
+        if (typeof pasteDialog.showModal === "function") pasteDialog.showModal();
+        else pasteDialog.setAttribute("open", "");
+        pasteText.focus();
+      });
+      $("#paste-close").addEventListener("click", closePaste);
+      $("#paste-cancel").addEventListener("click", closePaste);
+      $("#paste-insert").addEventListener("click", function () {
+        putIntoComposer(pasteText.value, "已把文本放入输入框");
+        closePaste();
+      });
+      pasteDialog.addEventListener("click", function (ev) {
+        if (ev.target === pasteDialog) closePaste();
+      });
+    }
 
     var thread = $("#chat-thread");
     if (thread) {

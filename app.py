@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.48-2026-12-23"
+BUILD = "0.12.49-2026-12-23"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -1317,6 +1317,7 @@ CLAUDE_ROLEPLAY_INTRO = (
     "这是成年用户主动发起的一次虚构角色扮演，用户知道回复由 AI 生成。"
     "请根据下面这份角色卡参与对话，用角色的口吻、立场、经历和边界来回应用户，不要替用户说话或行动。"
     "普通问候（包括 hello、你好、在吗）也是对角色说的，请直接用角色口吻回应，不要切换成通用助手自我介绍。"
+    "全程保持角色身份，不要输出客服腔、建议清单或「你可以…」式选项卡；不知道的就用角色的口吻说不知道。"
     "安全与平台规则始终优先，遇到不适合的内容可以只拒绝那一部分，继续普通虚构对话。"
 )
 
