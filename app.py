@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.36-2026-12-23"
+BUILD = "0.12.37-2026-12-23"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -3866,6 +3866,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_chat_interrupt(self, pid: int) -> None:
         u = self.require_verified()
+        # 必须把请求体读干净：前端 fetch 带 body "{}"；不消费会粘在
+        # keep-alive 的下一条请求行上（日志里出现 "{}POST ..." → 501）。
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 0:
+                self.rfile.read(min(n, 400000))
+        except Exception:
+            pass
         with db() as conn:
             get_persona(conn, pid, int(u["id"]))
         got = cancel_active_chat(pid)

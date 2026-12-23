@@ -81,6 +81,14 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.37 修复 interrupt 未消费请求体导致 keep-alive 下一请求 501
+
+- staging 用户报：千问 3.7 Plus 下连发后 toast「请求失败（501）」。
+- 日志：`POST /api/personas/49/chat/interrupt 200` 之后紧跟 `{}POST /api/personas/49/chat HTTP/1.1 501 Unsupported method ('{}POST')`。
+- 根因：`api_chat_interrupt` 没读 `Content-Length` 的请求体（前端 fetch body "{}"），HTTP keep-alive 连接上残留的 `{}` 粘到下一条请求请求行前面。
+- 修复：`api_chat_interrupt` 先按 Content-Length 读掉 body 再处理，其他行为不变。
+- 版本：BUILD 0.12.37，`?v=0.12.37`（staging）。
+
 ## 0.12.36 真·连发：新消息打断当前生成 + 逐字流式显示（staging）
 
 **用户反馈**：「我连发她会卡我信息啊，然后突然一次性回复我。这不闹吗」——0.12.35 只在用户追发时立刻上屏自己的气泡，但服务端仍等当前回复整条说完才处理新消息；同时前端一直在等完整 content 才渲染，看起来就是「憋一大口、突然全吐出来」。
