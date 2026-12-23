@@ -2213,6 +2213,7 @@
       "这次会按正常一轮扣费。").then(function (ok) {
         if (!ok) return;
         chat.streaming = true;
+    chat.regenerating = true;
     chat.messages = chat.messages.slice(0, idx);
     rebuildThread();
     var scroller = $("#chat-scroll");
@@ -2265,6 +2266,7 @@
       }
     }).then(function () {
       chat.streaming = false;
+      chat.regenerating = false;
       if (state.chat === chat) {
         var btn = $("#send-btn");
         if (btn) btn.disabled = false;
@@ -2414,7 +2416,7 @@
     if (!hint) return;
     var n = (chat && chat.pendingSends) ? chat.pendingSends.length : 0;
     hint.hidden = !n;
-    hint.textContent = n ? "已连发 " + n + " 条：会一起发给 TA" : "";
+    hint.textContent = n ? "已连发 " + n + " 条" : "";
   }
 
   function flushOutgoing(chat) {
@@ -2462,6 +2464,13 @@
         pendingEl.classList.add("msg-pending");
         threadNow.appendChild(pendingEl);
         if (scrollerNow) scrollBottom(scrollerNow);
+      }
+      if (!chat.regenerating) {
+        fetch("/api/personas/" + chat.personaId + "/chat/interrupt", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}"
+        }).catch(function () {});
       }
     } else {
       rebuildThread();
@@ -2522,6 +2531,23 @@
     var assistantContent = "";
     var failure = null;
     var doneEvent = null;
+    var interrupted = false;
+    var interruptedUserMessageId = 0;
+    var liveScheduled = false;
+    var drawLiveAssistant = function () {
+      if (state.chat !== chat || !assistantContent) return;
+      var liveOld = thread.querySelector(".msg-live");
+      var liveNew = messageEl({ role: "assistant", content: assistantContent }, chat.persona);
+      liveNew.classList.add("msg-live");
+      if (liveOld && liveOld.parentNode) liveOld.parentNode.replaceChild(liveNew, liveOld);
+      else thread.appendChild(liveNew);
+      scrollBottom(scroller);
+    };
+    var scheduleLiveAssistant = function () {
+      if (liveScheduled) return;
+      liveScheduled = true;
+      setTimeout(function () { liveScheduled = false; drawLiveAssistant(); }, 50);
+    };
     var handleBlock = function (block) {
       var lines = block.split("\n");
       for (var i = 0; i < lines.length; i++) {
@@ -2533,8 +2559,12 @@
         try { ev = JSON.parse(payload); } catch (e) { continue; }
         if (ev.delta) {
           assistantContent += ev.delta;
+          scheduleLiveAssistant();
         } else if (ev.error) {
           failure = ev.error;
+        } else if (ev.interrupted) {
+          interrupted = true;
+          if (typeof ev.user_message_id === "number") interruptedUserMessageId = ev.user_message_id;
         } else if (ev.done) {
           doneEvent = ev;
         }
@@ -2562,6 +2592,19 @@
           if (r.done) {
             buf += decoder.decode();
             if (buf.trim()) handleBlock(buf);
+            if (interrupted) {
+              if (state.chat === chat) {
+                chat.messages.push({
+                  id: interruptedUserMessageId || undefined,
+                  role: "user",
+                  content: text,
+                  edited_at: 0
+                });
+                rebuildThread();
+                scrollBottom($("#chat-scroll"));
+              }
+              return;
+            }
             if (failure) throw new Error(failure);
             if (!assistantContent.trim()) throw new Error("TA 没有回答，再试一次。");
             if (doneEvent && typeof doneEvent.content === "string") assistantContent = doneEvent.content;

@@ -81,6 +81,18 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.36 真·连发：新消息打断当前生成 + 逐字流式显示（staging）
+
+**用户反馈**：「我连发她会卡我信息啊，然后突然一次性回复我。这不闹吗」——0.12.35 只在用户追发时立刻上屏自己的气泡，但服务端仍等当前回复整条说完才处理新消息；同时前端一直在等完整 content 才渲染，看起来就是「憋一大口、突然全吐出来」。
+
+**改法**
+- **打断**：`POST /api/personas/<pid>/chat/interrupt` → `cancel_active_chat(pid)` 设 `_chat_cancel_events[pid]`。正在生成的 `api_chat` 流式循环每个 chunk 检查 event；set 了就 break、丢弃半条、**全额退回该轮预扣**（不做半条坏记录），emit `{"interrupted":true,"user_message_id":<id>}` 并不保存半截 assistant。用户消息本身保留。
+- 前端 `queueOutgoing` 在流式中追发时：立刻渲染 `.msg-pending` 用户气泡 + POST interrupt。当前这条 `sendChat` 收到 interrupted → 把那条 user message（按 user_message_id，content=原 text）记进 `chat.messages`、rebuildThread，**不等**原回复结束就进入 finally → 250ms 后 `flushOutgoing()` 用全部历史（包含刚追发的消息）发下一轮请求。
+- `chat.regenerating` 保护：重新生成期间不打断（避免弄坏 regen 路径）；待 regen 完照常 flush pending。`postChatStream` 不改。
+- **流式出字**：`sendChat` 的 SSE `ev.delta` 现在调用 `scheduleLiveAssistant()`（50ms 节流） → `messageEl` 渲染临时 `.msg-live` assistant 气泡，逐 delta 替换内容并滚到底。收到 done 后 `rebuildThread()` 用正式 message 替换；连发/打断/报错都走 rebuild 清掉临时气泡。陪伴型部分依然按空行拆多气泡。
+- 队列提示文案简化成「已连发 N 条」，不说「一起发」。
+- 仍仅 staging（0.12.36）。无数据迁移。
+
 ## 0.12.35 连发消息即时上屏（不再等上一条回复结束才出现）
 
 - 用户指出：0.12.34 的「连发」只是排队——AI 正在流式回复时按发送，气泡要等回复结束才出现，“不能直接发吗”。

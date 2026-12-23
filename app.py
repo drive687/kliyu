@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.35-2026-12-23"
+BUILD = "0.12.36-2026-12-23"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -2421,6 +2421,27 @@ def chat_lock(pid: int) -> threading.Lock:
         return lock
 
 
+_chat_cancel_events: Dict[int, threading.Event] = {}
+
+
+def chat_cancel_event(pid: int) -> threading.Event:
+    with _chat_locks_guard:
+        evt = _chat_cancel_events.get(pid)
+        if evt is None:
+            evt = threading.Event()
+            _chat_cancel_events[pid] = evt
+        return evt
+
+
+def cancel_active_chat(pid: int) -> bool:
+    with _chat_locks_guard:
+        evt = _chat_cancel_events.get(pid)
+    if evt is not None:
+        evt.set()
+        return True
+    return False
+
+
 def iter_sse_pieces(resp, usage: Optional[Dict[str, int]] = None) -> Iterator[str]:
     """从上游的 OpenAI 风格 SSE 流里逐个吐出正文片段。"""
     lines = resp.iter_lines() if hasattr(resp, "iter_lines") else resp
@@ -2841,6 +2862,9 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/personas/(\d+)/images", path)
         if m:
             return self.api_generate_image(int(m.group(1)))
+        m = re.fullmatch(r"/api/personas/(\d+)/chat/interrupt", path)
+        if m:
+            return self.api_chat_interrupt(int(m.group(1)))
         m = re.fullmatch(r"/api/personas/(\d+)/chat", path)
         if m:
             return self.api_chat(int(m.group(1)))
@@ -3840,6 +3864,13 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             lock.release()
 
+    def api_chat_interrupt(self, pid: int) -> None:
+        u = self.require_verified()
+        with db() as conn:
+            get_persona(conn, pid, int(u["id"]))
+        got = cancel_active_chat(pid)
+        return self.send_json(200, {"ok": True, "interrupted": bool(got)})
+
     def api_chat(self, pid: int) -> None:
         u = self.require_verified()
         uid = int(u["id"])
@@ -3870,6 +3901,10 @@ class Handler(BaseHTTPRequestHandler):
         lock = chat_lock(pid)
         if not lock.acquire(blocking=False):
             raise ApiError(409, "TA 还在说上一条，等一等。")
+
+        cancel_evt = threading.Event()
+        with _chat_locks_guard:
+            _chat_cancel_events[pid] = cancel_evt
 
         user_msg_id: Optional[int] = None
         charged_est = 0
@@ -4039,8 +4074,12 @@ class Handler(BaseHTTPRequestHandler):
             collected: List[str] = [first_piece]
             emit({"delta": first_piece})
             upstream_failed = ""
+            cancelled = cancel_evt.is_set()
             try:
                 for piece in stream_iter:
+                    if cancel_evt.is_set():
+                        cancelled = True
+                        break
                     collected.append(piece)
                     emit({"delta": piece})
             except Exception as e:
@@ -4050,6 +4089,16 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             resp = None
+
+            if cancelled:
+                # 玩家又发了新话：立刻停下这条，不保存半截、不扣预扣。
+                # 用户消息保留，下一轮会和更新的消息一起读。
+                if charged_est:
+                    with _db_lock, db() as conn:
+                        conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                                     (charged_est, uid))
+                emit({"interrupted": True, "user_message_id": user_msg_id or 0})
+                return
 
             content = "".join(collected)
             if upstream_failed or not content.strip():
@@ -4177,6 +4226,9 @@ class Handler(BaseHTTPRequestHandler):
                     resp.close()
             except Exception:
                 pass
+            with _chat_locks_guard:
+                if _chat_cancel_events.get(pid) is cancel_evt:
+                    _chat_cancel_events.pop(pid, None)
             lock.release()
 
 
