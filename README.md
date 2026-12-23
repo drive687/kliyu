@@ -81,6 +81,13 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.40 上游 SSE 禁用 gzip（Accept-Encoding: identity），避免网关攒包
+
+- 0.12.39 修了 requests iter_lines 512 字节缓冲；复测又遇到上游 `content-encoding: gzip`：同一 prompt，gzip 下 6 chunk 挤在 0.1s，identity 下 10 chunk 分散 0.9s。上游网关压缩缓冲也会把流式憋成一把。
+- 改：`upstream_open()` 请求头加 `Accept-Encoding: identity`（所有 upstream 调用共用，影响小；SSE 不压缩）。上游的 gzip 就不再憋包，delta 一有就下到前端。
+- 叠加：0.12.39 chunk_size=1 + 0.12.36 前端流式 live + H12。
+- BUILD 0.12.40 / ?v=0.12.40，仅 staging。
+
 ## 0.12.39 修 SSE 的 512 字节攒包：流式终于能逐字出
 
 - 用户问「为什么一下跳完全部信息出来，是网络还是服务器」。实测：staging 公网 SSE 56 个 delta 全在 0.23 秒内到；内部 3 个 delta 在 7.46 秒同一刻。不是代理/网络。

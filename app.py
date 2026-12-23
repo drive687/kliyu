@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.39-2026-12-23"
+BUILD = "0.12.40-2026-12-23"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -1922,6 +1922,9 @@ def upstream_open(
         "Authorization": "Bearer " + upstream_key,
         "Content-Type": "application/json",
         "Accept": "text/event-stream" if stream else "application/json",
+        # 上游网关对 SSE 返回 gzip 时会把小包攒成大包（实测 identity 下 10 个 chunk
+        # 分散在 0.9s，gzip 下 6 个 chunk 挤在 0.1s）。SSE 不要压缩。
+        "Accept-Encoding": "identity",
     }
     sess = _get_upstream_session()
     if sess is not None:
