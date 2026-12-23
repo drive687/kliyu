@@ -81,6 +81,25 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.32 类型翻新：剧情型 / 陪伴型·古法聊天
+
+**新定义（2026-12-23 起）**
+- **剧情型 story**：带场景、剧情、(动作/神态)演绎、互动推进的卡。现有 45 张全部符合此标准 → 全部 type 设为 story。老 10 张示例里的 6 张伴随型（谢燃/余声/祝眠/贺砚书/林知野/沈其微）同步改 story。只改 type，不动其他字段。
+- **陪伴型 companion · 古法聊天**：只聊天，不演剧情、不写动作/神态/环境/旁白、没有场景和任务；但**仍然有人设**（名字、年纪、职业、口吻、经历、喜好、边界，缺一不可）。关系靠一条条日常对话慢慢长出来，不靠数值/攻略/钩子。
+
+**新增文件**
+- `rules/古法聊天-v1.0.md`：陪伴型唯一玩法规则（纯对话、无人称动作描写、有人设、有来有回、别当句号机器、不把聊天演成剧情）。非 Claude 模型追加在扮演执行层后，Claude 分支用 `CLAUDE_ROLEPLAY_INTRO + 古法聊天层`。
+- `app.py` 新增 `COMPANION_SYSTEM_TEMPLATE`（不含"当前场景"一行）与 `load_ancient_chat_layer()`；`build_system_prompt` 按 `card.type` 二选一模板+规则；`type_label` 变「剧情型」/「陪伴型 · 古法聊天」。
+- 解析/补全提示词同步：`CARD_PARSE_PROMPT` 的 type 判定改「凡有剧情线/场景/动作演绎→story，纯聊天→companion，拿不准填 story」；`CREATIVE_FILL_PROMPT` 与 `creative_fill()` 对 companion 不补 scenario、greeting/examples 只写纯聊天文字。
+- 前端 `TYPE_DESC` 改新定义。示例角色 10→12（文案4处）。
+
+**新示例卡（古法聊天 · 无人设剧情）**
+- 林晚 · 29 女 · 旧书修复师（回消息慢，但每句都读过）→ `samples/gemini-11-companion_ancient_bookbinder.json`
+- 周叙 · 30 男 · 结构工程师（话少，句句有回音）→ `samples/gemini-12-companion_ancient_engineer.json`
+- 两张都没有 `scenario`；greeting/examples 全是纯聊天文字，无动作/神态/旁白；但六件人设齐全（voice/background/personality/...）。
+
+**数据迁移** `ky_type_refresh_01232.py`：prod/staging 全部非 story 卡 → story（45 张 prod 全部）；给每个已验证账号补发 2 张古法聊天样板（含 greeting 消息）；dry-run 默认+自动备份+幂等（同名卡存在则跳过）。
+
 ## 0.12.31 修复沈其微「已读乱回」：口癖复读 + 事实题挤牙膏
 
 - **根因**（线上 persona 71，Gemini 4 Argon，37 条消息）：沈其微卡的 voice/语料条/文风条三处重复写死口癖「少来／至于吗／先吃饭」，模型把它们当每轮应答模板；用户追问「你为什么老跟我说至于吗」，它又复读该词。记忆整理器逐字收录复读原句进 summary，形成正反馈。另：被问「我叫什么名字」时套用挤牙膏律答非所问（「你名字。我存的。」）。

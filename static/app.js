@@ -113,8 +113,8 @@
   }
 
   var TYPE_DESC = {
-    story: "有场景、有剧情的角色扮演，TA 会带着自己的立场把故事往前推。",
-    companion: "日常关系里的对话与陪伴，像身边那个会记得你的人。"
+    story: "有场景、有剧情、有动作互动的角色扮演，TA 会演绎情节，把故事往前推。",
+    companion: "古法聊天：不演剧情、不写动作，只以这个人设和你一条条说话，把感情聊出来。"
   };
 
   function typeDesc(type) {
@@ -2595,7 +2595,7 @@
           '<p class="eyebrow">' + (isReg ? "第一次来" : "欢迎回来") + "</p>" +
           "<h1>" + (isReg ? "先给自己留个位置。" : "回到你的角色身边。") + "</h1>" +
           '<p class="lede">跨领域现在需要账号。邮箱是登录名，验证邮件会发到它，也是找回密码的地方。' +
-            "新用户验证邮箱后送 ¥1.88 余额和 10 个示例角色。</p>" +
+            "新用户验证邮箱后送 ¥1.88 余额和 12 个示例角色。</p>" +
           '<form id="auth-form" class="auth-form" novalidate>' +
             '<div class="field"><label for="auth-email">邮箱</label>' +
               '<input id="auth-email" type="email" autocomplete="email" placeholder="name@example.com" maxlength="200"></div>' +
@@ -3456,7 +3456,7 @@
         '<p class="eyebrow">还差一步</p>' +
         "<h1>去邮箱里点一下那条链接。</h1>" +
         '<p class="lede">验证邮件发到了 <strong>' + esc(state.user.email) + "</strong>，48 小时内有效。" +
-          "验证后会送你 ¥1.88 余额和 10 个示例角色。</p>" +
+          "验证后会送你 ¥1.88 余额和 12 个示例角色。</p>" +
         mailNote +
         '<p class="muted small">如果已经在手机或另一个浏览器点过邮件里的链接，这个页面几秒内会自动跳到角色列表；也可以点下面手动刷新。</p>' +
         '<button type="button" class="btn btn-ghost auth-submit" id="verify-check" style="margin-top:10px">我已点过验证，刷新状态</button>' +
