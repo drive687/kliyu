@@ -598,7 +598,30 @@
     var area = document.getElementById("roster-area");
     if (!area) return;
     var activeId = state.chat ? state.chat.personaId : null;
+    var oldList = document.getElementById("conversation-list");
+    var oldScroll = oldList ? oldList.scrollTop : 0;
     area.innerHTML = sidebarRosterHTML(state.personas || [], activeId);
+    var list = document.getElementById("conversation-list");
+    if (list) list.scrollTop = oldScroll;
+  }
+
+  function refreshRosterQuietly() {
+    if (document.hidden || !state.user || !state.user.verified) return;
+    var p = parseHash(location.hash || "#/").path;
+    if (p !== "#/" && p !== "#") return;
+    api("/api/personas").then(function (data) {
+      var now = parseHash(location.hash || "#/").path;
+      if (now !== "#/" && now !== "#") return;
+      var items = (data && data.items) || [];
+      var key = function (list) {
+        return JSON.stringify(list.map(function (x) {
+          return [x.id, x.message_count, x.updated_at, x.last_content];
+        }));
+      };
+      var changed = key(items) !== key(state.personas || []);
+      state.personas = items;
+      if (changed) renderRosterArea();
+    }).catch(function () {});
   }
 
   function wireRosterArea() {
@@ -1635,6 +1658,26 @@
     applyChatAppearance();
     updateSelectionUI();
     hydrateDiagrams(thread);
+    syncSidebarFromChat();
+  }
+
+  function syncSidebarFromChat() {
+    var chat = state.chat;
+    if (!chat || !chat.persona || !chat.personaId || !state.personas) return;
+    var item = state.personas.filter(function (p) {
+      return Number(p.id) === Number(chat.personaId);
+    })[0];
+    if (!item) return;
+    var msgs = chat.messages || [];
+    item.message_count = msgs.length;
+    if (msgs.length) {
+      var last = msgs[msgs.length - 1];
+      var preview = String(last.content || "").replace(/\s+/g, " ").trim();
+      if (preview) item.last_content = preview.slice(0, 90);
+      item.updated_at = last.created_at || Math.floor(Date.now() / 1000);
+    }
+    markChatRead(chat.personaId, msgs.length);
+    renderRosterArea();
   }
 
   function scrollBottom(scroller) {
@@ -4358,6 +4401,10 @@
       });
     }
     window.addEventListener("hashchange", route);
+    setInterval(refreshRosterQuietly, 15000);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) refreshRosterQuietly();
+    });
     document.addEventListener("keydown", function (ev) {
       if (!(ev.metaKey || ev.ctrlKey) || String(ev.key || "").toLowerCase() !== "k") return;
       var search = document.getElementById("roster-search");
