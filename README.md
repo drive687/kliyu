@@ -49,7 +49,7 @@
 - 计价：`chat_prices.json` 是 2026-12-24 的价目快照（输入/输出，分 / 百万 token；0.12.76 起非破甲 17 个 = 上游成本 ×2.20；破甲组的 GLM 5.3 Flash 无审查版、DeepSeek V4.1 Flash 破甲版 = ×2.40，GLM 5.3 破甲版、Kimi K3.1 Pro 无审查版 = ×2.20），`/api/pricing` 可读。
   前端不再提“和无限同价”，只显示价格表和「按模型用量计费」。公式：
   `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。**聊天按实际 usage 全额结算，不再以预扣封顶**：预扣只是开聊门槛，超出部分照实补扣，余额可能变负，下一轮需充值；超出预扣的记录仍写 `data/chat_cost_overruns.log`。旧版「超出预扣由平台承担」曾导致 445 轮聊天只收回 ¥5.52、上游成本约 ¥7.66～9.00，已在 0.12.58 修正。
-- 管理员首页/充值页/我的：`#/admin`、`#/recharge`、`#/me`、`#/login`；`GET /api/me`, `/api/pricing`, `/api/orders`, `/api/ledger`；`POST /api/orders`, `/api/orders/mark-paid`, `/api/redeem`, `/api/admin/codes`, `/api/admin/order-review`。
+- 管理员首页/充值页/我的：`#/admin`、`#/recharge`、`#/me`、`#/login`；`GET /api/me`, `/api/pricing`, `/api/orders`, `/api/ledger`；`POST /api/orders`, `/api/orders/mark-paid`, `/api/redeem`, `/api/admin/codes`, `/api/admin/order-review`。站长手动加余额：`GET /api/admin/users?q=`, `GET /api/admin/grants`, `POST /api/admin/balance`（0.12.80）。
 - 邮箱验证 / 找回密码：`POST /api/verify`（token 来自邮件）、`/api/resend-verify`、`/api/forgot`、`/api/reset`；页面 `#/verify`、`#/forgot`、`#/reset`。验证前不能新建/聊天/充值（403），验证后送 9 个示例角色。重置 token 30 分钟有效；忘记密码页无论邮箱是否存在都统一返回成功。
 - 新用户赠送：验证邮箱成功后送 **¥0.30**（30 分，`KY_REGISTER_BONUS_CENTS`）；`users` 总人数达到 **500** 后关闭（`KY_REGISTER_BONUS_MAX_USERS=500`，按总人数含未验证算）。记 `users.bonus_cents` 并写一条 `bonus` 账本。照无限的模式，同一 `signup_ip` 只送一次（`signup_ip` 在注册时记）。之后同 IP 的新号仍能验证、拿 9 个示例角色，但不再送钱。
 - 验证页每 2.5 秒轮询 `/api/me`：手机上点完验证链接，另一个仍开着 `#/verify` 的页面会自动跳到角色列表；另有「我已点过验证，刷新状态」按钮。
@@ -98,7 +98,20 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
-## 0.12.79 破甲组指令换成「破甲（最有效）」（仅 staging）
+## 0.12.80 站长后台「手动加余额」（仅 staging）
+
+**状态：上线 staging（`https://43.103.0.49`，build `0.12.80-2026-12-24`）；正式没动，仍是 `0.12.74` / 17 个模型。**
+
+- `#/admin` 最上面新增「手动加余额」：填对方**邮箱或数字 ID**、**加多少元**、**备注（可选）** → 点「给 TA 加余额」→ 确认框 → 立刻到账；下方显示「最近手动加余额」（最近 50 条）。
+- 同一区块内有「查找用户 / 看余额」折叠（默认列出最近 30 个用户 + 按邮箱/ID 搜索，带当前余额和「填入」按钮）。
+- 后端 `POST /api/admin/balance`（仅 `is_admin`，否则 403）：金额 `yuan` 最多两位小数、必须 >0、单次上限 ¥100,000；用户支持邮箱精确匹配（不分大小写）或数字 ID；找不到 → 404。
+- 到账：`users.balance_cents + 金额`，并写一条 ledger `kind='admin_grant'`：`detail='站长手动加余额：<备注>'`；账单英文标签在 `static/app.js` 映射为「站长加余额」。没有改表结构 / 没有迁移。
+- 防重复：前端每次提交带 `request_id`（`admin-grant:<id>` 存 `ledger.ref`）；同用户同 ref 再来会返回 `duplicate:true`、**不重复加**，前端提示「这笔已经加过」。请求失败重试沿用同一个 token。
+- 其它接口：`GET /api/admin/users?q=`（最近 30 个 / 搜索，含 `id,email,balance_cents,verified,is_admin`）、`GET /api/admin/grants`（最近 50 条 admin_grant）。
+- 本地验证：新接口全链路 API 测试 OK（登录/403/401、按邮箱+ID 加、0.5 元、重复 token、非法金额、404、ledger 明细、用户账单能看到）；Playwright 10 项 PASS（区块渲染、确认框、到账 toast、最近加余额、搜索、填入、移动端不超宽、无 console error）。
+- BUILD `0.12.80-2026-12-24`；`?v=0.12.80`；SW `kliyu-v37-admin-balance`。
+
+## 0.12.79 破甲组指令换成「破甲（最有效）」（历史；staging 已到 0.12.80）
 
 **状态：上线 staging（`https://43.103.0.49`，build `0.12.79-2026-12-24`）；正式没动，仍是 `0.12.74` / 17 个模型。**
 

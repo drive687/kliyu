@@ -3603,7 +3603,7 @@
   }
 
   function ledgerRowsHTML(items) {
-      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", image: "生成插画", image_refund: "插画失败退回", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", refund: "计费异常退款" };
+      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", image: "生成插画", image_refund: "插画失败退回", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", refund: "计费异常退款", admin_grant: "站长加余额" };
     if (!items || !items.length) return '<div class="empty">还没有账单。</div>';
     return items.map(function (x) {
       var amt = Number(x.amount_cents || 0);
@@ -3819,12 +3819,15 @@
     var seq = ++state.renderSeq;
     state.chat = null;
     app.innerHTML = '<div class="loading">……</div>';
-    Promise.all([api("/api/admin/orders"), api("/api/admin/codes"), api("/api/admin/feedback")]).then(function (res) {
+    Promise.all([api("/api/admin/orders"), api("/api/admin/codes"), api("/api/admin/feedback"),
+      api("/api/admin/users"), api("/api/admin/grants")]).then(function (res) {
       if (seq !== state.renderSeq) return;
       var orders = (res[0] && res[0].items) || [];
       var codes = (res[1] && res[1].items) || [];
       var feedbackItems = (res[2] && res[2].items) || [];
       var feedbackUnread = (res[2] && res[2].unread) || 0;
+      var adminUsers = (res[3] && res[3].items) || [];
+      var adminGrants = (res[4] && res[4].items) || [];
       var bonusInfo = res[0] && res[0].signup_bonus;
       var orderHtml = !orders.length ? '<div class="empty">还没有充值订单。</div>' :
         orders.map(function (o) {
@@ -3848,6 +3851,30 @@
               (o.note ? "<span>" + esc(o.note) + "</span>" : "") + "</div>" +
             actions +
           "</div>";
+        }).join("");
+      var adminUsersHTML = function (items) {
+        if (!items.length) return '<div class="empty">没有用户。</div>';
+        return items.map(function (x) {
+          return '<div class="code-row">' +
+            '<span><strong>#' + esc(x.id) + '</strong> ' + esc(x.email) +
+              (x.verified ? "" : ' <span class="muted small">未验证</span>') +
+              (x.is_admin ? ' <span class="muted small">站长</span>' : "") + "</span>" +
+            '<span>余额 ' + esc(money(x.balance_cents)) + "</span>" +
+            '<button type="button" class="btn btn-ghost btn-small" data-fill-user="' + esc(x.email) + '">填入</button>' +
+          "</div>";
+        }).join("");
+      };
+      var adminUsersHtml = adminUsersHTML(adminUsers);
+      var adminGrantsHtml = !adminGrants.length ? '<div class="empty">还没有手动加过余额。</div>' :
+        adminGrants.map(function (g) {
+          return '<div class="admin-order">' +
+            '<div class="admin-order-top"><strong>' + esc(g.email || ("用户 #" + g.user_id)) + "</strong>" +
+              '<span class="ost ok">+' + esc(money(g.amount_cents)) + "</span></div>" +
+            '<div class="admin-order-meta">' +
+              "<span>加后余额 " + esc(money(g.balance_cents)) + "</span>" +
+              (g.detail ? "<span>" + esc(g.detail) + "</span>" : "") +
+              "<span>" + esc(timeText(g.created_at)) + "</span>" +
+            "</div></div>";
         }).join("");
       var codeHtml = !codes.length ? '<div class="empty">还没有兑换码。</div>' :
         codes.map(function (c) {
@@ -3884,6 +3911,35 @@
               (bonusInfo.active ? esc(money(bonusInfo.cents)) + ' 余额' : '已关闭') +
               (bonusInfo.active ? '（达到上限后关闭）' : '') + '</p>' : '') +
           '</div>' +
+          '<section class="wallet-card" id="admin-balance-section">' +
+            '<div class="wallet-card-head"><h2>手动加余额</h2>' +
+              '<span class="muted small">直接到账 · 写账本</span></div>' +
+            '<form id="admin-balance-form">' +
+              '<div class="field"><label for="admin-balance-user">用户邮箱 / 数字 ID</label>' +
+                '<input id="admin-balance-user" type="text" list="admin-users-list" autocomplete="off" placeholder="someone@qq.com 或 12">' +
+              '</div>' +
+              '<div class="field"><label for="admin-balance-yuan">加多少（元）</label>' +
+                '<input id="admin-balance-yuan" type="text" inputmode="decimal" autocomplete="off" placeholder="10">' +
+              '</div>' +
+              '<div class="field"><label for="admin-balance-note">备注（可选）</label>' +
+                '<input id="admin-balance-note" type="text" autocomplete="off" placeholder="例如：活动奖励 / 补偿">' +
+              '</div>' +
+              '<div class="admin-actions"><button type="submit" class="btn btn-ink" id="admin-balance-submit">给 TA 加余额</button></div>' +
+            '</form>' +
+            '<datalist id="admin-users-list">' + adminUsers.map(function (x) {
+              return '<option value="' + esc(x.email) + '">#' + esc(x.id) + " · 余额 " + esc(money(x.balance_cents)) + "</option>";
+            }).join("") + '</datalist>' +
+            '<p class="muted small">加完立刻到账，不用等充值审核。这笔会写进对方的账单，备注也会显示在对方账单里。</p>' +
+            '<details class="admin-user-details"><summary>查找用户 / 看余额（最近 30 个）</summary>' +
+              '<form id="admin-user-search-form" class="inline-form">' +
+                '<input id="admin-user-search-q" type="text" autocomplete="off" placeholder="邮箱或数字 ID">' +
+                '<button type="submit" class="btn btn-ghost btn-small">查找</button>' +
+              '</form>' +
+              '<div id="admin-user-results">' + adminUsersHtml + '</div>' +
+            '</details>' +
+            '<div class="wallet-card-head" style="margin-top:16px"><h2>最近手动加余额</h2></div>' +
+            adminGrantsHtml +
+          '</section>' +
           '<section class="wallet-card"><div class="wallet-card-head"><h2>充值订单</h2>' +
             '<button type="button" class="btn btn-ghost btn-small" id="admin-refresh">刷新</button></div>' +
             orderHtml + "</section>" +
@@ -3974,6 +4030,59 @@
         }).catch(function (err) {
           showToast(err.message || "生成失败。", 4600);
           btn.disabled = false;
+        });
+      });
+      var bindUserFill = function () {
+        Array.prototype.forEach.call(document.querySelectorAll("[data-fill-user]"), function (b) {
+          b.addEventListener("click", function () {
+            var inp = $("#admin-balance-user");
+            if (inp) { inp.value = b.getAttribute("data-fill-user") || ""; inp.focus(); }
+          });
+        });
+      };
+      bindUserFill();
+      $("#admin-user-search-form").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var q = ($("#admin-user-search-q").value || "").trim();
+        api("/api/admin/users" + (q ? "?q=" + encodeURIComponent(q) : "")).then(function (d) {
+          var box = $("#admin-user-results");
+          if (box) box.innerHTML = adminUsersHTML((d && d.items) || []);
+          bindUserFill();
+        }).catch(function (err) { showToast(err.message || "查找失败。"); });
+      });
+      var pendingGrantReq = "";
+      $("#admin-balance-form").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var ident = ($("#admin-balance-user").value || "").trim();
+        var yuan = ($("#admin-balance-yuan").value || "").trim();
+        var note = ($("#admin-balance-note").value || "").trim();
+        if (!ident) { showToast("填对方邮箱或数字 ID。"); return; }
+        if (!/^\d+(\.\d{1,2})?$/.test(yuan) || !(parseFloat(yuan) > 0)) {
+          showToast("金额要大于 0，最多两位小数。"); return;
+        }
+        var submitGrant = function () {
+          var btn = $("#admin-balance-submit");
+          btn.disabled = true;
+          if (!pendingGrantReq) pendingGrantReq = "web-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+          api("/api/admin/balance", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ user: ident, yuan: yuan, note: note, request_id: pendingGrantReq })
+          }).then(function (d) {
+            pendingGrantReq = "";
+            showToast((d && d.duplicate ? "这笔已经加过，未重复入账：" : "已加 ") +
+              ((d && d.email) || ident) + " " + money((d && d.amount_cents) || 0) +
+              "，当前余额 " + money((d && d.balance_cents) || 0) + "。", 5200);
+            if (state.user && Number(state.user.id) === Number(d && d.user_id)) {
+              state.user.balance_cents = d.balance_cents;
+            }
+            renderAdmin();
+          }).catch(function (err) {
+            showToast(err.message || "加余额失败。", 5000);
+            btn.disabled = false;
+          });
+        };
+        confirmDialog("给 " + ident + " 加 " + money(Math.round(parseFloat(yuan) * 100)) + " 余额？加完立刻到账。").then(function (ok) {
+          if (ok) submitGrant();
         });
       });
     }).catch(function (err) {
