@@ -230,6 +230,16 @@ textarea {
   text-underline-offset: 3px;
 }
 
+button.notice-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
 .brand {
   display: inline-flex;
   align-items: center;
@@ -1689,6 +1699,22 @@ textarea {
   width: 100%;
   height: auto;
   border-radius: 10px;
+}
+
+.qqgroup-box {
+  margin: 18px auto 12px;
+  padding: 20px 14px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: #fff;
+}
+
+.qqgroup-number {
+  margin: 0 0 14px;
+  font-size: 32px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 1px;
 }
 
 .wecom-sheet .small {

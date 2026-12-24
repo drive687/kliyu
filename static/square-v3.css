@@ -231,6 +231,10 @@ body.sq-shell-mode {
   border-radius: 2px;
 }
 
+.qqgroup-box {
+  border-radius: var(--sq-radius);
+}
+
 .sheet-tags,
 .chips {
   gap: 6px;

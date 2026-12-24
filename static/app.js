@@ -316,8 +316,9 @@
   function announcementHTML() {
     return '<section class="site-notice" role="note" aria-label="公告">' +
       '<span class="notice-tag">公告</span>' +
-      "<p>欢迎来到跨领域，带ta来到你的身边。制作不易，多多包涵。如有问题可通过" +
-        '<a class="notice-link" href="/static/wxqr.png" target="_blank" rel="noopener" data-wecom-open>企业微信</a>联系我，只要不找茬都会尽量做好。</p>' +
+      "<p>欢迎来到跨领域，带ta来到你的身边。制作不易，多多包涵。如有问题可加" +
+        '<button type="button" class="notice-link" data-contact-open aria-haspopup="dialog">QQ群 467086608</button>' +
+        "联系我，只要不找茬都会尽量做好。</p>" +
     "</section>" +
     '<section class="site-notice" role="note" aria-label="更新公告">' +
       '<span class="notice-tag">更新</span>' +
@@ -4333,26 +4334,46 @@
     if (booted) return;
     booted = true;
     gate.hidden = true;
-    var wecomDialog = document.getElementById("wecom-dialog");
-    if (wecomDialog) {
+    var contactDialog = document.getElementById("wecom-dialog");
+    if (contactDialog) {
       document.addEventListener("click", function (ev) {
-        var trigger = ev.target.closest ? ev.target.closest("[data-wecom-open]") : null;
+        var trigger = ev.target.closest ? ev.target.closest("[data-contact-open]") : null;
         if (!trigger) return;
         if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
-        if (typeof wecomDialog.showModal === "function") {
+        if (typeof contactDialog.showModal === "function") {
           ev.preventDefault();
-          var wecomQr = document.getElementById("wecom-qr");
-          if (wecomQr && !wecomQr.getAttribute("src")) {
-            wecomQr.src = wecomQr.getAttribute("data-src") || "/static/wxqr.png";
-          }
-          if (!wecomDialog.open) wecomDialog.showModal();
+          if (!contactDialog.open) contactDialog.showModal();
         }
       });
-      wecomDialog.addEventListener("click", function (ev) {
-        if (ev.target === wecomDialog) wecomDialog.close();
+      contactDialog.addEventListener("click", function (ev) {
+        if (ev.target === contactDialog) contactDialog.close();
       });
       var wecomClose = document.getElementById("wecom-close");
-      if (wecomClose) wecomClose.addEventListener("click", function () { wecomDialog.close(); });
+      if (wecomClose) wecomClose.addEventListener("click", function () { contactDialog.close(); });
+      var qqCopy = document.getElementById("qqgroup-copy");
+      if (qqCopy) qqCopy.addEventListener("click", function () {
+        var num = "467086608";
+        var fallback = function () {
+          var ta = document.createElement("textarea");
+          ta.value = num;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          var ok = false;
+          try { ok = document.execCommand("copy"); } catch (e) {}
+          ta.remove();
+          showToast(ok ? "群号已复制：" + num : "群号是 " + num + "，请手动复制。", 4000);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(num).then(function () {
+            showToast("群号已复制：" + num);
+          }, fallback);
+        } else {
+          fallback();
+        }
+      });
     }
 
     var updateDialog = document.getElementById("update-dialog");
