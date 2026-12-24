@@ -81,11 +81,23 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.55 注册用户改为每天 10:30 / 21:00 汇总
+
+- 0.12.54 的逐条「有新用户注册」推送取消（太吵）。`order_alerts.py` 默认每分钟模式之后**只推充值订单**。
+- 新增 `--user-summary` 模式，cron 每天 **10:30、21:00** 各跑一次：按 `user_max_id` 增量汇总上次汇总以来的新用户——新增人数、已验证/未验证数、累计人数、名单（最多前 20 条，超出提示去后台看）；**没有新增就不发**。
+- 汇总游标仍是 `data/order_alerts_state.json` 的 `user_max_id`（当前 37，截至 0.12.54 已推过的 34–37 不重复）。
+- 充值订单仍即时推：15 分钟未点「我已付款」会自动失效，不能等汇总。
+- cron 新增两条（用同一条 `flock` 锁避免和每分钟的订单提醒撞车）：
+  - `30 10 * * * flock /tmp/kliyu-order-alerts.lock /usr/bin/python3 /opt/kliyu/order_alerts.py --user-summary >> /var/log/kliyu_order_alerts.log 2>&1`
+  - `0 21 * * * flock /tmp/kliyu-order-alerts.lock /usr/bin/python3 /opt/kliyu/order_alerts.py --user-summary >> /var/log/kliyu_order_alerts.log 2>&1`
+- BUILD 0.12.55 / ?v=0.12.55；SW `kliyu-v12-user-digest`。
+
 ## 0.12.54 新注册用户也推送
 
 - `order_alerts.py` 增加新注册用户推送：按 `users.id` 增量扫描，新账号出现后推一条「👤【跨领域】有新用户注册」，含邮箱、用户 id、注册时间、是否已验证、当前注册总人数。
 - 去重游标是 `data/order_alerts_state.json` 的 `user_max_id`；推送失败下分钟重试；没有游标时首次运行只把当前最大 id 记成基线，不把历史用户刷屏。
 - cron 仍是每分钟那条 `order_alerts.py`；BUILD 0.12.54 / ?v=0.12.54；SW `kliyu-v11-user-alerts`。
+- 0.12.55 已改成每天 10:30 / 21:00 一份汇总，不再逐条推。
 
 ## 0.12.53 新用户赠送改为 ¥0.30 + 满 100 注册用户关闭
 
@@ -659,7 +671,13 @@ python3 health_check.py          # 写日志式：OK 或打印问题（同一 ke
 ```
 * * * * * flock -n /tmp/kliyu-order-alerts.lock /usr/bin/python3 /opt/kliyu/order_alerts.py >> /var/log/kliyu_order_alerts.log 2>&1
 ```
-`order_alerts.py` 读 `orders.status='pending'`：新下单推一条，用户点「我已付款」后推一条「待确认」；同一个订单每种状态只推一次。另按 `users.id` 增量推新注册用户（`state.user_max_id` 游标，带当前注册总人数）。手动测试：`python3 order_alerts.py --test`（发一条测试消息）或 `--dry-run`（只打印）。
+`order_alerts.py` 读 `orders.status='pending'`：新下单推一条，用户点「我已付款」后推一条「待确认」；同一个订单每种状态只推一次。手动测试：`python3 order_alerts.py --test`（发一条测试消息）或 `--dry-run`（只打印）。
+
+新注册用户每天汇总两次（有新增才发；按 `state.user_max_id` 增量，一条消息最多列 20 人）：
+```
+30 10 * * * flock /tmp/kliyu-order-alerts.lock /usr/bin/python3 /opt/kliyu/order_alerts.py --user-summary >> /var/log/kliyu_order_alerts.log 2>&1
+0 21 * * * flock /tmp/kliyu-order-alerts.lock /usr/bin/python3 /opt/kliyu/order_alerts.py --user-summary >> /var/log/kliyu_order_alerts.log 2>&1
+```
 
 ## 接口
 
