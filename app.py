@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.57-2026-12-24"
+BUILD = "0.12.58-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -311,7 +311,7 @@ def send_mail(to: str, subject: str, body: str) -> bool:
 
 
 def load_chat_prices() -> Dict[str, Dict[str, float]]:
-    """价格快照（分 / 百万 token），按领域上游 2026-12-22 粉丝价 ×1.30 取整。"""
+    """价格快照（分 / 百万 token），按上游成本 ×2.00 取整（DeepSeek 也按官方直连 ×2）。"""
     try:
         d = json.loads(CHAT_PRICES_FILE.read_text(encoding="utf-8"))
         src = d.get("chat") if isinstance(d, dict) else None
@@ -4244,9 +4244,10 @@ class Handler(BaseHTTPRequestHandler):
                         pass
                     break
 
-            # 预扣就是本次最多能扣的钱：上游 usage 偶发把缓存输入报得很大，
-            # 不能让结算把余额扣成负数。超出预扣的部分由平台承担并记日志。
-            settled = min(actual, charged_est)
+            # 预扣只负责开聊前的余额门槛；结算按上游 usage 全额扣。
+            # 上游会把缓存输入报得比预估大，超出预扣的部分以前由平台承担，
+            # 这会让按量业务越聊越亏。现在照实结算，余额可能变负，下一轮需充值。
+            settled = actual
             if actual > charged_est:
                 try:
                     with (DATA_DIR / "chat_cost_overruns.log").open("a", encoding="utf-8") as fh:
@@ -4290,8 +4291,8 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
                 bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
                 detail = ("重新生成 · " if regenerate_id else "对话 · ") + chosen_model
-                if settled < actual:
-                    detail += "（用量超出预估，按预扣封顶）"
+                if actual > charged_est:
+                    detail += "（用量超出预估，按实际用量结算）"
                 add_ledger(conn, uid, "chat", -settled, bal + image_cost, detail, str(aid))
                 if image_ok:
                     add_ledger(conn, uid, "image", -image_cost, bal,

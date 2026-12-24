@@ -1,74 +1,74 @@
 {
-  "source": "domain fan pricing 2026-12-22, markup 1.30 (ceil to cent); DeepSeek models stay on official-direct pricing; qwen3.7-plus uses 不鸣AI BY-default",
+  "source": "2026-12-24 repricing: upstream cost x2.00 (ceil to cent); DeepSeek official-direct cost x2.00; qwen3.7-plus BY-default cost x2.00",
   "unit": "cents per 1,000,000 tokens",
   "chat": {
     "claude-sonnet-5-5": {
-      "in": 59,
-      "out": 293
+      "in": 90,
+      "out": 450
     },
     "deepseek-flash": {
-      "in": 260,
-      "out": 1037
+      "in": 520,
+      "out": 2074
     },
     "deepseek-v4-pro": {
-      "in": 1141,
-      "out": 3422
+      "in": 2282,
+      "out": 6844
     },
     "gemini-4-argon": {
-      "in": 49,
-      "out": 241
+      "in": 74,
+      "out": 370
     },
     "gemini-4-carbon": {
-      "in": 1092,
-      "out": 5441
+      "in": 1680,
+      "out": 8370
     },
     "gemini-4-hydrogen": {
-      "in": 336,
-      "out": 1662
+      "in": 516,
+      "out": 2556
     },
     "gemini-4-neon": {
-      "in": 1334,
-      "out": 6662
+      "in": 2052,
+      "out": 10248
     },
     "glm-5.3-flash": {
-      "in": 527,
-      "out": 1404
+      "in": 810,
+      "out": 2160
     },
     "gpt-6-astra": {
-      "in": 195,
-      "out": 975
+      "in": 300,
+      "out": 1500
     },
     "gpt-6.2-sol": {
-      "in": 125,
-      "out": 613
+      "in": 192,
+      "out": 942
     },
     "gpt-6.3-astra": {
-      "in": 188,
-      "out": 936
+      "in": 288,
+      "out": 1440
     },
     "mimo-v2.6-pro": {
-      "in": 176,
-      "out": 351
+      "in": 270,
+      "out": 540
     },
     "minimax-m4": {
-      "in": 155,
-      "out": 597
+      "in": 238,
+      "out": 918
     },
     "glm-5.3": {
-      "in": 42,
-      "out": 130
+      "in": 64,
+      "out": 200
     },
     "glm-5.3-flashx": {
-      "in": 23,
-      "out": 82
+      "in": 34,
+      "out": 126
     },
     "kimi-k3.1-pro": {
-      "in": 163,
-      "out": 813
+      "in": 250,
+      "out": 1250
     },
     "qwen3.7-plus": {
-      "in": 263,
-      "out": 1046
+      "in": 404,
+      "out": 1608
     }
   }
 }

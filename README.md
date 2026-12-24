@@ -44,9 +44,9 @@
   - 金额 ¥1–¥5000；`pay_cents` 自动加 1–99 分尾数区分订单，不是手续费，全额到账。
   - 未标记付款 15 分钟失效；点了「我已付款」后 24 小时等站长审核。站长页面 `/admin` 可以「通过 / 拒绝」；通过后余额 = `pay_cents`（含尾数）。
   - 兑换码 `KY…`：站长生成，一次性使用；`/recharge` 可以兑。
-- 计价：`chat_prices.json` 是 2026-12-22 的价目快照（输入/输出，分 / 百万 token），`/api/pricing` 可读。
+- 计价：`chat_prices.json` 是 2026-12-24 的价目快照（输入/输出，分 / 百万 token；上游成本 ×2.00），`/api/pricing` 可读。
   前端不再提“和无限同价”，只显示价格表和「按模型用量计费」。公式：
-  `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。 **聊天结算最多只扣当次预扣的钱**：上游 usage 偶发把 Claude 的缓存输入报得极大（曾出现 23.5k 估算 → 321k prompt_tokens，一条 Claude Opus 5.5 要 ¥21.16 → 负余额）；现在超出预扣部分平台承担，写 `data/chat_cost_overruns.log`，不会再出现负余额。
+  `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。**聊天按实际 usage 全额结算，不再以预扣封顶**：预扣只是开聊门槛，超出部分照实补扣，余额可能变负，下一轮需充值；超出预扣的记录仍写 `data/chat_cost_overruns.log`。旧版「超出预扣由平台承担」曾导致 445 轮聊天只收回 ¥5.52、上游成本约 ¥7.66～9.00，已在 0.12.58 修正。
 - 管理员首页/充值页/我的：`#/admin`、`#/recharge`、`#/me`、`#/login`；`GET /api/me`, `/api/pricing`, `/api/orders`, `/api/ledger`；`POST /api/orders`, `/api/orders/mark-paid`, `/api/redeem`, `/api/admin/codes`, `/api/admin/order-review`。
 - 邮箱验证 / 找回密码：`POST /api/verify`（token 来自邮件）、`/api/resend-verify`、`/api/forgot`、`/api/reset`；页面 `#/verify`、`#/forgot`、`#/reset`。验证前不能新建/聊天/充值（403），验证后送 9 个示例角色。重置 token 30 分钟有效；忘记密码页无论邮箱是否存在都统一返回成功。
 - 新用户赠送：验证邮箱成功后送 **¥0.30**（30 分，`KY_REGISTER_BONUS_CENTS`）；`users` 总人数达到 **100** 后关闭（`KY_REGISTER_BONUS_MAX_USERS`，按总人数含未验证算）。记 `users.bonus_cents` 并写一条 `bonus` 账本。照无限的模式，同一 `signup_ip` 只送一次（`signup_ip` 在注册时记）。之后同 IP 的新号仍能验证、拿 9 个示例角色，但不再送钱。
@@ -65,7 +65,7 @@
 - **每轮花费可见**：每条 AI 回复下面显示「本轮花费 ¥x.xx」（`messages.cost_cents`，新消息起有；历史消息不补）。
 - **模型选择处的轮数估算**：每个模型后面标 `¥10 ≈ 短 N 轮 / 长 M 轮`（短对话按 5,000 token/轮、长对话按 12,000 token/轮估；每次最低 1 分）；价格表同样显示。
 - **站内公告**：首页和登录页顶部有「公告」块，含 QQ 群 467086608 联系方式。
-- **速度优化**：聊天结算/预扣不改；HTTP 连接复用（requests Session，失败自动回退 urllib）、服务端关 Nagle、规则文件按 mtime 缓存、前端 SSE 改为 requestAnimationFrame 合并渲染。
+- **速度优化**：HTTP 连接复用（requests Session，失败自动回退 urllib）、服务端关 Nagle、规则文件按 mtime 缓存、前端 SSE 改为 requestAnimationFrame 合并渲染。
 - **首页 / 我的角色**：剧情型、陪伴型分成两组，各有位数和一句话说明；新建确认页的类型选项也用同一句说明
 - **新建角色**：粘贴文字或上传 `.txt / .md / .json / .docx` → Claude 整理 + Gemini 补全空缺 → 可以逐项改 → 创建。`.docx` 用 `POST /api/extract-docx`（登录且验证邮箱后），服务器只读 `word/document.xml` 抽段落文字，5 MB 上限，整份文档不分格式只取正文
 - 整理解析容错：`extract_json_object` 可容忍模型回复前后的解释文字、代码围栏、未转义换行和尾逗号；模型回了非 JSON 会先让同一模型再试一次（失败调用不计用户用量），两个模型都失败才 502；失败原文会记到 `data/parse_failures.log` 供排查
@@ -80,6 +80,13 @@
 - 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（官方直连）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
+
+## 0.12.58 聊天调价：售价 = 上游成本 ×2.00，并改按实际用量结算
+
+- 2026-12-24 上游用量日志：380 条调用、用量 ¥7.6297，平均 **¥0.020078/条（2.0078 分）**。此前按量售价仅上游 ×1.30，且 445 轮样本里 188 轮触发「预扣封顶」只收了 1 分，导致实收 ¥5.52、上游成本约 ¥7.66～9.00，聊天毛利为负。
+- `chat_prices.json` 全部 17 个文本模型改为 **上游成本 ×2.00，向上取整到分**（原来是 ×1.30；两个 DeepSeek 官方直连也按成本 ×2，千问按 BY-default 成本 ×2）。例：Claude Sonnet 5.5 **59/293 → 90/450**，DeepSeek Flash **260/1037 → 520/2074**，Gemini 4 Argon **49/241 → 74/370**；完整价目以 `chat_prices.json` / `/api/pricing` 为准。图片仍 43 分/张（上游 33 分，毛利 10 分），不动。
+- 聊天结算从 `min(actual, 预扣)` 改为 **`settled = actual`（按上游 usage 全额扣）**：预扣仍是开聊前的余额门槛；实际高于预扣时照实补扣，余额可能变负，之后因 `balance_cents < 预扣` 不能再开聊，充值后恢复。失败/主动中断仍全额退回。`ledger.detail` 新记录「用量超出预估，按实际用量结算」，`chat_cost_overruns.log` 保留。
+- BUILD 0.12.58 / ?v=0.12.58；SW `kliyu-v15-price-2x`。
 
 ## 0.12.57 微信充值入口先下掉
 
