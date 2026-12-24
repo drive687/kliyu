@@ -284,6 +284,7 @@ MAX_DOCX_XML_BYTES = 8 * 1024 * 1024
 MAX_DOCX_REQUEST_BYTES = 16_000_000
 MAX_SOURCE_REQUEST_BYTES = 8_000_000
 PARSE_MAX_TOKENS = 2600
+PARSE_TIMEOUT = 300
 # 0.12.69：记忆整理不能再用会「长考」的 DeepSeek Flash。导入稍长（或稍复杂）
 # 的旧对话时，reasoning_tokens 会把 max_tokens 全部吃掉，正文被截断成空串，
 # 导入就报「记忆整理失败」。GLM 5.3 FlashX 同价位（¥0.17 / ¥0.63 每百万 token），
@@ -2453,7 +2454,8 @@ def parse_once_with_model(text: str, model: str,
         {"role": "system", "content": CARD_PARSE_PROMPT},
         {"role": "user", "content": "请整理下面的人设：\n\n" + text},
     ]
-    raw = upstream_text(messages, model, max_tokens=PARSE_MAX_TOKENS, temperature=0.2, usage=usage)
+    raw = upstream_text(messages, model, max_tokens=PARSE_MAX_TOKENS, temperature=0.2,
+                        usage=usage, timeout=PARSE_TIMEOUT)
     data = extract_json_object(raw)
     raw_attempts = [raw]
     if data is None:
@@ -2464,7 +2466,7 @@ def parse_once_with_model(text: str, model: str,
                        "第一字符是 {，最后是 }；不要解释，不要 Markdown，不要代码围栏。",
         }]
         raw = upstream_text(retry_messages, model, max_tokens=PARSE_MAX_TOKENS,
-                            temperature=0.1, usage=usage)
+                            temperature=0.1, usage=usage, timeout=PARSE_TIMEOUT)
         raw_attempts.append(raw)
         data = extract_json_object(raw)
     if data is None:
@@ -2542,6 +2544,7 @@ def creative_fill(
                 max_tokens=1300,
                 temperature=0.85,
                 usage=call_usage,
+                timeout=PARSE_TIMEOUT,
             )
             data = extract_json_object(raw)
             if not isinstance(data, dict):
