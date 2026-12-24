@@ -23,31 +23,37 @@
     var map = window.__kliyuBootPrefetch = {};
     var started = Date.now();
     function warm(path) {
-      if (map[path]) return;
+      if (map[path]) return map[path].p;
       map[path] = { at: started, p: fetch(path, { credentials: "same-origin" }).catch(function () { return null; }) };
+      return map[path].p;
+    }
+    function warmRoute() {
+      var hash = location.hash || "";
+      var chat = /^#\/chat\/(\d+)$/.exec(hash);
+      if (chat) {
+        warm("/api/personas");
+        warm("/api/personas/" + chat[1]);
+        warm("/api/models");
+      } else if (hash === "" || hash === "#" || hash === "#/") {
+        warm("/api/personas");
+        warm("/api/models");
+        var last = 0;
+        try { last = Number(localStorage.getItem("ky_last_persona_id") || 0); } catch (e) {}
+        if (last > 0) warm("/api/personas/" + last);
+      } else if (hash === "#/recharge") {
+        warm("/api/orders");
+        warm("/api/ledger");
+        warm("/api/qr");
+        warm("/api/pricing");
+      }
     }
     warm("/api/me");
     var known = false;
     try { known = localStorage.getItem("ky_has_session") === "1"; } catch (e) {}
-    if (!known) return; /* 没登录过就只问 /api/me（200 user:null），不要发一堆 401 */
-    var hash = location.hash || "";
-    var chat = /^#\/chat\/(\d+)$/.exec(hash);
-    if (chat) {
-      warm("/api/personas");
-      warm("/api/personas/" + chat[1]);
-      warm("/api/models");
-    } else if (hash === "" || hash === "#" || hash === "#/") {
-      warm("/api/personas");
-      warm("/api/models");
-      var last = 0;
-      try { last = Number(localStorage.getItem("ky_last_persona_id") || 0); } catch (e) {}
-      if (last > 0) warm("/api/personas/" + last);
-    } else if (hash === "#/recharge") {
-      warm("/api/orders");
-      warm("/api/ledger");
-      warm("/api/qr");
-      warm("/api/pricing");
-    }
+    /* 没登录过就只问 /api/me（200 user:null），不要发一串 401。
+       app.js 的路由会在登录后把 ky_has_session 设上；下次打开就能整套预取。 */
+    if (!known) return;
+    warmRoute();
   })();
   </script>
   <link rel="stylesheet" href="/static/styles.css?v=0.12.68">
