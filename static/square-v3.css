@@ -2264,6 +2264,124 @@ body.sq-shell-mode {
   }
 }
 
+/* ---------- 0.12.71 售后 QQ 群 / 意见收集箱 ---------- */
+
+.sq-support {
+  display: flex;
+  gap: 8px;
+  padding: 0 10px 10px;
+}
+
+.sq-support button,
+.sq-support a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: 5px;
+  min-height: 34px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--sq-radius);
+  background: var(--bg);
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 10px;
+  line-height: 1.25;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.sq-support button:hover,
+.sq-support a:hover {
+  border-color: var(--accent);
+  background: var(--surface);
+  color: var(--accent-2);
+}
+
+.sq-support .sq-support-qq {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  font-weight: 600;
+}
+
+.sq-support .sq-support-qq b {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.sq-support .sq-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.composer-support {
+  display: block;
+  margin-top: 3px;
+  font-size: 10px;
+  letter-spacing: 0;
+}
+
+.composer-support .notice-link {
+  font-size: 10px;
+  text-underline-offset: 2px;
+}
+
+.me-support .me-support-qq {
+  margin: 0 2px;
+  color: var(--accent-2);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.feedback-count {
+  margin-top: 4px;
+  color: var(--ink-3);
+  font-size: 11px;
+  text-align: right;
+}
+
+.feedback-help p {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.admin-feedback {
+  padding: 14px 0;
+}
+
+.admin-feedback + .admin-feedback {
+  border-top: 1px solid var(--line);
+}
+
+.admin-feedback-body {
+  margin: 8px 0 6px;
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.admin-feedback.is-unread .admin-feedback-body {
+  font-weight: 600;
+}
+
+.admin-feedback-list {
+  max-height: 620px;
+  overflow-y: auto;
+}
+
+@media (max-width: 760px) {
+  .sq-support {
+    padding: 0 2px 8px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

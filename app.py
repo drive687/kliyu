@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.70-2026-12-24"
+BUILD = "0.12.71-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -797,6 +797,17 @@ CREATE TABLE IF NOT EXISTS generated_images (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_generated_images_persona ON generated_images(persona_id, id DESC);
+CREATE TABLE IF NOT EXISTS feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 0,
+    content TEXT NOT NULL,
+    page TEXT NOT NULL DEFAULT '',
+    contact TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    read_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_feedback_user ON feedback(user_id, created_at DESC);
 """
 
 
@@ -2942,6 +2953,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_admin_orders()
         if path == "/api/admin/codes":
             return self.api_admin_codes_list()
+        if path == "/api/admin/feedback":
+            return self.api_admin_feedback_list()
         if path == "/api/personas":
             u = self.require_user()
             with db() as conn:
@@ -3049,6 +3062,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_admin_order_review()
         if path == "/api/admin/codes":
             return self.api_admin_codes_create()
+        if path == "/api/admin/feedback":
+            return self.api_admin_feedback_action()
+        if path == "/api/feedback":
+            return self.api_feedback_create()
         if path == "/api/extract-docx":
             return self.api_extract_docx()
         if path == "/api/personas/parse":
@@ -3525,6 +3542,73 @@ class Handler(BaseHTTPRequestHandler):
                 except sqlite3.IntegrityError:
                     continue
         return self.send_json(200, {"ok": True, "batch": batch, "amount_cents": amount, "codes": made})
+
+    # ---------- 意见收集箱 ----------
+
+    def api_feedback_create(self) -> None:
+        u = self.require_user()
+        body = self.read_json(max_bytes=20_000)
+        content = clean_text(body.get("content"))
+        if len(content) < 4:
+            raise ApiError(400, "再多写几个字吧（至少 4 个字）。")
+        if len(content) > 2000:
+            raise ApiError(400, "意见最多 2000 字。")
+        page = clean_text(body.get("page"), 200)
+        contact = clean_text(body.get("contact"), 120)
+        with _db_lock, db() as conn:
+            recent = int(conn.execute(
+                "SELECT COUNT(*) FROM feedback WHERE user_id = ? AND created_at > ?",
+                (int(u["id"]), now_ts() - 60),
+            ).fetchone()[0])
+            if recent >= 3:
+                raise ApiError(429, "提交得有点频繁，过一会儿再试。")
+            cur = conn.execute(
+                "INSERT INTO feedback(user_id, content, page, contact, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (int(u["id"]), content, page, contact, now_ts()),
+            )
+            fid = int(cur.lastrowid)
+        return self.send_json(200, {"ok": True, "id": fid})
+
+    def api_admin_feedback_list(self) -> None:
+        u = self.require_user()
+        if not u["is_admin"]:
+            raise ApiError(403, "需要站长权限。")
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT f.id, f.user_id, f.content, f.page, f.contact, f.created_at, "
+                "f.read_at, us.email FROM feedback f LEFT JOIN users us ON us.id = f.user_id "
+                "ORDER BY (f.read_at = 0) DESC, f.id DESC LIMIT 500"
+            ).fetchall()
+            unread = int(conn.execute(
+                "SELECT COUNT(*) FROM feedback WHERE read_at = 0"
+            ).fetchone()[0])
+        return self.send_json(200, {"items": [dict(x) for x in rows], "unread": unread})
+
+    def api_admin_feedback_action(self) -> None:
+        u = self.require_user()
+        if not u["is_admin"]:
+            raise ApiError(403, "需要站长权限。")
+        body = self.read_json(max_bytes=2_000)
+        try:
+            fid = int(body.get("id") or 0)
+        except (TypeError, ValueError):
+            fid = 0
+        action = str(body.get("action") or "")
+        if fid <= 0 or action not in ("read", "delete"):
+            raise ApiError(400, "动作不合法。")
+        with _db_lock, db() as conn:
+            row = conn.execute("SELECT id FROM feedback WHERE id = ?", (fid,)).fetchone()
+            if not row:
+                raise ApiError(404, "这条意见不存在。")
+            if action == "read":
+                conn.execute(
+                    "UPDATE feedback SET read_at = ? WHERE id = ? AND read_at = 0",
+                    (now_ts(), fid),
+                )
+            else:
+                conn.execute("DELETE FROM feedback WHERE id = ?", (fid,))
+        return self.send_json(200, {"ok": True, "id": fid, "action": action})
 
     # ---------- persona APIs ----------
 

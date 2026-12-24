@@ -579,6 +579,12 @@
       "</label>" +
       '<div class="sq-roster" id="roster-area">' + sidebarRosterHTML(state.personas || [], activeId) + "</div>" +
       '<div class="sq-side-bottom">' +
+        '<div class="sq-support">' +
+          '<button type="button" class="sq-support-qq" data-contact-open>' +
+            sqIcon("chat") + '<span>售后 QQ 群 <b>467086608</b></span></button>' +
+          '<a class="sq-support-feedback" href="#/feedback">' +
+            sqIcon("compose") + '<span>意见收集箱</span></a>' +
+        "</div>" +
         '<div class="sq-quick">' +
           '<a href="#/new">' + sqIcon("plus") + "新建角色</a>" +
           '<button type="button" data-side-tab="added">' + sqIcon("card") + "已加角色</button>" +
@@ -1143,6 +1149,8 @@
         "</div>" +
       "</div>" +
       '<div class="chat-menu" id="chat-menu" role="menu" hidden>' +
+        '<button type="button" class="chat-menu-item" role="menuitem" data-contact-open>售后 QQ 群 467086608</button>' +
+        '<a class="chat-menu-item" role="menuitem" href="#/feedback">意见收集箱</a>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="model">切换聊天模型</button>' +
         '<a class="chat-menu-item" role="menuitem" href="#/appearance/' + persona.id + '">更改外观</a>' +
         '<a class="chat-menu-item" role="menuitem" href="#/memory/' + persona.id + '">导入旧对话</a>' +
@@ -1181,7 +1189,9 @@
         '<input type="file" id="composer-file-input" accept=".txt,.md,.json,.docx,text/plain,text/markdown,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>' +
         '<input type="file" id="composer-image-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>' +
         '<p class="composer-queue" id="composer-queue" hidden></p>' +
-        '<p class="composer-note">AI 角色 · 回复由模型生成 · 角色发图 1K / 43 分每张 · 上传图片按识图用量计费</p>' +
+        '<p class="composer-note">AI 角色 · 回复由模型生成 · 角色发图 1K / 43 分每张 · 上传图片按识图用量计费' +
+          '<span class="composer-support">找不到人？<button type="button" class="notice-link" data-contact-open>售后 QQ 群 467086608</button> · ' +
+          '<a class="notice-link" href="#/feedback">意见收集箱</a></span></p>' +
       "</div>" +
       '<div class="multi-bar" id="multi-bar" hidden>' +
         '<span id="multi-count">已选 0 条</span>' +
@@ -3431,6 +3441,14 @@
             '<div class="wallet-balance">' + esc(money(u.balance_cents)) + "</div>" +
             '<div class="wallet-actions"><a class="btn btn-ink" href="#/recharge">充值 / 兑换码</a></div></section>' +
         "</div>" +
+        '<section class="wallet-card me-support">' +
+          '<p class="eyebrow">售后与意见</p>' +
+          '<h2>找不到人，就直接找站长。</h2>' +
+          '<p class="muted">售后 QQ 群 <strong class="me-support-qq">467086608</strong>。遇到问题、想提建议，也可以投进意见收集箱。</p>' +
+          '<div class="wallet-actions">' +
+            '<button type="button" class="btn btn-ink" data-contact-open>打开售后 QQ 群</button>' +
+            '<a class="btn btn-ghost" href="#/feedback">意见收集箱</a>' +
+          "</div></section>" +
         '<section class="wallet-card"><p class="muted">跨领域的余额只能在这里用。角色和聊天记录归这个账号；不要把密码告诉别人。</p>' +
           '<div class="wallet-actions">' +
             (u.is_admin ? '<a class="btn btn-ghost" href="#/admin">站长审核</a>' : "") +
@@ -3448,6 +3466,66 @@
         location.hash = "#/login";
       }).catch(function (err) {
         showToast(err.message || "退出失败。");
+      });
+    });
+  }
+
+  function renderFeedback() {
+    ++state.renderSeq;
+    state.chat = null;
+    var u = state.user || {};
+    app.innerHTML = '<div class="page wallet-page">' + topbarHTML() +
+      '<main class="wallet-main">' +
+        '<div class="wallet-head"><p class="eyebrow">意见收集箱</p>' +
+          '<h1>有什么想对站长说的？</h1>' +
+          '<p class="lede">用得不顺手、遇到了问题、想要什么功能，都可以写在这里。只有站长能看到，不会公开。</p></div>' +
+        '<section class="wallet-card feedback-card">' +
+          '<form id="feedback-form" class="feedback-form">' +
+            '<div class="field"><label for="feedback-content">想说的话</label>' +
+              '<textarea id="feedback-content" rows="7" maxlength="2000" placeholder="哪里不好用、发生了什么问题、想要什么功能……"></textarea>' +
+              '<div class="feedback-count"><span id="feedback-count">0</span> / 2000</div></div>' +
+            '<div class="field"><label for="feedback-contact">怎么联系你？（可不填）</label>' +
+              '<input id="feedback-contact" type="text" maxlength="120" placeholder="QQ / 邮箱 / 其他联系方式"></div>' +
+            '<p class="muted small">提交会带上这个账号的邮箱：' + esc(u.email || "") + '</p>' +
+            '<div class="wallet-actions"><button type="submit" class="btn btn-ink" id="feedback-submit">投递到意见箱</button></div>' +
+          '</form>' +
+        '</section>' +
+        '<section class="wallet-card feedback-help">' +
+          '<p>急着找人？<button type="button" class="notice-link" data-contact-open>售后 QQ 群 467086608</button></p>' +
+        '</section>' +
+      '</main></div>';
+
+    var form = $("#feedback-form");
+    var contentEl = $("#feedback-content");
+    var countEl = $("#feedback-count");
+    contentEl.addEventListener("input", function () {
+      countEl.textContent = String(contentEl.value.length);
+    });
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var content = contentEl.value.trim();
+      if (content.length < 4) { showToast("再多写几个字吧（至少 4 个字）。"); return; }
+      var btn = $("#feedback-submit");
+      btn.disabled = true;
+      btn.textContent = "发送中…";
+      api("/api/feedback", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          content: content,
+          contact: $("#feedback-contact").value.trim(),
+          page: location.hash
+        })
+      }).then(function () {
+        showToast("已投递到意见箱，谢谢你的意见。", 4200);
+        contentEl.value = "";
+        $("#feedback-contact").value = "";
+        countEl.textContent = "0";
+        btn.disabled = false;
+        btn.textContent = "投递到意见箱";
+      }).catch(function (err) {
+        showToast((err && err.message) || "没投递上，稍后再试。", 4600);
+        btn.disabled = false;
+        btn.textContent = "投递到意见箱";
       });
     });
   }
@@ -3689,10 +3767,12 @@
     var seq = ++state.renderSeq;
     state.chat = null;
     app.innerHTML = '<div class="loading">……</div>';
-    Promise.all([api("/api/admin/orders"), api("/api/admin/codes")]).then(function (res) {
+    Promise.all([api("/api/admin/orders"), api("/api/admin/codes"), api("/api/admin/feedback")]).then(function (res) {
       if (seq !== state.renderSeq) return;
       var orders = (res[0] && res[0].items) || [];
       var codes = (res[1] && res[1].items) || [];
+      var feedbackItems = (res[2] && res[2].items) || [];
+      var feedbackUnread = (res[2] && res[2].unread) || 0;
       var bonusInfo = res[0] && res[0].signup_bonus;
       var orderHtml = !orders.length ? '<div class="empty">还没有充值订单。</div>' :
         orders.map(function (o) {
@@ -3723,6 +3803,25 @@
             "<span>" + esc(money(c.amount_cents)) + "</span>" +
             "<span>" + (c.used_at ? "已用 " + esc(timeText(c.used_at)) : "未用") + "</span></div>";
         }).join("");
+      var feedbackHtml = !feedbackItems.length ? '<div class="empty">还没有玩家留言。</div>' :
+        feedbackItems.map(function (f) {
+          var isUnread = !Number(f.read_at || 0);
+          return '<div class="admin-feedback' + (isUnread ? " is-unread" : "") + '">' +
+            '<div class="admin-order-top"><strong>#' + esc(f.id) + "</strong>" +
+              '<span class="ost ' + (isUnread ? "wait" : "ok") + '">' + (isUnread ? "未读" : "已读") + "</span></div>" +
+            '<p class="admin-feedback-body">' + esc(f.content) + "</p>" +
+            '<div class="admin-order-meta">' +
+              "<span>" + esc(f.email || ("用户 #" + f.user_id)) + "</span>" +
+              (f.contact ? "<span>联系：" + esc(f.contact) + "</span>" : "") +
+              (f.page ? "<span>来自 " + esc(f.page) + "</span>" : "") +
+              "<span>" + esc(timeText(f.created_at)) + "</span>" +
+            "</div>" +
+            '<div class="admin-actions">' +
+              (isUnread ? '<button type="button" class="btn btn-ink btn-small" data-feedback="read" data-feedback-id="' + esc(f.id) + '">标为已读</button>' : "") +
+              '<button type="button" class="btn btn-ghost btn-small" data-feedback="delete" data-feedback-id="' + esc(f.id) + '">删除</button>' +
+            "</div>" +
+          "</div>";
+        }).join("");
 
       app.innerHTML = '<div class="page wallet-page">' + topbarHTML() +
         '<main class="wallet-main">' +
@@ -3744,6 +3843,11 @@
             "</form>" +
             '<p class="muted small">兑换码以 KY 开头，一次性使用。生成后请复制给玩家。</p>' +
             '<div class="code-list">' + codeHtml + "</div></section>" +
+          '<section class="wallet-card" id="admin-feedback-section">' +
+            '<div class="wallet-card-head"><h2>意见收集箱</h2>' +
+              '<span class="muted small">' + (feedbackUnread ? "未读 " + esc(feedbackUnread) + " 条 · " : "") +
+                "共 " + esc(feedbackItems.length) + " 条</span></div>" +
+            '<div class="admin-feedback-list">' + feedbackHtml + "</div></section>" +
         "</main></div>";
 
       $("#admin-refresh").addEventListener("click", function () { renderAdmin(); });
@@ -3771,6 +3875,30 @@
             return;
           }
           submitReview();
+        });
+      });
+      Array.prototype.forEach.call(document.querySelectorAll("[data-feedback]"), function (b) {
+        b.addEventListener("click", function () {
+          var action = b.getAttribute("data-feedback");
+          var fid = b.getAttribute("data-feedback-id");
+          var submitFeedbackAction = function () {
+            b.disabled = true;
+            api("/api/admin/feedback", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ id: Number(fid), action: action })
+            }).then(function () {
+              showToast(action === "delete" ? "已删除这条意见。" : "已标为已读。");
+              renderAdmin();
+            }).catch(function (err) {
+              showToast(err.message || "操作失败。", 4600);
+              b.disabled = false;
+            });
+          };
+          if (action === "delete") {
+            confirmDialog("确定删除这条意见？").then(function (ok) { if (ok) submitFeedbackAction(); });
+            return;
+          }
+          submitFeedbackAction();
         });
       });
       $("#admin-code-form").addEventListener("submit", function (e) {
@@ -3954,7 +4082,7 @@
         "<h1>你的对话，只属于你。</h1>" +
         '<p class="lede">角色、设定和聊天记录，默认只有你自己能看到。</p>' +
         "<h2>谁能看</h2>" +
-        "<p>角色和聊天记录都按登录账号做归属校验：别人拿着链接也打不开。站长后台只有充值订单和兑换码审核，没有查看玩家角色或对话的入口。</p>" +
+        "<p>角色和聊天记录都按登录账号做归属校验：别人拿着链接也打不开。站长后台只有充值订单、兑换码审核和玩家主动提交的意见收集箱，没有查看玩家角色或对话的入口。意见箱的内容只有站长能看到，提交时会带上你的账号邮箱（填写的联系方式也会一并给站长）。</p>" +
         "<h2>我们怎么记</h2>" +
         "<p>服务器访问日志只记录请求路径和状态码，不写对话正文；计费只记录 token 用量和金额，不记录聊天内容。拥有服务器最高权限的人理论上能直接接触数据库文件，但这不是后台功能，只能在下面的例外情况下按最小必要范围调取。</p>" +
         "<h2>例外</h2>" +
@@ -4440,6 +4568,7 @@
     if (hash === "#/new") { renderNew(); return; }
     if (hash === "#/recharge") { renderRecharge(); return; }
     if (hash === "#/me") { renderMe(); return; }
+    if (hash === "#/feedback") { renderFeedback(); return; }
     if (hash === "#/settings") { renderSettings(); return; }
     if (hash === "#/admin") { renderAdmin(); return; }
     var ap = hash.match(/^#\/appearance\/(\d+)$/);
