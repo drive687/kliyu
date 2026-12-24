@@ -38,6 +38,7 @@
     verifyMailSent: null,
     signupBonus: null,
     installPrompt: null,
+    adminOrdersOpen: false,
     renderSeq: 0
   };
 
@@ -3876,6 +3877,7 @@
             actions +
           "</div>";
         }).join("");
+      var orderPending = orders.filter(function (o) { return o.status === "pending"; }).length;
       var adminUsersHTML = function (items) {
         if (!items.length) return '<div class="empty">没有用户。</div>';
         return items.map(function (x) {
@@ -3964,9 +3966,12 @@
             '<div class="wallet-card-head" style="margin-top:16px"><h2>最近手动加余额</h2></div>' +
             adminGrantsHtml +
           '</section>' +
-          '<section class="wallet-card"><div class="wallet-card-head"><h2>充值订单</h2>' +
+          '<details class="wallet-card" id="admin-orders-section"' + (state.adminOrdersOpen ? " open" : "") + '>' +
+            '<summary>充值订单 · ' + esc(orders.length) + ' 条' +
+              (orderPending ? ' · 待处理 ' + esc(orderPending) + ' 条' : '') + '</summary>' +
+            '<div class="wallet-card-head" style="margin-top:10px"><h2>充值订单</h2>' +
             '<button type="button" class="btn btn-ghost btn-small" id="admin-refresh">刷新</button></div>' +
-            orderHtml + "</section>" +
+            orderHtml + "</details>" +
           '<section class="wallet-card"><div class="wallet-card-head"><h2>兑换码</h2></div>' +
             '<form id="admin-code-form" class="inline-form">' +
               '<input id="admin-code-yuan" type="text" inputmode="decimal" placeholder="每张面额（元）" value="10">' +
@@ -3983,6 +3988,12 @@
         "</main></div>";
 
       $("#admin-refresh").addEventListener("click", function () { renderAdmin(); });
+      var adminOrdersDetails = $("#admin-orders-section");
+      if (adminOrdersDetails) {
+        adminOrdersDetails.addEventListener("toggle", function () {
+          state.adminOrdersOpen = !!adminOrdersDetails.open;
+        });
+      }
       Array.prototype.forEach.call(document.querySelectorAll("[data-review]"), function (b) {
         b.addEventListener("click", function () {
           var action = b.getAttribute("data-review");
