@@ -1,5 +1,12 @@
 [
   {
+    "id": "gemini-4-argon",
+    "name": "Gemini 4 Argon",
+    "group": "旗舰",
+    "note": "旗舰模型 · 按 token 计费，单价较高",
+    "badge": "高价"
+  },
+  {
     "id": "gemini-4-neon",
     "name": "Gemini 4 Neon",
     "group": "旗舰",
@@ -88,13 +95,6 @@
     "name": "GLM 5.3",
     "group": "GLM",
     "note": "智谱旗舰 · 1M 上下文 · 文本",
-    "badge": ""
-  },
-  {
-    "id": "gemini-4-argon",
-    "name": "Gemini 4 Argon",
-    "group": "Gemini",
-    "note": "Gemini 4 文本模型 · 按 token 计费",
     "badge": ""
   },
   {

@@ -15,6 +15,7 @@
 
   var state = {
     personas: [],
+    personasLoaded: false,
     rosterTab: "companion",
     rosterGender: "",
     rosterQuery: "",
@@ -31,6 +32,8 @@
     chatCacheEpoch: 0,
     chatWarmTimer: 0,
     chatWarmRunning: false,
+    chatWarmAbort: null,
+    chatWarmSeq: 0,
     user: null,
     verifyMailSent: null,
     signupBonus: null,
@@ -113,7 +116,8 @@
     if (opts.body && !opts.headers) {
       opts.headers = { "Content-Type": "application/json" };
     }
-    var usePrefetch = (!opts.method || opts.method === "GET") && !opts.body && !opts.headers;
+    var usePrefetch = (!opts.method || opts.method === "GET") && !opts.body && !opts.headers &&
+      !opts.signal && !opts.priority;
     var pending = usePrefetch ? takeBootPrefetch(path) : null;
     var request = pending ? pending.then(function (res) {
       // 预取可能发生在登录之前（401/403），这种不能复用，重新发正常请求。
@@ -648,6 +652,7 @@
       };
       var changed = key(items) !== key(state.personas || []);
       state.personas = items;
+      state.personasLoaded = true;
       if (changed) renderRosterArea();
     }).catch(function () {});
   }
@@ -711,10 +716,7 @@
     state.newFilled = [];
     state.newMeta = null;
     state.newModel = "";
-    app.innerHTML = '<div class="loading">……</div>';
-    api("/api/personas").then(function (data) {
-      if (seq !== state.renderSeq) return;
-      state.personas = (data && data.items) || [];
+    var paint = function () {
       app.innerHTML = homeHTML(state.personas);
       var isDesktop = window.matchMedia
         ? window.matchMedia("(min-width: 761px)").matches
@@ -730,6 +732,23 @@
       }
       wireRosterArea();
       scheduleChatWarm(null);
+    };
+    if (state.personasLoaded) {
+      // 从聊天页返回列表：先用内存里的列表立即画，网络刷新放后台。
+      paint();
+      api("/api/personas").then(function (data) {
+        if (seq !== state.renderSeq) return;
+        state.personas = (data && data.items) || [];
+        if (document.getElementById("roster-area")) renderRosterArea();
+      }).catch(function () {});
+      return;
+    }
+    app.innerHTML = '<div class="loading">……</div>';
+    api("/api/personas").then(function (data) {
+      if (seq !== state.renderSeq) return;
+      state.personas = (data && data.items) || [];
+      state.personasLoaded = true;
+      paint();
     }).catch(function (err) {
       if (seq !== state.renderSeq) return;
       app.innerHTML = errorPageHTML(err.message);
@@ -1904,7 +1923,8 @@
   }
 
   var CHAT_CACHE_TTL = 5 * 60 * 1000;
-  var CHAT_PREFETCH_LIMIT = 12;
+  var CHAT_PREFETCH_LIMIT = 6;
+  var CHAT_PREFETCH_CONCURRENCY = 2;
 
   function chatCacheEntry(pid) {
     var entry = state.chatCache[String(pid)];
@@ -1916,13 +1936,24 @@
     state.chatCacheEpoch += 1;
     state.chatCache = {};
     state.chatPrefetching = {};
+    state.personas = [];
+    state.personasLoaded = false;
     // 换账号 / 登录 / 退出时，首屏预取里还没用掉的响应也一并丢掉，不能跨登录态复用。
     window.__kliyuBootPrefetch = {};
+    cancelChatWarm();
+  }
+
+  function cancelChatWarm() {
+    state.chatWarmSeq += 1;
+    state.chatWarmRunning = false;
     if (state.chatWarmTimer) {
       clearTimeout(state.chatWarmTimer);
       state.chatWarmTimer = 0;
     }
-    state.chatWarmRunning = false;
+    if (state.chatWarmAbort) {
+      try { state.chatWarmAbort.abort(); } catch (e) {}
+      state.chatWarmAbort = null;
+    }
   }
 
   function rememberActiveChat() {
@@ -1947,11 +1978,11 @@
     if (!visible) state.rosterTab = item.type === "story" ? "story" : "companion";
   }
 
-  function fetchChatDetail(pid) {
+  function fetchChatDetail(pid, opts) {
     var key = String(pid);
     var epoch = state.chatCacheEpoch;
     if (state.chatPrefetching[key]) return state.chatPrefetching[key];
-    var req = api("/api/personas/" + pid).then(function (data) {
+    var req = api("/api/personas/" + pid, opts || undefined).then(function (data) {
       if (epoch === state.chatCacheEpoch) {
         delete state.chatPrefetching[key];
         state.chatCache[key] = {
@@ -1987,17 +2018,26 @@
     var queue = ids.slice();
     var workers = 0;
     state.chatWarmRunning = true;
+    var run = ++state.chatWarmSeq;
+    var controller = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    state.chatWarmAbort = controller;
+    var signal = controller ? controller.signal : null;
     function next() {
-      while (workers < 6 && queue.length) {
+      if (run !== state.chatWarmSeq) return;
+      while (workers < CHAT_PREFETCH_CONCURRENCY && queue.length) {
         var id = queue.shift();
         if (chatCacheEntry(id) || state.chatPrefetching[String(id)]) continue;
         workers++;
-        fetchChatDetail(id).catch(function () {}).then(function () {
+        fetchChatDetail(id, signal ? { signal: signal, priority: "low" } : { priority: "low" }).catch(function () {}).then(function () {
+          if (run !== state.chatWarmSeq) return;
           workers--;
           next();
         });
       }
-      if (!workers && !queue.length) state.chatWarmRunning = false;
+      if (!workers && !queue.length) {
+        state.chatWarmRunning = false;
+        state.chatWarmAbort = null;
+      }
     }
     next();
   }
@@ -2007,7 +2047,7 @@
     state.chatWarmTimer = setTimeout(function () {
       state.chatWarmTimer = 0;
       warmChatCache(activePid);
-    }, 350);
+    }, 700);
   }
 
   function paintChat(pid, data, seq, listScroll) {
@@ -2070,6 +2110,7 @@
     }
     var listReq = hasList ? Promise.resolve(true) : api("/api/personas").then(function (d) {
       state.personas = (d && d.items) || [];
+      state.personasLoaded = true;
       return true;
     }).catch(function () { return false; });
     Promise.all([fetchChatDetail(pid), listReq]).then(function (results) {
@@ -2291,21 +2332,30 @@
     var chat = state.chat;
     var dialog = $("#model-dialog");
     if (!chat) return;
-    if (chat.persona.chat_model === model) { if (dialog) dialog.close(); return; }
+    var oldModel = chat.persona.chat_model || "";
+    if (oldModel === model) { if (dialog) dialog.close(); return; }
+    var switchSeq = (chat.modelSwitchSeq || 0) + 1;
+    chat.modelSwitchSeq = switchSeq;
+    // 点了就关：不要等 PATCH 的跨境往返才让弹层消失（也可以不滚回顶部关它）。
+    if (dialog) dialog.close();
+    chat.persona.chat_model = model;
+    updateModelButton();
     api("/api/personas/" + chat.personaId, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ chat_model: model })
     }).then(function (data) {
-      if (state.chat === chat) {
-        chat.persona.chat_model = data.persona.chat_model;
-        chat.persona.updated_at = data.persona.updated_at;
-        rememberActiveChat();
-        updateModelButton();
-      }
-      if (dialog) dialog.close();
+      if (state.chat !== chat || chat.modelSwitchSeq !== switchSeq) return;
+      chat.persona.chat_model = data.persona.chat_model;
+      chat.persona.updated_at = data.persona.updated_at;
+      rememberActiveChat();
+      updateModelButton();
       showToast("已换成 " + modelDisplayName(model));
     }).catch(function (err) {
+      if (state.chat === chat && chat.modelSwitchSeq === switchSeq) {
+        chat.persona.chat_model = oldModel;
+        updateModelButton();
+      }
       showToast(err.message || "切换失败，再试一次。");
     });
   }
@@ -2321,6 +2371,7 @@
       Array.prototype.forEach.call(rows, function (row) {
         row.addEventListener("click", function () { chooseChatModel(row.dataset.model); });
       });
+      dialog.onclick = function (ev) { if (ev.target === dialog) dialog.close(); };
       if (typeof dialog.showModal === "function") dialog.showModal();
       else dialog.setAttribute("open", "");
     };
@@ -4538,10 +4589,12 @@
     rememberSessionHint();
     var parsed = parseHash(location.hash || "#/");
     var hash = parsed.path;
+    var inChat = /^#\/chat\/\d+$/.test(hash);
+    // 离开聊天页时别让后台预热继续占着跨境连接；从列表点进聊天则保留（可能正好用的就是它）。
+    if (!inChat) cancelChatWarm();
     rememberActiveChat();
     closeMessagePopover();
     closeChatMenu();
-    var inChat = /^#\/chat\/\d+$/.test(hash);
     var shellMode = inChat || hash === "#/" || hash === "#";
     document.documentElement.classList.toggle("chat-mode", inChat);
     document.body.classList.toggle("chat-mode", inChat);

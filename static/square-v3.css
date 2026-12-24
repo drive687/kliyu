@@ -2354,6 +2354,27 @@ body.sq-shell-mode {
   margin: 8px 0 0;
 }
 
+/* 模型弹层：头/说明固定，只有列表滚动；关闭按钮始终在眼前。 */
+.model-sheet {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.model-sheet > .sheet-head,
+.model-sheet > .model-sheet-note {
+  flex: none;
+}
+
+.model-sheet > .model-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
 .admin-feedback {
   padding: 14px 0;
 }
