@@ -4149,6 +4149,7 @@
         "<h1>去邮箱里点一下那条链接。</h1>" +
         '<p class="lede">验证邮件发到了 <strong>' + esc(state.user.email) + "</strong>，48 小时内有效。" +
           signupBonusCopy("verify") + "</p>" +
+        '<p class="muted small">请点击邮件里的验证链接；直接回复邮件不会完成验证。</p>' +
         mailNote +
         '<p class="muted small">如果已经在手机或另一个浏览器点过邮件里的链接，这个页面几秒内会自动跳到角色列表；也可以点下面手动刷新。</p>' +
         '<button type="button" class="btn btn-ghost auth-submit" id="verify-check" style="margin-top:10px">我已点过验证，刷新状态</button>' +
