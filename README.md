@@ -99,6 +99,7 @@
 ## 0.12.72 微信赞赏码进「我的」页
 
 - 玩家给的 1152×1152 微信赞赏码原图放进 `static/wechat-reward.jpg`（67KB，不改内容/不转码图）。
+- `send_static` 的 `MIME_TYPES` 原来没有 `.jpg`（会发 application/octet-stream）；这次补上 `.jpg/.jpeg/.webp/.gif`，staging 取 `/static/wechat-reward.jpg?v=0.12.72` 返回 200 / `image/jpeg`。
 - 「我的」页新增「微信赞赏」卡片：180×180 缩略图（可点开看原图 / 新标签）+ 文字「微信扫码赞赏」+ **「微信赞赏不用于商业用途」** + 小字「只是对站长的鼓励，不是充值，不会增加账号余额。」
 - **不是充值的支付方式**：没有动 `api_qr_info`、订单、余额、`WECHAT_RECHARGE_ENABLED`（微信充值仍然关着）、也没把它接进下单流程；纯展示 / 扫码。
 - BUILD 0.12.72-2026-12-24 / `?v=0.12.72` / SW `kliyu-v29-reward`。**仅 staging**（prod 仍 0.12.68）。
