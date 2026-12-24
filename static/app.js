@@ -3566,6 +3566,10 @@
             '<div class="wallet-actions"><button type="submit" class="btn btn-ink" id="feedback-submit">投递到意见箱</button></div>' +
           '</form>' +
         '</section>' +
+        '<section class="wallet-card" id="feedback-mine-section">' +
+          '<div class="wallet-card-head"><h2>我的意见</h2><span class="muted small">站长回复会显示在这里</span></div>' +
+          '<div id="feedback-mine-list" class="feedback-mine-list"><p class="muted small">正在加载……</p></div>' +
+        '</section>' +
         '<section class="wallet-card feedback-help">' +
           '<p>急着找人？<button type="button" class="notice-link" data-contact-open>售后 QQ 群 467086608</button></p>' +
         '</section>' +
@@ -3574,6 +3578,34 @@
     var form = $("#feedback-form");
     var contentEl = $("#feedback-content");
     var countEl = $("#feedback-count");
+    var mySeq = state.renderSeq;
+
+    function feedbackMineHTML(items) {
+      if (!items.length) return '<p class="empty">还没投递过意见。</p>';
+      return items.map(function (f) {
+        var reply = String(f.reply || "").trim();
+        return '<div class="feedback-mine">' +
+          '<div class="feedback-mine-meta"><span>' + esc(timeText(f.created_at)) + '</span>' +
+            '<span class="ost ' + (reply ? "ok" : "wait") + '">' + (reply ? "站长已回复" : "等待回复") + '</span></div>' +
+          '<p class="feedback-mine-content">' + esc(f.content) + '</p>' +
+          (reply ? '<div class="feedback-reply"><p class="feedback-reply-label">站长回复 · ' +
+            esc(timeText(f.reply_at)) + '</p><p class="feedback-reply-body">' + esc(reply) + '</p></div>' : '') +
+        '</div>';
+      }).join("");
+    }
+
+    function loadMyFeedback() {
+      api("/api/feedback").then(function (d) {
+        if (mySeq !== state.renderSeq) return;
+        var box = $("#feedback-mine-list");
+        if (box) box.innerHTML = feedbackMineHTML((d && d.items) || []);
+      }).catch(function (err) {
+        if (mySeq !== state.renderSeq) return;
+        var box = $("#feedback-mine-list");
+        if (box) box.innerHTML = '<p class="muted small">' + esc((err && err.message) || "加载失败。") + '</p>';
+      });
+    }
+    loadMyFeedback();
     contentEl.addEventListener("input", function () {
       countEl.textContent = String(contentEl.value.length);
     });
@@ -3598,6 +3630,7 @@
         countEl.textContent = "0";
         btn.disabled = false;
         btn.textContent = "投递到意见箱";
+        loadMyFeedback();
       }).catch(function (err) {
         showToast((err && err.message) || "没投递上，稍后再试。", 4600);
         btn.disabled = false;
@@ -3911,9 +3944,11 @@
       var feedbackHtml = !feedbackItems.length ? '<div class="empty">还没有玩家留言。</div>' :
         feedbackItems.map(function (f) {
           var isUnread = !Number(f.read_at || 0);
+          var reply = String(f.reply || "");
+          var replied = !!reply.trim();
           return '<div class="admin-feedback' + (isUnread ? " is-unread" : "") + '">' +
             '<div class="admin-order-top"><strong>#' + esc(f.id) + "</strong>" +
-              '<span class="ost ' + (isUnread ? "wait" : "ok") + '">' + (isUnread ? "未读" : "已读") + "</span></div>" +
+              '<span class="ost ' + (replied ? "ok" : (isUnread ? "wait" : "ok")) + '">' + (replied ? "已回复" : (isUnread ? "未读" : "已读")) + "</span></div>" +
             '<p class="admin-feedback-body">' + esc(f.content) + "</p>" +
             '<div class="admin-order-meta">' +
               "<span>" + esc(f.email || ("用户 #" + f.user_id)) + "</span>" +
@@ -3921,8 +3956,13 @@
               (f.page ? "<span>来自 " + esc(f.page) + "</span>" : "") +
               "<span>" + esc(timeText(f.created_at)) + "</span>" +
             "</div>" +
+            (replied ? '<div class="feedback-reply admin-feedback-reply"><p class="feedback-reply-label">站长回复 · ' +
+              esc(timeText(f.reply_at)) + '</p><p class="feedback-reply-body">' + esc(reply) + "</p></div>" : "") +
+            '<div class="field admin-feedback-reply-field"><textarea data-feedback-reply-input="' + esc(f.id) +
+              '" rows="2" maxlength="2000" placeholder="回复玩家（玩家本人会在意见箱看到）">' + esc(reply) + "</textarea></div>" +
             '<div class="admin-actions">' +
               (isUnread ? '<button type="button" class="btn btn-ink btn-small" data-feedback="read" data-feedback-id="' + esc(f.id) + '">标为已读</button>' : "") +
+              '<button type="button" class="btn btn-ink btn-small" data-feedback="reply" data-feedback-id="' + esc(f.id) + '">' + (replied ? "修改回复" : "回复") + "</button>" +
               '<button type="button" class="btn btn-ghost btn-small" data-feedback="delete" data-feedback-id="' + esc(f.id) + '">删除</button>' +
             "</div>" +
           "</div>";
@@ -4024,13 +4064,22 @@
         b.addEventListener("click", function () {
           var action = b.getAttribute("data-feedback");
           var fid = b.getAttribute("data-feedback-id");
+          var replyText = "";
+          if (action === "reply") {
+            var ta = document.querySelector('[data-feedback-reply-input="' + fid + '"]');
+            replyText = ta ? String(ta.value || "").trim() : "";
+            if (!replyText) { showToast("先写点回复内容。"); return; }
+            if (replyText.length > 2000) { showToast("回复最多 2000 字。"); return; }
+          }
           var submitFeedbackAction = function () {
             b.disabled = true;
+            var payload = { id: Number(fid), action: action };
+            if (action === "reply") payload.reply = replyText;
             api("/api/admin/feedback", {
               method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ id: Number(fid), action: action })
+              body: JSON.stringify(payload)
             }).then(function () {
-              showToast(action === "delete" ? "已删除这条意见。" : "已标为已读。");
+              showToast(action === "delete" ? "已删除这条意见。" : action === "reply" ? "已回复，玩家能在意见箱看到。" : "已标为已读。");
               renderAdmin();
             }).catch(function (err) {
               showToast(err.message || "操作失败。", 4600);

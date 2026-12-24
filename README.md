@@ -98,6 +98,15 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.85 意见收集箱回复功能（仅本地，未上线）
+
+- `feedback` 表加 `reply` / `reply_at`（`init_db()` 自动 ALTER 迁移旧库）；不改其它表。
+- 站长：`#/admin` 每条意见下方加回复框 + 「回复/修改回复」按钮，回复写入 `reply`、`reply_at`；回复也会把未读标已读。状态标签显示「已回复」。`POST /api/admin/feedback` 的 `action` 新增 `reply`（`reply` 1–2000 字）。
+- 玩家：`#/feedback` 新增「我的意见」区，`GET /api/feedback` 只返回自己的意见（id/content/page/contact/created_at/reply/reply_at），有回复时显示「站长回复 · 时间」+ 回复正文；没回复显示「等待回复」。
+- 后台列表接口多返回 `reply, reply_at`；玩家端只在本人页面看到回复。
+- 只改本地 dev；**没部署 staging、没部署正式**。
+- BUILD `0.12.85-2026-12-25`；`?v=0.12.85`；SW `kliyu-v42-feedback-reply`。
+
 ## 0.12.84 站长后台「充值订单」默认收起（仅 staging）
 
 - `#/admin` 的「充值订单」改成 `<details id="admin-orders-section">`，默认收起；summary 直接显示 `充值订单 · N 条 · 待处理 M 条`（有待处理时）。

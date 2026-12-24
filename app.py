@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.84-2026-12-24"
+BUILD = "0.12.85-2026-12-25"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -822,7 +822,9 @@ CREATE TABLE IF NOT EXISTS feedback (
     page TEXT NOT NULL DEFAULT '',
     contact TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
-    read_at INTEGER NOT NULL DEFAULT 0
+    read_at INTEGER NOT NULL DEFAULT 0,
+    reply TEXT NOT NULL DEFAULT '',
+    reply_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_feedback_user ON feedback(user_id, created_at DESC);
@@ -917,6 +919,11 @@ def init_db() -> None:
             conn.execute("ALTER TABLE messages ADD COLUMN image_id INTEGER NOT NULL DEFAULT 0")
         if "image_desc" not in mcols:
             conn.execute("ALTER TABLE messages ADD COLUMN image_desc TEXT NOT NULL DEFAULT ''")
+        fcols = {r[1] for r in conn.execute("PRAGMA table_info(feedback)").fetchall()}
+        if "reply" not in fcols:
+            conn.execute("ALTER TABLE feedback ADD COLUMN reply TEXT NOT NULL DEFAULT ''")
+        if "reply_at" not in fcols:
+            conn.execute("ALTER TABLE feedback ADD COLUMN reply_at INTEGER NOT NULL DEFAULT 0")
         seed_admin(conn)
         conn.execute("PRAGMA journal_mode = WAL")
 
@@ -3038,6 +3045,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_admin_orders()
         if path == "/api/admin/codes":
             return self.api_admin_codes_list()
+        if path == "/api/feedback":
+            return self.api_feedback_list()
         if path == "/api/admin/feedback":
             return self.api_admin_feedback_list()
         if path == "/api/admin/users":
@@ -3789,6 +3798,17 @@ class Handler(BaseHTTPRequestHandler):
             fid = int(cur.lastrowid)
         return self.send_json(200, {"ok": True, "id": fid})
 
+    def api_feedback_list(self) -> None:
+        """玩家自己看：我的意见 + 站长回复。只看自己的。"""
+        u = self.require_user()
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT id, content, page, contact, created_at, read_at, reply, reply_at "
+                "FROM feedback WHERE user_id = ? ORDER BY id DESC LIMIT 100",
+                (int(u["id"]),),
+            ).fetchall()
+        return self.send_json(200, {"items": [dict(x) for x in rows]})
+
     def api_admin_feedback_list(self) -> None:
         u = self.require_user()
         if not u["is_admin"]:
@@ -3796,7 +3816,8 @@ class Handler(BaseHTTPRequestHandler):
         with db() as conn:
             rows = conn.execute(
                 "SELECT f.id, f.user_id, f.content, f.page, f.contact, f.created_at, "
-                "f.read_at, us.email FROM feedback f LEFT JOIN users us ON us.id = f.user_id "
+                "f.read_at, f.reply, f.reply_at, us.email FROM feedback f "
+                "LEFT JOIN users us ON us.id = f.user_id "
                 "ORDER BY (f.read_at = 0) DESC, f.id DESC LIMIT 500"
             ).fetchall()
             unread = int(conn.execute(
@@ -3808,13 +3829,13 @@ class Handler(BaseHTTPRequestHandler):
         u = self.require_user()
         if not u["is_admin"]:
             raise ApiError(403, "需要站长权限。")
-        body = self.read_json(max_bytes=2_000)
+        body = self.read_json(max_bytes=20_000)
         try:
             fid = int(body.get("id") or 0)
         except (TypeError, ValueError):
             fid = 0
         action = str(body.get("action") or "")
-        if fid <= 0 or action not in ("read", "delete"):
+        if fid <= 0 or action not in ("read", "delete", "reply"):
             raise ApiError(400, "动作不合法。")
         with _db_lock, db() as conn:
             row = conn.execute("SELECT id FROM feedback WHERE id = ?", (fid,)).fetchone()
@@ -3824,6 +3845,18 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute(
                     "UPDATE feedback SET read_at = ? WHERE id = ? AND read_at = 0",
                     (now_ts(), fid),
+                )
+            elif action == "reply":
+                reply = clean_text(body.get("reply"))
+                if not reply:
+                    raise ApiError(400, "回复内容不能为空。")
+                if len(reply) > 2000:
+                    raise ApiError(400, "回复最多 2000 字。")
+                now = now_ts()
+                conn.execute(
+                    "UPDATE feedback SET reply = ?, reply_at = ?, "
+                    "read_at = CASE WHEN read_at = 0 THEN ? ELSE read_at END WHERE id = ?",
+                    (reply, now, now, fid),
                 )
             else:
                 conn.execute("DELETE FROM feedback WHERE id = ?", (fid,))

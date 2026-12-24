@@ -2343,6 +2343,51 @@ body.sq-shell-mode {
   text-align: right;
 }
 
+
+.feedback-mine {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.feedback-mine:first-child { border-top: 0; }
+.feedback-mine-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.feedback-mine-content {
+  margin: 6px 0 0;
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.feedback-reply {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.feedback-reply-label {
+  margin: 0 0 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.feedback-reply-body {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.admin-feedback-reply-field { margin-top: 10px; }
+.admin-feedback-reply-field textarea { min-height: 54px; font-size: 13.5px; }
+
 .feedback-help p {
   margin: 0;
   color: var(--ink-2);
