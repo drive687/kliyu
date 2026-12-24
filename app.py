@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.68-2026-12-24"
+BUILD = "0.12.69-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -280,7 +280,12 @@ MAX_DOCX_XML_BYTES = 4 * 1024 * 1024
 MAX_DOCX_REQUEST_BYTES = 8_000_000
 MAX_SOURCE_REQUEST_BYTES = 4_000_000
 PARSE_MAX_TOKENS = 2600
-MEMORY_MODEL = os.environ.get("KY_MEMORY_MODEL") or "deepseek-flash"
+# 0.12.69：记忆整理不能再用会「长考」的 DeepSeek Flash。导入稍长（或稍复杂）
+# 的旧对话时，reasoning_tokens 会把 max_tokens 全部吃掉，正文被截断成空串，
+# 导入就报「记忆整理失败」。GLM 5.3 FlashX 同价位（¥0.17 / ¥0.63 每百万 token），
+# 实测 10 万字导入也能在 30 秒内稳定返回完整 JSON。
+MEMORY_MODEL = os.environ.get("KY_MEMORY_MODEL") or "glm-5.3-flashx"
+MEMORY_MAX_TOKENS = 2400
 MEMORY_UPDATE_EVERY = 8
 IMAGE_MODEL = "gpt-image-2.5"
 IMAGE_PRICES_CENTS = {"1K": 43}
@@ -1644,16 +1649,52 @@ def _summarize_memory(persona_name: str, old_memory: Optional[Dict[str, Any]], t
         "【旧记忆】\n" + _memory_old_text(old_memory) + "\n\n"
         + lead + "【要整理的对话】\n" + transcript
     )
-    try:
-        raw = upstream_text(
-            [{"role": "system", "content": MEMORY_UPDATE_PROMPT},
-             {"role": "user", "content": user}],
-            MEMORY_MODEL, max_tokens=1600, temperature=0.2, usage={},
+    messages = [
+        {"role": "system", "content": MEMORY_UPDATE_PROMPT},
+        {"role": "user", "content": user},
+    ]
+    for attempt in range(2):
+        meta: Dict[str, Any] = {}
+        try:
+            raw = upstream_text(
+                messages, MEMORY_MODEL, max_tokens=MEMORY_MAX_TOKENS,
+                temperature=0.2, usage={}, meta=meta,
+            )
+        except Exception as e:
+            print("memory update failed:", str(e)[:200], flush=True)
+            return None
+        result = normalize_memory_result(extract_json_object(raw))
+        if result:
+            return result
+        # 不记对话正文：只记长度、finish_reason、token 数，方便下次定位是截断还是空回。
+        try:
+            with (DATA_DIR / "memory_failures.log").open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({
+                    "at": now_ts(), "model": MEMORY_MODEL, "attempt": attempt + 1,
+                    "imported": bool(imported), "transcript_chars": len(transcript),
+                    "content_chars": len(raw),
+                    "finish_reason": meta.get("finish_reason") or "",
+                    "completion_tokens": meta.get("completion_tokens") or 0,
+                    "reasoning_tokens": meta.get("reasoning_tokens") or 0,
+                    "reasoning_chars": meta.get("reasoning_chars") or 0,
+                }, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+        print(
+            "memory update unparseable: chars=%d finish=%s reasoning_chars=%s completion=%s" % (
+                len(raw), meta.get("finish_reason") or "",
+                meta.get("reasoning_chars") or 0, meta.get("completion_tokens") or 0),
+            flush=True,
         )
-        return normalize_memory_result(extract_json_object(raw))
-    except Exception as e:
-        print("memory update failed:", str(e)[:200], flush=True)
-        return None
+        if attempt == 0:
+            # 空回 / 被截断 / 只说了几句解释时，明确再要一次 JSON；和角色卡整理的重试同款。
+            messages = messages + [{
+                "role": "user",
+                "content": "你上一次没有给出可解析的记忆 JSON（可能是被截断、输出为空，或没有按格式输出）。"
+                           "请重新回答：只输出一个严格合法的 JSON 对象，包含 summary / state / facts 三个字段；"
+                           "不要解释，不要 Markdown，不要代码围栏。",
+            }]
+    return None
 
 
 def _conversation_content_text(content: Any) -> str:
@@ -2047,6 +2088,7 @@ def upstream_text(
     max_tokens: int = 1200,
     temperature: float = 0.2,
     usage: Optional[Dict[str, int]] = None,
+    meta: Optional[Dict[str, Any]] = None,
 ) -> str:
     resp = upstream_open(
         messages, model, max_tokens=max_tokens, temperature=temperature, stream=False, timeout=120
@@ -2065,6 +2107,16 @@ def upstream_text(
                 usage["completion_tokens"] = 0
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
+        if meta is not None:
+            mu = data.get("usage") or {}
+            details = mu.get("completion_tokens_details") or {}
+            try:
+                meta["finish_reason"] = str(choice.get("finish_reason") or "")
+                meta["completion_tokens"] = int(mu.get("completion_tokens") or 0)
+                meta["reasoning_chars"] = len(str(msg.get("reasoning_content") or ""))
+                meta["reasoning_tokens"] = int(details.get("reasoning_tokens") or 0)
+            except (TypeError, ValueError):
+                pass
         content = msg.get("content")
         if isinstance(content, list):
             content = "".join(

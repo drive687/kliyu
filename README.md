@@ -15,6 +15,7 @@
 | 聊天（默认） | Claude Sonnet 5.5（`claude-sonnet-5-5`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
 | 角色发图 | GPT Image 2.5（`gpt-image-2.5`） | P8 `photo` 块自动出 1K 图，**43 分/张**；手动「生成插画」同价 |
 | 备选 | DeepSeek Flash（`deepseek-flash`） | 玩家选的模型（或整理/创意的主模型）打不开或空回复时，自动顶上 |
+| 长期记忆整理 | GLM 5.3 FlashX（`glm-5.3-flashx`，领域上游） | 把旧记忆 + 新对话合并成 summary / state / facts；导入旧对话也用它（可用 `KY_MEMORY_MODEL` 覆盖） |
 
 2026-12-21 提速：整理/创意默认改为 DeepSeek Flash（当时走官方直连，0.12.65 起改走领域上游）；实测同一段 285 字人设，旧 Claude Sonnet 仅整理就要 **56.85 秒**，DeepSeek Flash 整理 3.49 秒 + 创意补全 1.70 秒，共 **5.19 秒**。DeepSeek Flash 失败时按序回退到 gpt-6.2-sol（可用 `KY_PARSE_MODEL` / `KY_CREATIVE_MODEL` / `KY_PARSE_FALLBACK_MODEL` / `KY_CREATIVE_FALLBACK_MODEL` 覆盖）。
 
@@ -67,6 +68,7 @@
 - **站内公告**：首页和登录页顶部有「公告」块，含 QQ 群 467086608 联系方式。
 - **速度优化**：HTTP 连接复用（requests Session，失败自动回退 urllib）、服务端关 Nagle、规则文件按 mtime 缓存、前端 SSE 改为 requestAnimationFrame 合并渲染。
 - **首屏提速（0.12.68）**：HTML 一到就并发预取关键 API；Service Worker 的导航改缓存优先（后台更新）；带 `?v=` 的静态资源一年 immutable。
+- **记忆导入（0.12.69）**：长/复杂旧对话导入不再因 DeepSeek Flash 的思考 token 吃满 1600 上限而报「记忆整理失败」；记忆整理改用 GLM 5.3 FlashX，失败会重试一次并记 `data/memory_failures.log`（不含正文）。
 - **首页 / 我的角色**：剧情型、陪伴型分成两组，各有位数和一句话说明；新建确认页的类型选项也用同一句说明
 - **新建角色**：粘贴文字或上传 `.txt / .md / .json / .docx` → Claude 整理 + Gemini 补全空缺 → 可以逐项改 → 创建。文本类文件 1 MB 上限，原文最多 1,048,576 字；`.docx` 用 `POST /api/extract-docx`（登录且验证邮箱后），服务器只读 `word/document.xml` 抽段落文字，5 MB 上限，整份文档不分格式只取正文
 - 整理解析容错：`extract_json_object` 可容忍模型回复前后的解释文字、代码围栏、未转义换行和尾逗号；模型回了非 JSON 会先让同一模型再试一次（失败调用不计用户用量），两个模型都失败才 502；失败原文会记到 `data/parse_failures.log` 供排查
@@ -81,6 +83,16 @@
 - 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（0.12.65 起走领域上游）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
+
+## 0.12.69 记忆导入失败：DeepSeek 的思考 token 吃光 1600 预算 → 记忆整理改用 GLM 5.3 FlashX
+
+- 玩家（user 300，角色 3179「沈一」，17:02 新建、只有 1 条开场白）在 17:13、17:15、17:51 三次 `POST /api/personas/3179/import-conversation`，全部 **502**，`memories` 仍为空——就是截图里的「记忆整理失败，请稍后再试。」。该角色 17:02 建好，截图里的钱包 ¥0.24 也对得上。
+- journal 里没有 `memory update failed:`（所以不是上游 4xx / 超时异常）；`_summarize_memory` 是拿到了回复，但 `extract_json_object` → `normalize_memory_result` 得到 None，被 `if not new_memory: raise ApiError(502, ...)` 静默吞掉。
+- 复现：用 `deepseek-flash` 实际映射的 `deepseek-v4.1-flash-1017` 整理真实对话（2 万字、`max_tokens=1600`）→ `completion_tokens=1600`、`reasoning_tokens=1600`、`content=""`、`finish_reason="length"`：**思考 token 也算进 max_tokens**，预算全被思维链用光，正文还没开始就被截断。同样约 2 万字的重复对话反而能过——取决于内容复杂度，不只是字数；10 万字真实拼接也会挂。
+- 抬高 `max_tokens`（4096 / 8192）和在请求里试 `reasoning_effort: low / none`、`thinking.type: disabled`，在这个领域网关都不稳定（同输入有时能出完整 JSON，有时思考又把预算吃满）。所以不是加 token 就能修好。
+- **修复**：未设 `KY_MEMORY_MODEL` 时，记忆整理默认改用 `glm-5.3-flashx`（领域上游，输入/输出 ¥0.17 / ¥0.63 每百万，和 DeepSeek Flash 几乎同价）；`MEMORY_MAX_TOKENS=2400`；解析失败会用「重新只回 JSON」再试一次；`upstream_text(..., meta=...)` 可回填 finish_reason / reasoning tokens；`data/memory_failures.log` 记失败的长度/token（**不写对话正文**）。
+- 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
+- 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
 ## 0.12.68 首屏加载加速：关键 API 并发预取 + SW 导航缓存优先
 
@@ -658,7 +670,7 @@
 ## 长期记忆 / 跨平台旧对话（0.10.0）
 
 - 新增 `memories` 表：每个角色一份长期记忆卡，三个区块——`summary`（故事与关系）、`state`（当前状态）、`facts`（长期事实）。每轮聊天都把这份记忆拼进 system prompt。
-- 自动整理：每当有 8 条未整理消息（4 轮）时，后台用 DeepSeek Flash 合并旧记忆 + 新对话，写回记忆卡并推进 `through_message_id`。不阻塞当轮回复，不改角色扮演规则。
+- 自动整理：每当有 8 条未整理消息（4 轮）时，后台用 GLM 5.3 FlashX 合并旧记忆 + 新对话，写回记忆卡并推进 `through_message_id`（0.12.69 起；之前是 DeepSeek Flash）。不阻塞当轮回复，不改角色扮演规则。
 - 导入：聊天页顶部「记忆 · 导入其他平台的旧对话 →」/ `#/memory/<id>`；支持 `.txt / .md / .json / .jsonl / .docx / .zip`（普通说话人标签、OpenAI messages 数组、ChatGPT conversations mapping）。只保存整理后的长期记忆，不保存原文件。
 - 设计参考：#1 [OpenClaw Reflect](https://github.com/theprint/openclaw-reflect-skill) 的“立即写入/合并去重/不要把事件堆成清单/不制造内容”，#2 Letta 的“命名 memory blocks 每轮注入 system prompt”，#3 [Generative Agents](https://github.com/joonspk-research/generative_agents) 的反思阈值。详细的采用点见根目录调研笔记。
 - 局限：当前是一层压缩（summary 1600 字 + state 800 字 + facts 24 条），不是向量检索；原文（source_text）仍在 system prompt 里。100 轮是否不丢，取决于后台总结是否成功；失败时未总结消息仍由最近 6000 token 历史兜底。
