@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.69-2026-12-24"
+BUILD = "0.12.70-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -272,13 +272,17 @@ def is_known_chat_model(model: str) -> bool:
     return any(m["id"] == model for m in items)
 
 
-MAX_SOURCE_CHARS = 1_048_576
+# 0.12.70：文本文件 1MB → 2MB；原文 1,048,576 → 2,097,152 字；但从模型
+# 上下文倒着算：DeepSeek Flash 1,048,576 token，约 1 个汉字 1 token，
+# 所以再加一道 approx_tokens ≤ 1,000,000 的闸门（给提示词/输出留余量）。
+MAX_SOURCE_CHARS = 2_097_152
+MAX_SOURCE_TOKENS = 1_000_000
 MAX_MESSAGE_CHARS = 4000
 HISTORY_TOKEN_BUDGET = 6000
-MAX_DOCX_BYTES = 5 * 1024 * 1024
-MAX_DOCX_XML_BYTES = 4 * 1024 * 1024
-MAX_DOCX_REQUEST_BYTES = 8_000_000
-MAX_SOURCE_REQUEST_BYTES = 4_000_000
+MAX_DOCX_BYTES = 10 * 1024 * 1024
+MAX_DOCX_XML_BYTES = 8 * 1024 * 1024
+MAX_DOCX_REQUEST_BYTES = 16_000_000
+MAX_SOURCE_REQUEST_BYTES = 8_000_000
 PARSE_MAX_TOKENS = 2600
 # 0.12.69：记忆整理不能再用会「长考」的 DeepSeek Flash。导入稍长（或稍复杂）
 # 的旧对话时，reasoning_tokens 会把 max_tokens 全部吃掉，正文被截断成空串，
@@ -286,6 +290,7 @@ PARSE_MAX_TOKENS = 2600
 # 实测 10 万字导入也能在 30 秒内稳定返回完整 JSON。
 MEMORY_MODEL = os.environ.get("KY_MEMORY_MODEL") or "glm-5.3-flashx"
 MEMORY_MAX_TOKENS = 2400
+MEMORY_TIMEOUT = 240
 MEMORY_UPDATE_EVERY = 8
 IMAGE_MODEL = "gpt-image-2.5"
 IMAGE_PRICES_CENTS = {"1K": 43}
@@ -293,9 +298,9 @@ IMAGE_SIZES = {"1K": "1024x1024"}
 IMAGE_DESCRIBE_MODEL = os.environ.get("KY_IMAGE_DESCRIBE_MODEL") or "qwen3.7-plus"
 MAX_CHAT_IMAGE_BYTES = 6 * 1024 * 1024
 MAX_CHAT_IMAGE_REQUEST_BYTES = 8_000_000
-MAX_IMPORT_FILE_BYTES = 12 * 1024 * 1024
-MAX_IMPORT_REQUEST_BYTES = 20_000_000
-MAX_IMPORT_TEXT_CHARS = 100_000
+MAX_IMPORT_FILE_BYTES = 24 * 1024 * 1024
+MAX_IMPORT_REQUEST_BYTES = 40_000_000
+MAX_IMPORT_TEXT_CHARS = 500_000
 
 # 账号、会话与计费
 COOKIE_NAME = "ky_session"
@@ -1658,7 +1663,7 @@ def _summarize_memory(persona_name: str, old_memory: Optional[Dict[str, Any]], t
         try:
             raw = upstream_text(
                 messages, MEMORY_MODEL, max_tokens=MEMORY_MAX_TOKENS,
-                temperature=0.2, usage={}, meta=meta,
+                temperature=0.2, usage={}, meta=meta, timeout=MEMORY_TIMEOUT,
             )
         except Exception as e:
             print("memory update failed:", str(e)[:200], flush=True)
@@ -2089,9 +2094,10 @@ def upstream_text(
     temperature: float = 0.2,
     usage: Optional[Dict[str, int]] = None,
     meta: Optional[Dict[str, Any]] = None,
+    timeout: int = 120,
 ) -> str:
     resp = upstream_open(
-        messages, model, max_tokens=max_tokens, temperature=temperature, stream=False, timeout=120
+        messages, model, max_tokens=max_tokens, temperature=temperature, stream=False, timeout=timeout
     )
     try:
         with resp:
@@ -2593,6 +2599,9 @@ MIME_TYPES = {
 _chat_locks: Dict[int, threading.Lock] = {}
 _chat_locks_guard = threading.Lock()
 _db_lock = threading.RLock()
+# 24MB 文件 base64 JSON 读入的实测峰值约 159MB/次，并发太多会吃光 1.6GB 主机
+# 的余量。最多同时跑 2 个旧对话整理（其余 429，稍后再试）。
+_IMPORT_SLOTS = threading.BoundedSemaphore(2)
 
 
 def chat_lock(pid: int) -> threading.Lock:
@@ -3547,6 +3556,9 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "再多写几句设定，AI 才整理得出来。")
         if len(text) > MAX_SOURCE_CHARS:
             raise ApiError(400, "设定文本太长了（最多 %d 字）。" % MAX_SOURCE_CHARS)
+        if approx_tokens(text) > MAX_SOURCE_TOKENS:
+            raise ApiError(400, "设定文本太长了：约 %d 万 token，最多约 %d 万 token（模型上下文上限）。"
+                           % (approx_tokens(text) // 10000, MAX_SOURCE_TOKENS // 10000))
         if not UPSTREAM_KEY:
             raise ApiError(500, "服务器还没有配置上游 key。")
         uid = int(u["id"])
@@ -3669,6 +3681,9 @@ class Handler(BaseHTTPRequestHandler):
         card["name"] = name
         validate_adult_persona(card)
         source_text = clean_text(body.get("source_text"), MAX_SOURCE_CHARS + 50)[:MAX_SOURCE_CHARS]
+        if approx_tokens(source_text) > MAX_SOURCE_TOKENS:
+            raise ApiError(400, "原文太长了：约 %d 万 token，最多约 %d 万 token（模型上下文上限）。"
+                           % (approx_tokens(source_text) // 10000, MAX_SOURCE_TOKENS // 10000))
         chat_model = clean_text(body.get("chat_model"), 80) or CHAT_MODEL
         if not is_known_chat_model(chat_model):
             raise ApiError(400, "没有这个聊天模型。")
@@ -3762,6 +3777,14 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- chat SSE ----------
 
     def api_import_conversation(self, pid: int) -> None:
+        if not _IMPORT_SLOTS.acquire(blocking=False):
+            raise ApiError(429, "同时整理旧对话的人有点多，请稍等一会儿再试。")
+        try:
+            return self._api_import_conversation(pid)
+        finally:
+            _IMPORT_SLOTS.release()
+
+    def _api_import_conversation(self, pid: int) -> None:
         """读取另一个平台的聊天导出，整理进这个角色的长期记忆（原文件不保存）。"""
         u = self.require_verified()
         with db() as conn:

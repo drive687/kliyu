@@ -68,9 +68,9 @@
 - **站内公告**：首页和登录页顶部有「公告」块，含 QQ 群 467086608 联系方式。
 - **速度优化**：HTTP 连接复用（requests Session，失败自动回退 urllib）、服务端关 Nagle、规则文件按 mtime 缓存、前端 SSE 改为 requestAnimationFrame 合并渲染。
 - **首屏提速（0.12.68）**：HTML 一到就并发预取关键 API；Service Worker 的导航改缓存优先（后台更新）；带 `?v=` 的静态资源一年 immutable。
-- **记忆导入（0.12.69）**：长/复杂旧对话导入不再因 DeepSeek Flash 的思考 token 吃满 1600 上限而报「记忆整理失败」；记忆整理改用 GLM 5.3 FlashX，失败会重试一次并记 `data/memory_failures.log`（不含正文）。
+- **记忆导入（0.12.69/0.12.70）**：长/复杂旧对话导入不再因 DeepSeek Flash 的思考 token 吃满 1600 上限而报「记忆整理失败」；记忆整理改用 GLM 5.3 FlashX，失败会重试一次并记 `data/memory_failures.log`（不含正文）。旧对话单次上限 0.12.70 起为 **24MB 文件 / 50 万字**，同时最多 2 个整理在跑。
 - **首页 / 我的角色**：剧情型、陪伴型分成两组，各有位数和一句话说明；新建确认页的类型选项也用同一句说明
-- **新建角色**：粘贴文字或上传 `.txt / .md / .json / .docx` → Claude 整理 + Gemini 补全空缺 → 可以逐项改 → 创建。文本类文件 1 MB 上限，原文最多 1,048,576 字；`.docx` 用 `POST /api/extract-docx`（登录且验证邮箱后），服务器只读 `word/document.xml` 抽段落文字，5 MB 上限，整份文档不分格式只取正文
+- **新建角色**：粘贴文字或上传 `.txt / .md / .json / .docx` → Claude 整理 + Gemini 补全空缺 → 可以逐项改 → 创建。文本类文件 **2 MB** 上限，原文最多 **2,097,152 字**（另按约 1 汉字=1 token 估算 ≤100 万 token，别顶爆模型 1M 上下文）；`.docx` 用 `POST /api/extract-docx`（登录且验证邮箱后），服务器只读 `word/document.xml` 抽段落文字，**10 MB** 上限，整份文档不分格式只取正文
 - 整理解析容错：`extract_json_object` 可容忍模型回复前后的解释文字、代码围栏、未转义换行和尾逗号；模型回了非 JSON 会先让同一模型再试一次（失败调用不计用户用量），两个模型都失败才 502；失败原文会记到 `data/parse_failures.log` 供排查
 - **聊天**：流式回复，按角色卡的口吻说话；消息存在服务端 SQLite
 - **玩家选模型**：每个角色单独选聊天模型；创建前能选，聊天页右上角随时换（**Claude Opus 5.5 已于 2026-12-22 删除，不再使用**：此前因上游 usage 把缓存输入报成 30 万+ prompt_tokens、单轮可异常扣到 ¥21.16 而下架，现从价格表和目录快照中彻底删掉）
@@ -93,6 +93,33 @@
 - **修复**：未设 `KY_MEMORY_MODEL` 时，记忆整理默认改用 `glm-5.3-flashx`（领域上游，输入/输出 ¥0.17 / ¥0.63 每百万，和 DeepSeek Flash 几乎同价）；`MEMORY_MAX_TOKENS=2400`；解析失败会用「重新只回 JSON」再试一次；`upstream_text(..., meta=...)` 可回填 finish_reason / reasoning tokens；`data/memory_failures.log` 记失败的长度/token（**不写对话正文**）。
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
+
+## 0.12.70 按服务器实测把旧对话 / 角色卡上限提高
+
+**先测再提（2026-12-24 19:50 左右，香港正式主机；staging 没有停服务）：**
+
+- 主机 **1.6GB 内存**、当时可用 **983MB**、swap 4GB（用 75MB）、**2 核**、load 0.08、`/` 余 29GB。`kliyu.service` MemoryCurrent 51MB / Peak 66MB；staging 33MB。Caddy 没设请求体上限。
+- 旧对话（`api_import_conversation` 那条链路）实测：10 万字 **2.8MB / 0.17s**、20 万 5.6MB、30 万 8.3MB、**50 万 13.8MB**（峰值，tracemalloc；都小于 0.5s CPU）。**12MB 文件**的 base64 JSON 走完 `json.loads`→b64→parse 峰值 **79.7MB**；24MB **159.4MB**；32MB **212.5MB**。12MB 文件的请求体约 16.8MB；24MB 的约 33.6MB。所以真正吃内存的是**文件字节**（base64 请求体），不是文字字数。
+- 记忆整理 GLM 5.3 FlashX：20 万字 prompt 132,205 token / 58.0s，30 万 198,079 / 50.0s，**50 万 329,305 / 70.5s**，全部 `finish=stop`、JSON 可解析。50 万字大约是 1M 上下文的 1/3；成本约 329k×¥0.17/M ≈ **5.6 分/次**（旧对话导入不向玩家扣费）。
+- 角色卡：`approx_tokens` 按中文 1 字≈1 token 是最保守的。现有 1,048,576 字上限在满中文时已经≈1,048,576 token，已经到 DeepSeek Flash 1M 上下文边上了；2,097,152 字满中文会到 1.86M token（实测）。所以**加字数的同时加一道 token 闸门**：`approx_tokens(text) ≤ 1,000,000`（给 CARD_PARSE_PROMPT、输出 2600 留余量）。`MAX_SOURCE_CHARS=2,097,152` 只是硬顶，真正卡的是 token 数。
+- 角色卡 2M 字源文本的内存：1M 字 9.5MB、2M 19MB、3M 28.6MB（tracemalloc，0.2–0.55s）；不构成服务器瓶颈。
+
+**改成的上限：**
+
+| 项 | 0.12.69 | 0.12.70 |
+|---|---:|---:|
+| 旧对话文件 | 12 MB | **24 MB** |
+| 旧对话文本（整理前、带说话人前缀） | 100,000 字 | **500,000 字** |
+| 旧对话请求体 `MAX_IMPORT_REQUEST_BYTES` | 20,000,000 | **40,000,000** |
+| 角色卡文本文件 `.txt/.md/.json` | 1 MB | **2 MB** |
+| 角色卡原文 `MAX_SOURCE_CHARS` | 1,048,576 | **2,097,152** + `approx_tokens ≤ 1,000,000`（约 100 万 token） |
+| 角色卡请求体 `MAX_SOURCE_REQUEST_BYTES` | 4 MB | **8 MB** |
+| `.docx` 文件 / 解压后正文 XML / 上传请求体 | 5 MB / 4 MB / 8 MB | **10 MB / 8 MB / 16 MB** |
+
+- 另加旧对话整理并发闸门 `_IMPORT_SLOTS = BoundedSemaphore(2)`：第三个同时进行中的导入返回 **429「同时整理旧对话的人有点多，请稍等一会儿再试。」**。24MB 每请求最坏 159MB 峰值 ×2 = 318MB，加基础 ~100MB，在 983MB 余量内；三个以上不拦会有风险。
+- 记忆整理 `upstream_text` 的 timeout 单独给到 **240s**（原来硬编码 120s）；50 万字 GLM 实测 70.5s，留波动余量。其它上游调用仍是 120s。
+- 前端同步：文本文件 2MB / docx 10MB / 原文 2097152 / 旧对话 24MB 的提示；不修改图片 12MB 的既有上限。BUILD 0.12.70-2026-12-24 / ?v=0.12.70；SW `kliyu-v27-limits-2x`。
+- 没改模型价格、聊天、计费公式、数据库。**只在 staging 上线**（等确认后再发 prod）。
 
 ## 0.12.68 首屏加载加速：关键 API 并发预取 + SW 导航缓存优先
 
@@ -671,7 +698,7 @@
 
 - 新增 `memories` 表：每个角色一份长期记忆卡，三个区块——`summary`（故事与关系）、`state`（当前状态）、`facts`（长期事实）。每轮聊天都把这份记忆拼进 system prompt。
 - 自动整理：每当有 8 条未整理消息（4 轮）时，后台用 GLM 5.3 FlashX 合并旧记忆 + 新对话，写回记忆卡并推进 `through_message_id`（0.12.69 起；之前是 DeepSeek Flash）。不阻塞当轮回复，不改角色扮演规则。
-- 导入：聊天页顶部「记忆 · 导入其他平台的旧对话 →」/ `#/memory/<id>`；支持 `.txt / .md / .json / .jsonl / .docx / .zip`（普通说话人标签、OpenAI messages 数组、ChatGPT conversations mapping）。只保存整理后的长期记忆，不保存原文件。
+- 导入：聊天页顶部「记忆 · 导入其他平台的旧对话 →」/ `#/memory/<id>`；支持 `.txt / .md / .json / .jsonl / .docx / .zip`（普通说话人标签、OpenAI messages 数组、ChatGPT conversations mapping）。只保存整理后的长期记忆，不保存原文件。**单次上限：文件 24MB（base64 JSON 请求 ≤40,000,000 字节），解析后带说话人前缀的对话文本 ≤500,000 字**（0.12.70 起）；同时最多 2 个旧对话在整理，第三个会得到「稍后再试」。
 - 设计参考：#1 [OpenClaw Reflect](https://github.com/theprint/openclaw-reflect-skill) 的“立即写入/合并去重/不要把事件堆成清单/不制造内容”，#2 Letta 的“命名 memory blocks 每轮注入 system prompt”，#3 [Generative Agents](https://github.com/joonspk-research/generative_agents) 的反思阈值。详细的采用点见根目录调研笔记。
 - 局限：当前是一层压缩（summary 1600 字 + state 800 字 + facts 24 条），不是向量检索；原文（source_text）仍在 system prompt 里。100 轮是否不丢，取决于后台总结是否成功；失败时未总结消息仍由最近 6000 token 历史兜底。
 

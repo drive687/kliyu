@@ -5,7 +5,7 @@
  * 0.12.68：安装时只拉当前 index 里的带版本资源，不再把无 ?v= 的 CSS/JS 重复下一次；
  *          导航改缓存优先，打开过的用户下次不用先等跨境 TTFB。
  */
-const VERSION = "kliyu-v26-memory-glm";
+const VERSION = "kliyu-v27-limits-2x";
 const EXTRA_SHELL = ["/manifest.webmanifest"];
 
 self.addEventListener("install", function (e) {

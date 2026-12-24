@@ -9,8 +9,8 @@
   var toastEl = $("#toast");
   var toastTimer = 0;
   var AGE_KEY = "ky_age_18_v1";
-  var MAX_TEXT_FILE_BYTES = 1024 * 1024;
-  var MAX_SOURCE_CHARS = 1048576;
+  var MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
+  var MAX_SOURCE_CHARS = 2097152;
   var booted = false;
 
   var state = {
@@ -829,7 +829,7 @@
         fileInput.value = "";
       }
       if (isDocx) {
-        if (file.size > 5 * 1024 * 1024) { fail("Word 文档太大了（最多 5 MB）。"); return; }
+        if (file.size > 10 * 1024 * 1024) { fail("Word 文档太大了（最多 10 MB）。"); return; }
         showToast("正在读取 Word 文档…");
         var reader = new FileReader();
         reader.onload = function () {
@@ -851,7 +851,7 @@
         return;
       }
       if (file.size > MAX_TEXT_FILE_BYTES) {
-        fail("这个文件太大了（最多 1 MB）。");
+        fail("这个文件太大了（最多 2 MB）。");
         return;
       }
       file.text().then(function (text) {
@@ -864,7 +864,7 @@
     parseBtn.addEventListener("click", function () {
       var text = ta.value.trim();
       if (text.length < 10) { showToast("再多写几句，AI 才整理得出来。"); return; }
-      if (text.length > MAX_SOURCE_CHARS) { showToast("太长了（最多 1048576 字）。"); return; }
+      if (text.length > MAX_SOURCE_CHARS) { showToast("太长了（最多 2097152 字）。"); return; }
       parseBtn.disabled = true;
       parseBtn.textContent = "正在整理…";
       api("/api/personas/parse", {
@@ -2121,8 +2121,8 @@
       fileInput.addEventListener("change", function () {
         var file = fileInput.files && fileInput.files[0];
         if (!file) return;
-        if (file.size > 12 * 1024 * 1024) {
-          showToast("这个文件太大了（最多 12 MB）。");
+        if (file.size > 24 * 1024 * 1024) {
+          showToast("这个文件太大了（最多 24 MB）。");
           fileInput.value = "";
           return;
         }
@@ -2816,7 +2816,7 @@
           showToast(msg || "这个文件读不出来，换成 .txt / .md 试试。");
         }
         if (/\.docx$/i.test(file.name || "")) {
-          if (file.size > 5 * 1024 * 1024) { fail("Word 文档太大了（最多 5 MB）。"); return; }
+          if (file.size > 10 * 1024 * 1024) { fail("Word 文档太大了（最多 10 MB）。"); return; }
           showToast("正在读取 Word 文档…", 1400);
           var reader = new FileReader();
           reader.onload = function () {
@@ -2832,7 +2832,7 @@
           reader.readAsDataURL(file);
           return;
         }
-        if (file.size > MAX_TEXT_FILE_BYTES) { fail("这个文件太大了（最多 1 MB）。"); return; }
+        if (file.size > MAX_TEXT_FILE_BYTES) { fail("这个文件太大了（最多 2 MB）。"); return; }
         file.text().then(finish).catch(function () { fail("这个文件读不出来，换成 .txt / .md 试试。"); });
       });
     }
