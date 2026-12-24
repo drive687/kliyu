@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.52-2026-12-24"
+BUILD = "0.12.53-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -264,9 +264,13 @@ VERIFY_TTL_H = 48
 RESET_TTL_MIN = 30
 PAY_CALLBACK_TOKEN = os.environ.get("KY_PAY_CALLBACK_TOKEN", "").strip()
 try:
-    REGISTER_BONUS_CENTS = int(os.environ.get("KY_REGISTER_BONUS_CENTS") or "50")
+    REGISTER_BONUS_CENTS = int(os.environ.get("KY_REGISTER_BONUS_CENTS") or "30")
 except ValueError:
-    REGISTER_BONUS_CENTS = 50
+    REGISTER_BONUS_CENTS = 30
+try:
+    REGISTER_BONUS_MAX_USERS = int(os.environ.get("KY_REGISTER_BONUS_MAX_USERS") or "100")
+except ValueError:
+    REGISTER_BONUS_MAX_USERS = 100
 
 _throttle_hits: Dict[str, list] = {}
 _throttle_lock = threading.Lock()
@@ -747,6 +751,29 @@ def db() -> Iterator[sqlite3.Connection]:
         raise
     finally:
         conn.close()
+
+
+def register_bonus_status(conn: sqlite3.Connection) -> Dict[str, Any]:
+    """新用户赠送是否还开着：按 users 表总人数（含未验证）达到上限后关闭。"""
+    user_count = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+    active = int(REGISTER_BONUS_CENTS) > 0 and (
+        int(REGISTER_BONUS_MAX_USERS) <= 0 or user_count < int(REGISTER_BONUS_MAX_USERS)
+    )
+    return {
+        "active": active,
+        "cents": int(REGISTER_BONUS_CENTS if active else 0),
+        "max_users": int(REGISTER_BONUS_MAX_USERS),
+        "user_count": user_count,
+    }
+
+
+def register_bonus_offer(conn: sqlite3.Connection) -> str:
+    """验证邮件/页面用：当前还有赠送时写出金额和上限，关闭后只写示例角色。"""
+    info = register_bonus_status(conn)
+    if info["active"]:
+        return "¥%.2f 余额和 10 个示例角色（注册用户达到 %d 人后停止赠送）" % (
+            info["cents"] / 100.0, info["max_users"])
+    return "10 个示例角色"
 
 
 def init_db() -> None:
@@ -2715,7 +2742,12 @@ class Handler(BaseHTTPRequestHandler):
             )
         if path == "/api/me":
             u = self.current_user()
-            return self.send_json(200, {"user": user_payload(u) if u else None})
+            with db() as conn:
+                signup_bonus = register_bonus_status(conn)
+            return self.send_json(200, {
+                "user": user_payload(u) if u else None,
+                "signup_bonus": signup_bonus,
+            })
         if path == "/api/me/avatar":
             u = self.require_user()
             with db() as conn:
@@ -2930,16 +2962,18 @@ class Handler(BaseHTTPRequestHandler):
             )
             uid = int(cur.lastrowid)
             row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+            signup_bonus = register_bonus_status(conn)
+            offer = register_bonus_offer(conn)
         link = "%s/#/verify?token=%s" % (SITE_URL.rstrip("/"), vtoken)
         body_text = (
             "你好，\n\n欢迎来到跨领域。\n\n"
             "点下面的链接验证邮箱（48 小时内有效）：\n%s\n\n"
-            "验证完成后会送你 ¥0.50 余额和 10 个示例角色。\n"
-            "如果不是你注册的，忽略这封邮件即可。\n" % link
+            "验证完成后会送你 %s。\n"
+            "如果不是你注册的，忽略这封邮件即可。\n" % (link, offer)
         )
         mailed = send_mail(email, "【跨领域】请验证你的邮箱", body_text)
         return self.send_json(200, {"ok": True, "user": user_payload(row),
-                                    "mail_sent": mailed},
+                                    "mail_sent": mailed, "signup_bonus": signup_bonus},
                               [session_cookie_header(uid)])
 
     def api_login(self) -> None:
@@ -2950,13 +2984,18 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "请输入邮箱和密码。")
         with db() as conn:
             row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+            signup_bonus = register_bonus_status(conn)
         if not row or not check_password(password, row["pwhash"], row["salt"]):
             raise ApiError(401, "邮箱或密码不对。")
-        return self.send_json(200, {"ok": True, "user": user_payload(row)},
+        return self.send_json(200, {"ok": True, "user": user_payload(row),
+                                    "signup_bonus": signup_bonus},
                               [session_cookie_header(int(row["id"]))])
 
     def api_logout(self) -> None:
-        return self.send_json(200, {"ok": True}, [clear_cookie_header()])
+        with db() as conn:
+            signup_bonus = register_bonus_status(conn)
+        return self.send_json(200, {"ok": True, "signup_bonus": signup_bonus},
+                              [clear_cookie_header()])
 
     def api_verify_email(self) -> None:
         body = self.read_json()
@@ -2979,7 +3018,8 @@ class Handler(BaseHTTPRequestHandler):
                         "SELECT 1 FROM users WHERE signup_ip = ? AND bonus_cents > 0 AND id <> ? LIMIT 1",
                         (ip, u["id"]),
                     ).fetchone() is not None
-                bonus = 0 if same_ip_used else REGISTER_BONUS_CENTS
+                bonus_info = register_bonus_status(conn)
+                bonus = 0 if same_ip_used or not bonus_info["active"] else REGISTER_BONUS_CENTS
                 bal_after = int(u["balance_cents"] or 0) + bonus
                 conn.execute(
                     "UPDATE users SET verified = 1, verify_token = '', verify_expires = 0, "
@@ -2993,8 +3033,10 @@ class Handler(BaseHTTPRequestHandler):
                     seeded = seed_demo_personas(conn, int(u["id"]))
                     conn.execute("UPDATE users SET seed_done = 1 WHERE id = ?", (u["id"],))
             fresh = conn.execute("SELECT * FROM users WHERE id = ?", (u["id"],)).fetchone()
+            signup_bonus = register_bonus_status(conn)
         return self.send_json(200, {
             "ok": True, "user": user_payload(fresh), "seeded": seeded, "bonus_cents": bonus,
+            "signup_bonus": signup_bonus,
         }, [session_cookie_header(int(fresh["id"]))])
 
     def api_resend_verify(self) -> None:
@@ -3011,15 +3053,18 @@ class Handler(BaseHTTPRequestHandler):
             if u and not u["verified"]:
                 conn.execute("UPDATE users SET verify_token = ?, verify_expires = ? WHERE id = ?",
                              (token, exp, u["id"]))
+            signup_bonus = register_bonus_status(conn)
+            offer = register_bonus_offer(conn)
         mailed = False
         if u and not u["verified"]:
             link = "%s/#/verify?token=%s" % (SITE_URL.rstrip("/"), token)
             body_text = (
                 "你好，\n\n这是重新发送的邮箱验证链接（48 小时内有效）：\n%s\n\n"
-                "验证完成后会送你 ¥0.50 余额和 10 个示例角色。\n" % link
+                "验证完成后会送你 %s。\n" % (link, offer)
             )
             mailed = send_mail(email, "【跨领域】请验证你的邮箱", body_text)
-        return self.send_json(200, {"ok": True, "mail_sent": mailed})
+        return self.send_json(200, {"ok": True, "mail_sent": mailed,
+                                    "signup_bonus": signup_bonus})
 
     def api_forgot_password(self) -> None:
         body = self.read_json()
@@ -3185,7 +3230,9 @@ class Handler(BaseHTTPRequestHandler):
                 "FROM orders o LEFT JOIN users us ON us.id = o.user_id "
                 "ORDER BY (o.status = 'pending') DESC, o.created_at DESC LIMIT 100"
             ).fetchall()
-        return self.send_json(200, {"items": [dict(x) for x in rows]})
+            signup_bonus = register_bonus_status(conn)
+        return self.send_json(200, {"items": [dict(x) for x in rows],
+                                    "signup_bonus": signup_bonus})
 
     def api_admin_order_review(self) -> None:
         u = self.require_user()

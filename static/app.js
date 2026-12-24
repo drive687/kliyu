@@ -31,6 +31,7 @@
     chatWarmRunning: false,
     user: null,
     verifyMailSent: null,
+    signupBonus: null,
     installPrompt: null,
     renderSeq: 0
   };
@@ -3217,6 +3218,22 @@
       String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
   }
 
+  function signupBonusCopy(kind) {
+    var b = state.signupBonus;
+    if (!b) return "新用户验证邮箱后可领取新人礼。";
+    if (b.active && Number(b.cents) > 0) {
+      var cap = Number(b.max_users) > 0
+        ? "；注册用户达到 " + b.max_users + " 人后停止赠送"
+        : "";
+      return kind === "verify"
+        ? "验证后会送你 " + money(b.cents) + " 余额和 10 个示例角色" + cap + "。"
+        : "新用户验证邮箱后送 " + money(b.cents) + " 余额和 10 个示例角色" + cap + "。";
+    }
+    return kind === "verify"
+      ? "验证后会送你 10 个示例角色。"
+      : "新用户验证邮箱后送 10 个示例角色。";
+  }
+
   function renderLogin(mode) {
     ++state.renderSeq;
     state.chat = null;
@@ -3228,7 +3245,7 @@
           '<p class="eyebrow">' + (isReg ? "第一次来" : "欢迎回来") + "</p>" +
           "<h1>" + (isReg ? "先给自己留个位置。" : "回到你的角色身边。") + "</h1>" +
           '<p class="lede">跨领域现在需要账号。邮箱是登录名，验证邮件会发到它，也是找回密码的地方。' +
-            "新用户验证邮箱后送 ¥0.50 余额和 10 个示例角色。</p>" +
+            signupBonusCopy("login") + "</p>" +
           '<form id="auth-form" class="auth-form" novalidate>' +
             '<div class="field"><label for="auth-email">邮箱</label>' +
               '<input id="auth-email" type="email" autocomplete="email" placeholder="name@example.com" maxlength="200"></div>' +
@@ -3272,6 +3289,7 @@
         body: JSON.stringify(payload)
       }).then(function (data) {
         state.user = data.user;
+        if (data.signup_bonus) state.signupBonus = data.signup_bonus;
         resetChatCache();
         state.verifyMailSent = isReg ? !!data.mail_sent : null;
         showToast(isReg ? "账号建好了。" : "欢迎回来。");
@@ -3310,8 +3328,9 @@
           "</div></section>" +
       "</main></div>";
     $("#me-logout").addEventListener("click", function () {
-      api("/api/logout", { method: "POST" }).then(function () {
+      api("/api/logout", { method: "POST" }).then(function (d) {
         state.user = null;
+        if (d && d.signup_bonus) state.signupBonus = d.signup_bonus;
         resetChatCache();
         showToast("已退出登录。");
         location.hash = "#/login";
@@ -3562,6 +3581,7 @@
       if (seq !== state.renderSeq) return;
       var orders = (res[0] && res[0].items) || [];
       var codes = (res[1] && res[1].items) || [];
+      var bonusInfo = res[0] && res[0].signup_bonus;
       var orderHtml = !orders.length ? '<div class="empty">还没有充值订单。</div>' :
         orders.map(function (o) {
           var cls = o.status === "approved" ? "ok" :
@@ -3595,7 +3615,12 @@
       app.innerHTML = '<div class="page wallet-page">' + topbarHTML() +
         '<main class="wallet-main">' +
           '<div class="wallet-head"><p class="eyebrow">站长</p><h1>审核与兑换码。</h1>' +
-            '<p class="lede">这里只显示跨领域的订单和余额。核对到账后再点「通过」，余额会马上加到对方账户。</p></div>' +
+            '<p class="lede">这里只显示跨领域的订单和余额。核对到账后再点「通过」，余额会马上加到对方账户。</p>' +
+            (bonusInfo ? '<p class="muted small">注册用户 ' + esc(bonusInfo.user_count) + ' / ' +
+              esc(bonusInfo.max_users) + ' · 新用户赠送 ' +
+              (bonusInfo.active ? esc(money(bonusInfo.cents)) + ' 余额' : '已关闭') +
+              (bonusInfo.active ? '（达到上限后关闭）' : '') + '</p>' : '') +
+          '</div>' +
           '<section class="wallet-card"><div class="wallet-card-head"><h2>充值订单</h2>' +
             '<button type="button" class="btn btn-ghost btn-small" id="admin-refresh">刷新</button></div>' +
             orderHtml + "</section>" +
@@ -4094,6 +4119,7 @@
         body: JSON.stringify({ token: token })
       }).then(function (data) {
         state.user = data.user;
+        if (data.signup_bonus) state.signupBonus = data.signup_bonus;
         var bits = [];
         if (data.bonus_cents) bits.push(money(data.bonus_cents) + " 余额");
         if (data.seeded) bits.push(data.seeded + " 个示例角色");
@@ -4121,7 +4147,7 @@
         '<p class="eyebrow">还差一步</p>' +
         "<h1>去邮箱里点一下那条链接。</h1>" +
         '<p class="lede">验证邮件发到了 <strong>' + esc(state.user.email) + "</strong>，48 小时内有效。" +
-          "验证后会送你 ¥0.50 余额和 10 个示例角色。</p>" +
+          signupBonusCopy("verify") + "</p>" +
         mailNote +
         '<p class="muted small">如果已经在手机或另一个浏览器点过邮件里的链接，这个页面几秒内会自动跳到角色列表；也可以点下面手动刷新。</p>' +
         '<button type="button" class="btn btn-ghost auth-submit" id="verify-check" style="margin-top:10px">我已点过验证，刷新状态</button>' +
@@ -4170,8 +4196,9 @@
       });
     });
     $("#verify-logout").addEventListener("click", function () {
-      api("/api/logout", { method: "POST" }).then(function () {
+      api("/api/logout", { method: "POST" }).then(function (d) {
         state.user = null;
+        if (d && d.signup_bonus) state.signupBonus = d.signup_bonus;
         resetChatCache();
         location.hash = "#/login";
       }).catch(function () {});
@@ -4416,6 +4443,7 @@
     });
     api("/api/me").then(function (d) {
       state.user = (d && d.user) || null;
+      state.signupBonus = (d && d.signup_bonus) || state.signupBonus || null;
     }).catch(function () {
       state.user = null;
     }).then(function () {

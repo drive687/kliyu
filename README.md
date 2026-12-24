@@ -49,7 +49,7 @@
   `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。 **聊天结算最多只扣当次预扣的钱**：上游 usage 偶发把 Claude 的缓存输入报得极大（曾出现 23.5k 估算 → 321k prompt_tokens，一条 Claude Opus 5.5 要 ¥21.16 → 负余额）；现在超出预扣部分平台承担，写 `data/chat_cost_overruns.log`，不会再出现负余额。
 - 管理员首页/充值页/我的：`#/admin`、`#/recharge`、`#/me`、`#/login`；`GET /api/me`, `/api/pricing`, `/api/orders`, `/api/ledger`；`POST /api/orders`, `/api/orders/mark-paid`, `/api/redeem`, `/api/admin/codes`, `/api/admin/order-review`。
 - 邮箱验证 / 找回密码：`POST /api/verify`（token 来自邮件）、`/api/resend-verify`、`/api/forgot`、`/api/reset`；页面 `#/verify`、`#/forgot`、`#/reset`。验证前不能新建/聊天/充值（403），验证后送 9 个示例角色。重置 token 30 分钟有效；忘记密码页无论邮箱是否存在都统一返回成功。
-- 新用户赠送：验证邮箱成功后送 **¥0.50**（50 分，`KY_REGISTER_BONUS_CENTS`）；记 `users.bonus_cents` 并写一条 `bonus` 账本。照无限的模式，同一 `signup_ip` 只送一次（`signup_ip` 在注册时记）。之后同 IP 的新号仍能验证、拿 9 个示例角色，但不再送钱。
+- 新用户赠送：验证邮箱成功后送 **¥0.30**（30 分，`KY_REGISTER_BONUS_CENTS`）；`users` 总人数达到 **100** 后关闭（`KY_REGISTER_BONUS_MAX_USERS`，按总人数含未验证算）。记 `users.bonus_cents` 并写一条 `bonus` 账本。照无限的模式，同一 `signup_ip` 只送一次（`signup_ip` 在注册时记）。之后同 IP 的新号仍能验证、拿 9 个示例角色，但不再送钱。
 - 验证页每 2.5 秒轮询 `/api/me`：手机上点完验证链接，另一个仍开着 `#/verify` 的页面会自动跳到角色列表；另有「我已点过验证，刷新状态」按钮。
 - 邮件走和无限同一套 SMTP（`KY_SMTP_HOST/PORT/USER/PASS` 从无限 env 复制），发件显示「跨领域」、主题带【跨领域】。本地 `KY_SITE_URL` 用本机地址，服务器是 `https://kliyu.cn`。
 - 通用支付回调（非支付宝/微信官方签名）：`POST /api/payments/callback`，header `X-KY-Callback-Token` = `KY_PAY_CALLBACK_TOKEN`，body `{"order_id","amount_cents","transaction_id"}`；金额必须等于 `pay_cents`，通过则自动到账、写入 `pay_ref`、幂等。官方支付宝/微信自动回调还需要官方商户 AppID/商户号、私钥/证书等，当前仍保留站长人工审核。
@@ -80,6 +80,15 @@
 - 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（官方直连）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
+
+## 0.12.53 新用户赠送改为 ¥0.30 + 满 100 注册用户关闭
+
+- 新用户验证邮箱赠送从 **¥0.50（50 分）** 改为 **¥0.30（30 分）**；`KY_REGISTER_BONUS_CENTS=30`，`app.py` 默认值同步改。
+- 新增 `KY_REGISTER_BONUS_MAX_USERS=100`（`app.py` 默认 100）：按 `users` 表总人数（含未验证）判断；`user_count >= 100` 起，验证邮箱不再发余额（同 IP 限赠规则仍在）。
+- 注册/验证页文案和验证邮件按实时状态显示：还没满 100 时写「¥0.30 余额和 10 个示例角色（注册用户达到 100 人后停止赠送）」；满了后只写「10 个示例角色」。`/api/me`、登录、注册、验证、退出响应带 `signup_bonus` 状态对象。
+- 站长审核页顶部显示「注册用户 30 / 100 · 新用户赠送 ¥0.30 余额（达到上限后关闭）」。
+- BUILD 0.12.53 / ?v=0.12.53；SW `kliyu-v10-bonus-cap`。
+- 改动前正式库 users 30，赠送仍有效；已发出的余额/账本不动。
 
 ## 0.12.52 充值页人工审核时段说明 + 充值订单即时推送
 
