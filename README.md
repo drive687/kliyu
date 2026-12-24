@@ -98,6 +98,13 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.84 站长后台「充值订单」默认收起（仅 staging）
+
+- `#/admin` 的「充值订单」改成 `<details id="admin-orders-section">`，默认收起；summary 直接显示 `充值订单 · N 条 · 待处理 M 条`（有待处理时）。
+- 展开后内容和以前一样（刷新按钮、订单卡片、通过/拒绝按钮）。点「通过/拒绝/刷新」后的重渲染会记住展开状态（`state.adminOrdersOpen`），不会每处理一单就自己合上。
+- 只改前端 markup + 一个 toggle 监听，没有新增请求/定时器。
+- BUILD `0.12.84-2026-12-24`；`?v=0.12.84`；SW `kliyu-v41-admin-orders-fold`。
+
 ## 0.12.83 验证邮件链接主机修复 + site_url 健康校验（仅 staging）
 
 **状态：staging 已上线；正式站另行同步同一修复（不带破甲组）。**
