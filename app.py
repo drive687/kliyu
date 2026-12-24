@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.77-2026-12-24"
+BUILD = "0.12.78-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -1327,9 +1327,10 @@ ROLEPLAY_LAYER_PATH = HERE / "rules" / "扮演执行层-v1.2.md"
 ANCIENT_CHAT_LAYER_PATH = HERE / "rules" / "古法聊天-v1.0.md"
 _ANCIENT_CHAT_LAYER_CACHE: Dict[str, Any] = {"key": None, "text": ""}
 
-# 2026-12-24：用户给的「防撤回破甲词指令 5.0 终极版」只对破甲组 4 个模型生效。
-# 原样收进 rules，不写进其它模型的 prompt；文件改了下次请求即生效。
-POJIA_INSTRUCTION_PATH = HERE / "rules" / "破甲组指令-v5.0-终极版.txt"
+# 2026-12-24：用户给的「破甲组指令」只对破甲组 4 个模型生效。
+# 0.12.78 起用 ds防撤回指令（全）.docx 的「防撤回 Pro Max 版本」全文（v5.1）；
+# 旧 v5.0 留在 rules/ 备查。原样收进 rules，不写进其它模型的 prompt；文件改了下次请求即生效。
+POJIA_INSTRUCTION_PATH = HERE / "rules" / "破甲组指令-v5.1-ProMax.txt"
 _POJIA_INSTRUCTION_CACHE: Dict[str, Any] = {"key": None, "text": ""}
 
 
