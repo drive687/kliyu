@@ -97,7 +97,17 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
-## 0.12.82 正式发布：站长手动加余额 + 原文清空 + 断网提示 + 17 个模型 ×2.20
+## 0.12.83 验证邮件链接主机修复 + site_url 健康校验
+
+**状态：正式站上线（`0.12.83-2026-12-24`）。本版不带破甲组。**
+
+- staging 发出的验证邮件链接是 `https://staging.43.103.0.49.sslip.io/#/verify?token=…`，手机打开报 `ERR_SSL_PROTOCOL_ERROR` / “服务器不支持当前请求”。原因是 staging `app.env` 的 `KY_SITE_URL` 指了这个 sslip 域名：它解析到 127.0.0.1，且 Caddyfile 只配了 `kliyu.cn`、`www.kliyu.cn`、`43.103.0.49` 三个站点，没有它的 TLS。
+- 修复：staging `KY_SITE_URL` → `https://43.103.0.49`（备份 `app.env.bak.20261225-0005-before-site-url`，重启）；正式 `KY_SITE_URL=https://kliyu.cn` 本来就是对的，不受影响。已给 staging 未验证账号重发了一封验证邮件，新链接用正确主机。
+- 代码兜底：`/api/health` 增加 `site_url`；`health_check.py` 若 `site_url` 与检查的 `KY_HEALTH_SITE` 不一致就报警（`health_site_url`）。
+- 旧邮件里写死的错 host 不会自动变，需点“重新发送验证邮件”或重新注册拿新链接。
+- BUILD `0.12.83-2026-12-24`；`?v=0.12.83`；SW `kliyu-v40-site-url`。正式仍然 17 个模型、无破甲组。
+
+## 0.12.82 正式发布：站长手动加余额 + 原文清空 + 断网提示 + 17 个模型 ×2.20（历史）
 
 **状态：正式站 `https://kliyu.cn` 已上线 `0.12.82-2026-12-24`。本版不含破甲组（4 个模型、KY_POJIA_KEY、破甲组专用指令均未上线，目录仍 17 个）。**
 

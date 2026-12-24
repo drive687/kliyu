@@ -96,6 +96,12 @@ def check():
                 "build_mismatch",
                 "服务 build=%s，本地代码 build=%s —— 可能部署后没重启" % (health.get("build"), lb),
             )
+        su = str(health.get("site_url") or "").rstrip("/")
+        if su and su != SITE:
+            add(
+                "health_site_url",
+                "服务 site_url=%s 与正在检查的站点 %s 不一致 —— 验证邮件里的链接可能指错地方" % (su, SITE),
+            )
     except Exception as e:
         add("health_down", "%s 访问失败: %s" % (SITE, str(e)[:120]))
 
