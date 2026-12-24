@@ -107,6 +107,7 @@
   - 玩家页面 `#/feedback`：登录且验证后可用；必填意见 4–2000 字，带字数计数；可选 QQ/邮箱联系方式；提交时附当前账号邮箱。`POST /api/feedback`，同账号 60 秒最多 3 条（多了 429）。
   - 站长页面 `#/admin` 新增「意见收集箱」区块：未读优先，显示内容、账号邮箱、联系方式、来源页面、时间；`未读 N 条 · 共 M 条`；每条有「标为已读 / 删除」。`GET /api/admin/feedback`、`POST /api/admin/feedback`（`action: read|delete`）。仅 `is_admin` 可访问（403）。
   - 隐私说明同步：站长后台多了玩家主动提交的意见箱；仍无查看玩家角色/聊天记录的入口，意见箱只有站长能看。
+- **顺手修的线上隐患**：测意见箱时发现，`do_POST`/`do_PATCH` 里若在 `read_json()` 之前就抛 ApiError（例如未登录 401、权限 403、`read_json` 的 413），没读的请求体会留在 keep-alive 连接里；Caddy 复用这条上游连接时，下一个请求的首行会读成 `{"content":"..."}POST /api/...` → **400 Bad request syntax**（20:17 staging 实测复现）。现在这些错误路径会 `close_connection=True` + `Connection: close`（`_close_if_body_unread()`；`read_json` 读完标 `_body_read=True`），复测：401 之后紧接的正常 POST 返回 200。
 - **没改**：QQ 群号/弹层/复制逻辑保持；没动聊天模型、计费、上传上限、数据库旧表。
 - BUILD 0.12.71-2026-12-24 / `?v=0.12.71` / SW `kliyu-v28-feedback`。**仅 staging**（prod 仍 0.12.68）。
 
