@@ -81,6 +81,13 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.67 订单推送只推「已付款待确认」，不再推刚下单的充值订单
+
+- `order_alerts.py` 每分钟只扫 `orders.status='pending'` 且 `paid_at` 非空（用户已点「我已付款」）的订单，推「💳 有已付款订单待确认」。
+- **不再推「🆕 有新充值订单」**：刚下单、未点「我已付款」的订单不推送（仍未付款 15 分钟自动过期）。
+- 去重状态只保留 `paid`；旧状态文件里的 `unpaid` 会清掉。`--test` 的说明文字也同步改成只提醒已付款待确认。
+- BUILD 0.12.67 / ?v=0.12.67；SW `kliyu-v24-paid-only-alerts`。
+
 ## 0.12.66 文本文件上限 300 KB → 1 MB；原文上限 24,000 → 1,048,576 字
 
 - 新建角色页「上传 .txt / .md / .docx」和聊天输入区「上传文件」，文本类文件检查从 300 KB 提到 **1 MiB（1,048,576 字节）**；`.docx` 仍 5 MB。两份提示都改「最多 1 MB」。
@@ -754,7 +761,7 @@ python3 health_check.py          # 写日志式：OK 或打印问题（同一 ke
 ```
 * * * * * flock -n /tmp/kliyu-order-alerts.lock /usr/bin/python3 /opt/kliyu/order_alerts.py >> /var/log/kliyu_order_alerts.log 2>&1
 ```
-`order_alerts.py` 读 `orders.status='pending'`：新下单推一条，用户点「我已付款」后推一条「待确认」；同一个订单每种状态只推一次。手动测试：`python3 order_alerts.py --test`（发一条测试消息）或 `--dry-run`（只打印）。
+`order_alerts.py` 只读 `orders.status='pending'` 且已点「我已付款」（`paid_at` 非空）的订单，推一条「已付款订单待确认」；不再推刚下单/未付款的订单。同一个订单只推一次。手动测试：`python3 order_alerts.py --test`（发一条测试消息）或 `--dry-run`（只打印）。
 
 新注册用户每天汇总两次（有新增才发；按 `state.user_max_id` 增量，一条消息最多列 20 人）：
 ```

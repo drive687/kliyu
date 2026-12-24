@@ -2,9 +2,8 @@
 # -*- coding: utf-8 -*-
 """跨领域 · 站点提醒（cron 每分钟）
 
-推送两类订单：
-  1. 用户已点「我已付款」、等站长审核的订单（优先）
-  2. 刚下单、还没点「我已付款」的订单（15 分钟内有效）
+只推送用户已点「我已付款」、等站长确认的订单。
+刚下单、还没点「我已付款」的订单不推送（15 分钟内未标记付款会自动失效）。
 新注册用户不逐条推：`--user-summary` 模式由 cron 在每天 10:30 / 21:00
 汇总一次（有新增才发），按 users.id 增量。
 
@@ -29,7 +28,6 @@ STATE_PATH = Path(
     os.environ.get("KY_ORDER_ALERTS_STATE") or (HERE / "data" / "order_alerts_state.json")
 )
 SITE = (os.environ.get("KY_SITE_URL") or "https://kliyu.cn").rstrip("/")
-UNPAID_TTL_MIN = int(os.environ.get("KY_ORDER_UNPAID_MIN") or 15)
 PAID_TTL_HOURS = int(os.environ.get("KY_ORDER_PAID_HOURS") or 24)
 CHANNEL_NAMES = {"alipay": "支付宝", "wechat": "微信"}
 
@@ -46,9 +44,9 @@ def load_state() -> Dict[str, Any]:
         pass
     if not isinstance(state, dict):
         state = {}
-    for key in ("unpaid", "paid"):
-        if not isinstance(state.get(key), dict):
-            state[key] = {}
+    if not isinstance(state.get("paid"), dict):
+        state["paid"] = {}
+    state.pop("unpaid", None)
     return state
 
 
@@ -116,23 +114,6 @@ def _paid_text(row: sqlite3.Row) -> str:
         "（企业微信里站内链接可能被拦，复制地址到浏览器）"
     ) % (who, row["user_id"], amount, pay, channel, row["id"],
          str(row["paid_at"])[5:16], SITE)
-
-
-def _unpaid_text(row: sqlite3.Row) -> str:
-    channel = CHANNEL_NAMES.get(str(row["channel"] or ""), str(row["channel"] or ""))
-    amount = (row["amount_cents"] or 0) / 100.0
-    pay = (row["pay_cents"] or row["amount_cents"] or 0) / 100.0
-    who = row["email"] or ("用户%s" % row["user_id"])
-    return (
-        "**🆕【跨领域】有新充值订单**\n\n"
-        "> 用户：%s（#%s）\n"
-        "> 充值 ¥%.2f / 实付 ¥%.2f · %s\n"
-        "> 订单：`%s`\n"
-        "> 下单：%s\n"
-        "> 用户还没点「我已付款」，未标记付款 15 分钟内有效。\n\n"
-        "查看：浏览器打开 %s/#/admin"
-    ) % (who, row["user_id"], amount, pay, channel, row["id"],
-         str(row["created_at"])[5:16], SITE)
 
 
 def _new_user_line(row: sqlite3.Row) -> str:
@@ -223,7 +204,8 @@ def main() -> int:
     if args.test:
         text = (
             "**✅【跨领域】站点提醒已接入**\n\n"
-            "以后有新充值订单、或用户点「我已付款」，会即时推到这里；"
+            "以后用户点「我已付款」、订单等待确认时，会即时推到这里；"
+            "刚下单（还没点「我已付款」）的订单不推送。"
             "新注册用户每天 10:30 / 21:00 汇总一次。\n\n"
             "审核：浏览器打开 %s/#/admin" % SITE
         )
@@ -238,26 +220,22 @@ def main() -> int:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT o.id, o.user_id, o.amount_cents, o.pay_cents, o.channel, "
-            "o.created_at, o.paid_at, u.email FROM orders o "
+            "o.paid_at, u.email FROM orders o "
             "LEFT JOIN users u ON u.id = o.user_id "
-            "WHERE o.status = 'pending' ORDER BY o.created_at ASC"
+            "WHERE o.status = 'pending' AND TRIM(COALESCE(o.paid_at, '')) <> '' "
+            "ORDER BY o.paid_at ASC"
         ).fetchall()
         conn.close()
     except Exception as e:
         log("read orders failed:", str(e)[:160])
         return 1
 
-    paid_rows: List[sqlite3.Row] = []
-    unpaid_rows: List[sqlite3.Row] = []
-    for row in rows:
-        paid_at = str(row["paid_at"] or "")
-        if paid_at:
-            if _age_seconds(paid_at) < PAID_TTL_HOURS * 3600:
-                paid_rows.append(row)
-        elif _age_seconds(str(row["created_at"] or "")) < UNPAID_TTL_MIN * 60:
-            unpaid_rows.append(row)
+    paid_rows = [
+        row for row in rows
+        if _age_seconds(str(row["paid_at"] or "")) < PAID_TTL_HOURS * 3600
+    ]
 
-    # 已标记付款（等站长审核）先推。
+    # 只推已点「我已付款」、等站长确认的订单。
     for row in paid_rows:
         oid = str(row["id"])
         if oid in state["paid"]:
@@ -265,20 +243,11 @@ def main() -> int:
         if _push(_paid_text(row), args.dry_run):
             state["paid"][oid] = int(time.time())
 
-    for row in unpaid_rows:
-        oid = str(row["id"])
-        if oid in state["unpaid"]:
-            continue
-        if _push(_unpaid_text(row), args.dry_run):
-            state["unpaid"][oid] = int(time.time())
-
-    # 已处理/过期的清理掉；同一订单状态变化时还能再推一次。
+    # 已确认/过期的清理掉。
     paid_ids = {str(r["id"]) for r in paid_rows}
-    unpaid_ids = {str(r["id"]) for r in unpaid_rows}
     state["paid"] = {k: v for k, v in state["paid"].items() if k in paid_ids}
-    state["unpaid"] = {k: v for k, v in state["unpaid"].items() if k in unpaid_ids}
     save_state(state)
-    log("pending_paid=%d pending_unpaid=%d" % (len(paid_rows), len(unpaid_rows)))
+    log("pending_paid=%d" % len(paid_rows))
     return 0
 
 
