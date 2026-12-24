@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.56-2026-12-24"
+BUILD = "0.12.57-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -263,6 +263,9 @@ MAIL_FROM_NAME = "跨领域"
 VERIFY_TTL_H = 48
 RESET_TTL_MIN = 30
 PAY_CALLBACK_TOKEN = os.environ.get("KY_PAY_CALLBACK_TOKEN", "").strip()
+WECHAT_RECHARGE_ENABLED = (
+    os.environ.get("KY_WECHAT_RECHARGE_ENABLED") or ""
+).strip().lower() in ("1", "true", "yes", "on")
 try:
     REGISTER_BONUS_CENTS = int(os.environ.get("KY_REGISTER_BONUS_CENTS") or "30")
 except ValueError:
@@ -3118,7 +3121,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, {
             "has_alipay": (STATIC_DIR / "payqr.png").is_file(),
             "has_wechat": (STATIC_DIR / "paywx.png").is_file(),
-            "has_wx": (STATIC_DIR / "wxqr.png").is_file(),
+            "has_wx": WECHAT_RECHARGE_ENABLED and (STATIC_DIR / "wxqr.png").is_file(),
             "min_cents": 100, "max_cents": 500000,
         })
 
@@ -3131,7 +3134,10 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "金额不合法。")
         if amt < 100 or amt > 500000:
             raise ApiError(400, "金额需在 ¥1 – ¥5000 之间。")
-        channel = "wechat" if str(body.get("channel") or "") == "wechat" else "alipay"
+        requested_channel = str(body.get("channel") or "").strip()
+        if requested_channel == "wechat" and not WECHAT_RECHARGE_ENABLED:
+            raise ApiError(400, "微信充值已暂停，请使用支付宝。")
+        channel = "wechat" if requested_channel == "wechat" else "alipay"
         note = clean_text(body.get("note"), 120)
         oid = "KY-" + secrets.token_hex(8).upper()
         now = time.strftime("%Y-%m-%d %H:%M:%S")

@@ -40,7 +40,7 @@
 
 - `users` + HMAC 签名的 `ky_session` cookie（30 天，HttpOnly，SameSite=Lax）；密码 PBKDF2-SHA256。邮箱作登录名；注册后发验证链接（48 小时）。
 - 每个角色有 `owner_id`，所有角色 / 消息接口都按当前登录用户过滤。迁移时 `owner_id=0` 的旧 7 个角色归站长；新用户注册时是空列表，**验证邮箱后自动复制 9 个 Gemini 示例角色**（只复制角色卡和开场白，不复制任何人的对话）。站长用 `KY_ADMIN_EMAIL` / `KY_ADMIN_PASSWORD` 在 `init_db()` 里建（已有账号不重置密码）。
-- 充值：沿用无限支付宝二维码 `static/payqr.png` + 站长微信 `static/wxqr.png`。跨领域订单 ID 是 `KY-…`，独立 `orders` / `codes` / `ledger` 表，不和无限串账。
+- 充值：使用支付宝二维码 `static/payqr.png`；**微信充值入口目前先下掉**（`KY_WECHAT_RECHARGE_ENABLED`，默认关；设 1 + 重启才重新出现）。跨领域订单 ID 是 `KY-…`，独立 `orders` / `codes` / `ledger` 表，不和无限串账。
   - 金额 ¥1–¥5000；`pay_cents` 自动加 1–99 分尾数区分订单，不是手续费，全额到账。
   - 未标记付款 15 分钟失效；点了「我已付款」后 24 小时等站长审核。站长页面 `/admin` 可以「通过 / 拒绝」；通过后余额 = `pay_cents`（含尾数）。
   - 兑换码 `KY…`：站长生成，一次性使用；`/recharge` 可以兑。
@@ -60,11 +60,11 @@
 - **18+ 门**（原型阶段是自述年龄，不是实名核验）
 - **装到桌面（PWA）**：manifest + service worker + 图标；首页/登录页/「我的」有入口，`#/install` 分 iPhone / 安卓 / 电脑给安装步骤；Chrome 的 `beforeinstallprompt` 可一键安装
 - **独立账号**：邮箱 + 密码注册 / 登录；注册后验证邮箱 + 自动得到 9 个示例角色；账号、角色、对话和余额都与无限分开
-- **钱包 / 充值**：充值页、支付宝扫码（复用无限收款码）、微信加站长、KY- 开头的独立订单、兑换码、站长审核
+- **钱包 / 充值**：充值页、支付宝扫码（复用无限收款码）、微信加站长（暂时关闭，`KY_WECHAT_RECHARGE_ENABLED`）、KY- 开头的独立订单、兑换码、站长审核
 - **按量计费**：按模型输入 / 输出 token 扣费；聊天、角色整理和创意补全都扣；每次调用最低 1 分
 - **每轮花费可见**：每条 AI 回复下面显示「本轮花费 ¥x.xx」（`messages.cost_cents`，新消息起有；历史消息不补）。
 - **模型选择处的轮数估算**：每个模型后面标 `¥10 ≈ 短 N 轮 / 长 M 轮`（短对话按 5,000 token/轮、长对话按 12,000 token/轮估；每次最低 1 分）；价格表同样显示。
-- **站内公告**：首页和登录页顶部有「公告」块，含站长邮箱 mailto 链接。
+- **站内公告**：首页和登录页顶部有「公告」块，含 QQ 群 467086608 联系方式。
 - **速度优化**：聊天结算/预扣不改；HTTP 连接复用（requests Session，失败自动回退 urllib）、服务端关 Nagle、规则文件按 mtime 缓存、前端 SSE 改为 requestAnimationFrame 合并渲染。
 - **首页 / 我的角色**：剧情型、陪伴型分成两组，各有位数和一句话说明；新建确认页的类型选项也用同一句说明
 - **新建角色**：粘贴文字或上传 `.txt / .md / .json / .docx` → Claude 整理 + Gemini 补全空缺 → 可以逐项改 → 创建。`.docx` 用 `POST /api/extract-docx`（登录且验证邮箱后），服务器只读 `word/document.xml` 抽段落文字，5 MB 上限，整份文档不分格式只取正文
@@ -80,6 +80,13 @@
 - 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（官方直连）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
+
+## 0.12.57 微信充值入口先下掉
+
+- 充值页不再显示「微信（加站长）」按钮；`/api/qr` 的 `has_wx` 仅在 `KY_WECHAT_RECHARGE_ENABLED=1` 且 `static/wxqr.png` 存在时为 true（默认关）。
+- `POST /api/orders` 收到 `channel=wechat` 且开关关闭时返回 400「微信充值已暂停，请使用支付宝。」；支付宝正常。
+- 没有删 `static/wxqr.png`，也没有动历史订单/审核；把 env 设 `KY_WECHAT_RECHARGE_ENABLED=1` + 重启即可恢复。
+- BUILD 0.12.57 / ?v=0.12.57；SW `kliyu-v14-no-wechat-recharge`。
 
 ## 0.12.56 联系方式改为 QQ 群 467086608
 
