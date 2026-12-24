@@ -99,10 +99,13 @@
 
 ## 0.12.76 定价：非破甲 ×2.20，破甲组分档 ×2.40 / ×2.20（仅 staging）
 
+**状态：已上线 staging（`https://43.103.0.49`，build `0.12.76-2026-12-24`，代码提交 `d9a56d9`）；正式没动，仍是 `0.12.74` / 17 个模型。**
+
 - 2026-12-24 22:10 定的最终口径：**非破甲 17 个一律上游成本 ×2.20**；破甲组里**便宜的 2 个按 ×2.40**（`glm-5.3-flash-uncensored` 480 / 1440、`deepseek-v4.1-flash-abliterated` 504 / 1704），**贵的 2 个按 ×2.20**（`glm-5.3-abliterated` 2464 / 8360、`kimi-k3.1-pro-uncensored` 4620 / 22880）。分 / 百万 token，输入 / 输出，均 ceil 到分。
 - 轮数（¥10 短/长）变为：GLM 5.3 Flash 无审查 333/142、DeepSeek V4.1 Flash 破甲 333/142、GLM 5.3 破甲 71/29、Kimi K3.1 Pro 无审查 37/14。其余 17 个按 ×2.20 重算（与 0.12.75 的全 21 个 2.20x 文字表一致）。
 - BUILD `0.12.76-2026-12-24`；`?v=0.12.76`；SW `kliyu-v33-mixed-price`。
-- 本次**只上线 staging**（不 prod）。staging `/opt/kliyu-staging/app.env` 加 `KY_POJIA_KEY`（值同本机，gitignored，不落仓库/文档）。
+- 本次**只上线 staging**（不 prod）。staging `/opt/kliyu-staging/app.env` 加 `KY_POJIA_KEY`（值同本机，gitignored，不落仓库/文档；备份 `app.env.bak.20261224-2212-before-pojia`）。
+- staging 验证：`health_check.py --json` → `[]`；`/api/health` `pojia_configured=true`；`/api/models` source=live 21 个；`/api/pricing` 21 个与本地逐项一致；首页 `?v=0.12.76`×3，SW `kliyu-v33-mixed-price`；用 staging env 的 `upstream_open()` 实测 GLM Flash 无审查 / GLM 5.3 破甲 都返回 `OK`。正式仍 0.12.74、17 个、没有 `pojia_configured`。
 
 ## 0.12.75 破甲组接入（历史：待审核稿，已被 0.12.76 取代）
 
