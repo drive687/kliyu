@@ -61,10 +61,11 @@
 - **18+ 门**（原型阶段是自述年龄，不是实名核验）
 - **装到桌面（PWA）**：manifest + service worker + 图标；首页/登录页/「我的」有入口，`#/install` 分 iPhone / 安卓 / 电脑给安装步骤；Chrome 的 `beforeinstallprompt` 可一键安装
 - **独立账号**：邮箱 + 密码注册 / 登录；注册后验证邮箱 + 自动得到 9 个示例角色；账号、角色、对话和余额都与无限分开
-- **钱包 / 充值**：充值页、支付宝扫码（复用无限收款码）、微信加站长（暂时关闭，`KY_WECHAT_RECHARGE_ENABLED`）、KY- 开头的独立订单、兑换码、站长审核
+- **钱包 / 充值**：充值页、支付宝扫码、微信支付（0.12.73 起恢复；`KY_WECHAT_RECHARGE_ENABLED`）、KY- 开头的独立订单、兑换码、站长审核
 - **按量计费**：按模型输入 / 输出 token 扣费；聊天、角色整理和创意补全都扣；每次调用最低 1 分
 - **每轮花费可见**：每条 AI 回复下面显示「本轮花费 ¥x.xx」（`messages.cost_cents`，新消息起有；历史消息不补）。
 - **模型选择处的轮数估算**：每个模型后面标 `¥10 ≈ 短 N 轮 / 长 M 轮`（短对话按 5,000 token/轮、长对话按 12,000 token/轮估；每次最低 1 分）；价格表同样显示。
+- **模型选择（0.12.74）**：Gemini 4 Argon 置顶并标「旗舰 / 高价」；模型弹层只滚动列表，关闭按钮常驻，点背景或选完立即关；返回列表先用内存缓存立即画，后台预热缩小并会在离开时取消。
 - **站内公告**：首页和登录页顶部有「公告」块，含 QQ 群 467086608 联系方式。0.12.71 起 QQ 群入口不再藏在折叠的公告里：桌面侧栏/手机列表底部常驻「售后 QQ 群 467086608」+「意见收集箱」，聊天页脚和聊天「…」菜单也有；「我的」页新增售后与意见卡片。
 - **意见收集箱（0.12.71）**：`#/feedback` 页面，玩家登录后可写 4–2000 字意见（可选联系方式）；站长页面可看未读/已读、标为已读、删除。只有站长能看，不公开、不进入聊天记录。
 - **微信支付（0.12.73）**：充值页恢复「微信支付」方式，微信收款码用 `static/wechat-reward.jpg`，并注明 **微信赞赏不用于商业用途**。充值和以前一样建 KY 订单、按精确金额付款、点「我已付款」等站长确认。
@@ -95,6 +96,43 @@
 - **修复**：未设 `KY_MEMORY_MODEL` 时，记忆整理默认改用 `glm-5.3-flashx`（领域上游，输入/输出 ¥0.17 / ¥0.63 每百万，和 DeepSeek Flash 几乎同价）；`MEMORY_MAX_TOKENS=2400`；解析失败会用「重新只回 JSON」再试一次；`upstream_text(..., meta=...)` 可回填 finish_reason / reasoning tokens；`data/memory_failures.log` 记失败的长度/token（**不写对话正文**）。
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
+
+## 0.12.74 模型列表置顶 + 模型弹层关闭 / 页面切换卡顿
+
+### 1. Gemini 4 Argon 置顶
+
+- `model_catalog_fallback.json` 把 `gemini-4-argon` 从第 14 位挪到第 1 位，`group: "旗舰"`、`badge: "高价"`、note 改「旗舰模型 · 按 token 计费，单价较高」。
+- 领域 `/api/pricing` 的 live 列表排序用的是这份快照的 order（`_domain_pricing_chat_items` 的 `out.sort(...order...)`），所以 live 也首位；`source` 可能随网络变 `live`/`fallback`，两条路都读这份。
+- staging `/api/models`：17 个，第 1 位 `gemini-4-argon`（旗舰 / 高价），第 2 才是 neon，后面 gpt-6-astra…，qwen3.7-plus 仍由 `_with_extra_chat_models` 末尾补。
+
+### 2. 模型选择弹层
+
+- 根因：整个 `.card-sheet` 是滚动容器（约 2000px 高），一滑到底关闭按钮就被滚到屏幕外（实测 y=-1169）；而「点击模型」要等 PATCH 的跨境往返（约 1s）才 `dialog.close()`，中间想关只能先滚回顶部；点背景也没有关闭处理。
+- 改：
+  - `.model-sheet` 改 flex 列；`.model-list` 是唯一的滚动区（`flex:1; min-height:0; overflow-y:auto`），`.sheet-head` + `.model-sheet-note` 固定不动。实测 sheet 高 726 / 内容 726（不滚），list 1823 / 509；滚到 `scrollTop=1314` 时关闭按钮仍在 y=144~178（屏高 844）。
+  - `openModelDialog` 给 dialog 加 `onclick`：点背景关闭。
+  - `chooseChatModel` 改成**点了就关 + 乐观切换**：先 close、先改 `chat.persona.chat_model` 和按钮，再发 PATCH；`modelSwitchSeq` 防连点串台；PATCH 失败回滚旧模型并 toast。用 1200ms 人为延迟 PATCH 测：点后 136ms 弹层已关。
+- 用 Playwright 实测：首位是 `Gemini 4 Argon | 旗舰 | 高价`；滚到底关闭按钮仍在屏内；滚动后 × 可关；手机/桌面点背景都能关；延迟 PATCH 下 136ms 关、1.2s 后 toast「已换成 Claude Sonnet 5.5」。选择完成后弹层不用再回顶部。
+
+### 3. 加载 / 退页 / 加载信息卡
+
+- **返回列表先用缓存**：新增 `state.personasLoaded`（登录/退出/换账号时 `resetChatCache` 清 0，防串号）；`renderHome` 有内存列表时立即 `homeHTML()` 画出来（22ms 级），后台 `api("/api/personas")` 成功只 `renderRosterArea()` 刷新，不再把整页换成「……」然后等一次跨境往返；无缓存（首开）才显示 loading。
+- **后台预热不再拖慢下一步**：
+  - `CHAT_PREFETCH_LIMIT` 12 → 6，并发 6 → 2，延迟 350 → 700ms，`priority:"low"`；
+  - 离开聊天页（去首页/#/me/#/memory/…）时 `cancelChatWarm()` 用 `AbortController` 取消在飞请求 + 清 timer（从列表点进聊天时保留，可能正好用上它）；
+  - `api()` 的 `usePrefetch` 在有 signal/priority 时不抢首屏预取；`fetchChatDetail` 支持传 opts。
+- 同一台机、同一 staging、连续两次（非严格 A/B，网络有波动）：
+
+| 操作 | 0.12.73 | 0.12.74 |
+|---|---:|---:|
+| 聊天 → 返回列表 | 882ms → 1321ms | **52ms → 40ms** |
+| 列表点会话 → 聊天 | 59ms | 153ms（一次网络波动） |
+| 我的 → 充值页可用 | 2338ms | 1353ms |
+| 聊天菜单 → 共同记录/记忆页 | 14914ms（被预热请求排队） | **826ms** |
+| 首次打开聊天可用 | 7454ms | 4154ms（本次跨境网络较好，不全是改动的功劳） |
+
+- 复测 0.12.71 的 QQ 群/意见箱 Playwright 20 项全 PASS（含 admin 意见箱未读→已读→删除、桌面/手机入口）；console/page error 0。
+- BUILD 0.12.74-2026-12-24 / `?v=0.12.74` / SW `kliyu-v31-fast-ui`。
 
 ## 0.12.73 微信收款码恢复为充值方式
 
