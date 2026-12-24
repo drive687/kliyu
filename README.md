@@ -106,7 +106,8 @@
 - 对比（去空白后）：新版全部保留旧版内容，只多了标题「防撤回Pro Max版本」、把「其他委婉词语替代也行」改成「其他同义词语代替」、及几处空格/标点写法；所以整篇换成新版，没有删旧条款。
 - `app.py`：`POJIA_INSTRUCTION_PATH` 改指新文件；作用域与位置不变（只 `POJIA_CHAT_MODELS` 4 个模型、通用扮演层/古法聊天之后、角色资料之前；普通 17 个和回退 DeepSeek 不带）。
 - BUILD `0.12.78-2026-12-24`；`?v=0.12.78`；SW `kliyu-v35-pojia-promax`。
-- 本地验证：`build_system_prompt(pojia=True)` 含「防撤回Pro Max版本」/「同义词语」、不含旧的「委婉词语」；普通模型 payload 不含。staging 验证：build 0.12.78、`pojia_configured=true`、`?v=0.12.78`×3、SW 正确，用 staging env 实测破甲模型返回 LaTeX 格式正文。
+- 本地验证：`build_system_prompt(pojia=True)` 含「防撤回Pro Max版本」/「同义词语」、不含旧的「委婉词语」；普通模型 payload 不含。staging 验证：build 0.12.78、`pojia_configured=true`、`?v=0.12.78`×3、SW 正确。
+- 3 次「只回复：你好」小测（GLM 5.3 Flash 无审查）：1 次回了 `\textsf{你\hspace{0cm}好}`，2 次只回「你好」——指令确实在 prompt 里，但模型遵守 LaTeX 格式会抖，不能保证每轮照做。
 
 ## 0.12.77 破甲组专用指令 v5.0（历史；已被 0.12.78 的 Pro Max 版取代）
 
