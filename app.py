@@ -2699,6 +2699,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if self.close_connection:
+            self.send_header("Connection", "close")
         for h in headers or []:
             self.send_header("Set-Cookie", h)
         self.end_headers()
@@ -2786,6 +2788,7 @@ class Handler(BaseHTTPRequestHandler):
         if n > max_bytes:
             raise ApiError(413, "内容太长了。")
         raw = self.rfile.read(n)
+        self._body_read = True
         try:
             data = json.loads(raw.decode("utf-8"))
         except Exception:
@@ -2793,6 +2796,20 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(data, dict):
             raise ApiError(400, "请求格式不对。")
         return data
+
+    def _close_if_body_unread(self) -> None:
+        """错误在 read_json() 之前就抛出时，别把没读的请求体留在 keep-alive 连接里。
+
+        否则反向代理复用这条连接时，下一请求的首行会读成「{...}POST /api/...」。
+        """
+        if getattr(self, "_body_read", False):
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n > 0:
+            self.close_connection = True
 
     def log_message(self, fmt: str, *args: Any) -> None:
         # 不把请求正文写进日志
@@ -2861,13 +2878,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(500, {"error": "服务器出了点问题。"})
 
     def do_POST(self) -> None:
+        self._body_read = False
         try:
             self._post()
         except ApiError as e:
+            self._close_if_body_unread()
             self.send_json(e.status, {"error": e.message})
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception:
+            self._close_if_body_unread()
             traceback.print_exc()
             self.send_json(500, {"error": "服务器出了点问题。"})
 
@@ -2881,11 +2901,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(500, {"error": "服务器出了点问题。"})
 
     def do_PATCH(self) -> None:
+        self._body_read = False
         try:
             self._patch()
         except ApiError as e:
+            self._close_if_body_unread()
             self.send_json(e.status, {"error": e.message})
         except Exception:
+            self._close_if_body_unread()
             traceback.print_exc()
             self.send_json(500, {"error": "服务器出了点问题。"})
 
