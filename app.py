@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.58-2026-12-24"
+BUILD = "0.12.59-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -271,9 +271,9 @@ try:
 except ValueError:
     REGISTER_BONUS_CENTS = 30
 try:
-    REGISTER_BONUS_MAX_USERS = int(os.environ.get("KY_REGISTER_BONUS_MAX_USERS") or "100")
+    REGISTER_BONUS_MAX_USERS = int(os.environ.get("KY_REGISTER_BONUS_MAX_USERS") or "200")
 except ValueError:
-    REGISTER_BONUS_MAX_USERS = 100
+    REGISTER_BONUS_MAX_USERS = 200
 
 _throttle_hits: Dict[str, list] = {}
 _throttle_lock = threading.Lock()
@@ -774,6 +774,8 @@ def register_bonus_offer(conn: sqlite3.Connection) -> str:
     """验证邮件/页面用：当前还有赠送时写出金额和上限，关闭后只写示例角色。"""
     info = register_bonus_status(conn)
     if info["active"]:
+        if info["max_users"] <= 0:
+            return "¥%.2f 余额和 10 个示例角色" % (info["cents"] / 100.0)
         return "¥%.2f 余额和 10 个示例角色（注册用户达到 %d 人后停止赠送）" % (
             info["cents"] / 100.0, info["max_users"])
     return "10 个示例角色"
