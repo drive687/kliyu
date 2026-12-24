@@ -98,7 +98,25 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
-## 0.12.80 站长后台「手动加余额」（仅 staging）
+## 0.12.81 新建角色原文框「清空」+ 「Load failed」查因（仅 staging）
+
+**状态：上线 staging（`https://43.103.0.49`，build `0.12.81-2026-12-24`）；正式没动。用户要求：以后一律先走测试环境，不直接上线。**
+
+### 截图里的 Load failed
+
+- 这条 toast 来自 `renderNew()` 的 `api("/api/personas/parse").catch(err => showToast(err.message))`；`Load failed` 是手机浏览器/WebView 的 fetch 网络错误原文，不是服务端返回的错误。
+- 查日志（23:18–23:21）：生产 `/api/personas/parse` 最后一条成功是 **23:18:34 200**；之后没有新的 parse 请求到达，也没有 500 / 应用 traceback。`kliyu.service` 从 20:52:31 起没重启。Caddy 在 23:20:55 / 23:21:25 / 23:21:35 有 `aborting with incomplete response ... connection reset by peer`，发生在 `GET /static/app.js`（客户端侧断开）。
+- 判断：**网络层连接被重置**（手机 → 香港），不是 8469 字太长（上限 2MB / 200 万字 token 闸门），也不是服务端崩了。若请求其实到了并成功，可能已扣费（23:18:19 用户 101 的 parse −2 分 + 23:18:34 creative −2 分）；请按自己的账号查账单，确认后我再核。
+- 改：`api()` 的 fetch catch 把 `Load failed / Failed to fetch / NetworkError` 统一换成中文提示「网络断了，请检查网络后再点一次（刚填的内容还在）。」；不做自动重试（怕服务端已处理、重复扣费）。原文框文字保留。
+
+### 原文框清空
+
+- 新建角色第一步，字数 `N 字` 后面新增 **清空** 按钮（`#clear-source-btn`）：点了弹确认框 → 确定后清掉 textarea、`state.newSource`、`newFilled/newMeta`、file input，并把字数归 0；取消不动。只加一个按钮和一个监听，没有新轮询/新请求。
+
+- BUILD `0.12.81-2026-12-24`；`?v=0.12.81`；SW `kliyu-v38-clear-source`。
+- 本地 Playwright（390 宽）：15 项 PASS —— 8469 字计数、清空确认/取消/确定、0 字、toast、`route.abort` 模拟断网 → 中文提示、按钮恢复可用、原文保留、移动端不超宽、无 uncaught page error。
+
+## 0.12.80 站长后台「手动加余额」（历史；staging 已到 0.12.81）
 
 **状态：上线 staging（`https://43.103.0.49`，build `0.12.80-2026-12-24`）；正式没动，仍是 `0.12.74` / 17 个模型。**
 

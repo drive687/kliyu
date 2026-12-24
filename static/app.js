@@ -136,6 +136,14 @@
         }
         return data;
       });
+    }).catch(function (err) {
+      // Safari/手机 WebView 对断线的 fetch 只给 "Load failed"；换成能看懂的话。
+      if (err && !err.status && /Load failed|Failed to fetch|NetworkError|network error/i.test(String(err.message || ""))) {
+        var e = new Error("网络断了，请检查网络后再点一次（刚填的内容还在）。");
+        e.status = 0;
+        throw e;
+      }
+      throw err;
     });
   }
 
@@ -805,6 +813,7 @@
             '<button type="button" class="btn btn-ghost btn-small" id="file-btn">上传 .txt / .md / .docx</button>' +
             '<input type="file" id="file-input" accept=".txt,.md,.docx,.json,text/plain,text/markdown,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>' +
             '<span id="source-count" class="counter">0 字</span>' +
+            '<button type="button" class="linklike" id="clear-source-btn" title="清空上面的原文">清空</button>' +
           "</div>" +
           '<button type="button" class="linklike" id="manual-btn">直接手填角色卡</button>' +
         "</div>" +
@@ -834,6 +843,21 @@
     ta.addEventListener("input", function () {
       state.newSource = ta.value;
       updateCount();
+    });
+
+    $("#clear-source-btn").addEventListener("click", function () {
+      if (!ta.value) { showToast("原文已经是空的。"); return; }
+      confirmDialog("确定清空上面的原文吗？清空后找不回来。").then(function (ok) {
+        if (!ok) return;
+        ta.value = "";
+        state.newSource = "";
+        state.newFilled = [];
+        state.newMeta = null;
+        fileInput.value = "";
+        updateCount();
+        ta.focus();
+        showToast("已清空原文。");
+      });
     });
 
     $("#file-btn").addEventListener("click", function () { fileInput.click(); });
