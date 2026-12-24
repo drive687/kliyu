@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""跨领域 · 充值订单即时提醒（cron 每分钟）
+"""跨领域 · 站点即时提醒（cron 每分钟）：充值订单 + 新注册用户
 
 推送两类订单：
   1. 用户已点「我已付款」、等站长审核的订单（优先）
   2. 刚下单、还没点「我已付款」的订单（15 分钟内有效）
+另外按 users.id 增量推送新注册用户（带当前注册人数）。
 
 去重状态：data/order_alerts_state.json
 推送：SSH 到无限主机调 notify.py → 和无限共用同一个企业微信机器人，
@@ -36,7 +37,7 @@ def log(*args: Any) -> None:
     print(time.strftime("%Y-%m-%d %H:%M:%S"), *args, flush=True)
 
 
-def load_state() -> Dict[str, Dict[str, int]]:
+def load_state() -> Dict[str, Any]:
     state: Any = None
     try:
         state = json.loads(STATE_PATH.read_text(encoding="utf-8"))
@@ -50,7 +51,7 @@ def load_state() -> Dict[str, Dict[str, int]]:
     return state
 
 
-def save_state(state: Dict[str, Dict[str, int]]) -> None:
+def save_state(state: Dict[str, Any]) -> None:
     try:
         STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
         temp = STATE_PATH.with_name(STATE_PATH.name + ".tmp")
@@ -133,6 +134,22 @@ def _unpaid_text(row: sqlite3.Row) -> str:
          str(row["created_at"])[5:16], SITE)
 
 
+def _new_user_text(row: sqlite3.Row, total_users: int) -> str:
+    verified = "已验证邮箱" if row["verified"] else "还没验证邮箱"
+    who = row["email"] or ("用户%s" % row["id"])
+    try:
+        created = time.strftime("%m-%d %H:%M", time.localtime(int(row["created_at"])))
+    except Exception:
+        created = str(row["created_at"] or "")
+    return (
+        "**👤【跨领域】有新用户注册**\n\n"
+        "> 用户：%s（#%s）\n"
+        "> 注册时间：%s · %s\n"
+        "> 当前注册用户：%d 人\n\n"
+        "查看：浏览器打开 %s/#/admin"
+    ) % (who, row["id"], created, verified, total_users, SITE)
+
+
 def _push(text: str, dry_run: bool) -> bool:
     if dry_run:
         log("[dry-run]", text.replace("\n", " | ")[:600])
@@ -141,15 +158,15 @@ def _push(text: str, dry_run: bool) -> bool:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="跨领域充值订单提醒")
+    parser = argparse.ArgumentParser(description="跨领域站点即时提醒")
     parser.add_argument("--dry-run", action="store_true", help="只打印，不推送")
     parser.add_argument("--test", action="store_true", help="发一条测试消息")
     args = parser.parse_args()
 
     if args.test:
         text = (
-            "**✅【跨领域】充值订单提醒已接入**\n\n"
-            "以后有新充值订单、或用户点「我已付款」，会即时推到这里。\n\n"
+            "**✅【跨领域】站点提醒已接入**\n\n"
+            "以后有新用户注册、新充值订单、或用户点「我已付款」，会即时推到这里。\n\n"
             "审核：浏览器打开 %s/#/admin" % SITE
         )
         if _push(text, args.dry_run):
@@ -167,6 +184,24 @@ def main() -> int:
             "LEFT JOIN users u ON u.id = o.user_id "
             "WHERE o.status = 'pending' ORDER BY o.created_at ASC"
         ).fetchall()
+        total_users = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+        try:
+            last_user_id = int(state.get("user_max_id") or 0)
+        except Exception:
+            last_user_id = 0
+        if last_user_id <= 0:
+            # 第一次运行只记基线，不把历史用户一次性全推一遍。
+            state["user_max_id"] = int(
+                conn.execute("SELECT COALESCE(MAX(id), 0) FROM users").fetchone()[0]
+            )
+            new_users: List[sqlite3.Row] = []
+            log("user alert baseline max_id=%s" % state["user_max_id"])
+        else:
+            new_users = conn.execute(
+                "SELECT id, email, verified, created_at FROM users "
+                "WHERE id > ? ORDER BY id ASC",
+                (last_user_id,),
+            ).fetchall()
         conn.close()
     except Exception as e:
         log("read orders failed:", str(e)[:160])
@@ -202,8 +237,15 @@ def main() -> int:
     unpaid_ids = {str(r["id"]) for r in unpaid_rows}
     state["paid"] = {k: v for k, v in state["paid"].items() if k in paid_ids}
     state["unpaid"] = {k: v for k, v in state["unpaid"].items() if k in unpaid_ids}
+    new_user_sent = 0
+    for row in new_users:
+        if not _push(_new_user_text(row, total_users), args.dry_run):
+            break
+        state["user_max_id"] = int(row["id"])
+        new_user_sent += 1
     save_state(state)
-    log("pending_paid=%d pending_unpaid=%d" % (len(paid_rows), len(unpaid_rows)))
+    log("pending_paid=%d pending_unpaid=%d new_users=%d" % (
+        len(paid_rows), len(unpaid_rows), new_user_sent))
     return 0
 
 
