@@ -1,5 +1,5 @@
 {
-  "source": "2026-12-24 repricing: upstream cost x2.00 (ceil to cent); DeepSeek official-direct cost x2.00; qwen3.7-plus BY-default cost x2.00; gemini-4-argon cost updated to 248/1240",
+  "source": "2026-12-24 0.12.65: DeepSeek switched to domain upstream; deepseek-flash request alias = deepseek-v4.1-flash-1017 (same domain price 0.15/0.60 yuan); deepseek-v4-pro 12.8304/38.4912 yuan; all sale prices = upstream cost x2.00 (ceil to cent); qwen3.7-plus BY-default; gemini-4-argon 248/1240",
   "unit": "cents per 1,000,000 tokens",
   "chat": {
     "claude-sonnet-5-5": {
@@ -7,12 +7,12 @@
       "out": 450
     },
     "deepseek-flash": {
-      "in": 520,
-      "out": 2074
+      "in": 30,
+      "out": 120
     },
     "deepseek-v4-pro": {
-      "in": 2282,
-      "out": 6844
+      "in": 2567,
+      "out": 7699
     },
     "gemini-4-argon": {
       "in": 496,

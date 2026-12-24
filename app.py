@@ -55,18 +55,19 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.64-2026-12-24"
+BUILD = "0.12.65-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
     or "https://api.zhankaiai.cn"
 ).rstrip("/")
 UPSTREAM_KEY = os.environ.get("KY_ZL_KEY") or os.environ.get("ZL_KEY") or ""
-DEEPSEEK_BASE = (os.environ.get("KY_DEEPSEEK_BASE") or "https://api.deepseek.com").rstrip("/")
-DEEPSEEK_KEY = os.environ.get("KY_DEEPSEEK_KEY") or os.environ.get("DEEPSEEK_API_KEY") or ""
 BUMING_BASE = (os.environ.get("KY_BUMING_BASE") or "https://api.lk888.ai").rstrip("/")
 BUMING_KEY = os.environ.get("KY_BUMING_KEY") or ""
 BUMING_CHAT_MODELS = {"qwen3.7-plus"}
+# 跨领域 token 没被放行 deepseek-flash；领域同价的 V4.1 Flash 快照
+# deepseek-v4.1-flash-1017 已放行并实测可用。站内 ID、展示和计费不变。
+DOMAIN_MODEL_ALIASES = {"deepseek-flash": "deepseek-v4.1-flash-1017"}
 EXTRA_CHAT_MODELS = [
     {
         "id": "qwen3.7-plus",
@@ -356,7 +357,7 @@ def send_mail(to: str, subject: str, body: str) -> bool:
 
 
 def load_chat_prices() -> Dict[str, Dict[str, float]]:
-    """价格快照（分 / 百万 token），按上游成本 ×2.00 取整（DeepSeek 也按官方直连 ×2）。"""
+    """价格快照（分 / 百万 token），按上游成本 ×2.00 取整（DeepSeek 也走领域上游）。"""
     try:
         d = json.loads(CHAT_PRICES_FILE.read_text(encoding="utf-8"))
         src = d.get("chat") if isinstance(d, dict) else None
@@ -1991,20 +1992,18 @@ def upstream_open(
     stream: bool = False,
     timeout: int = 240,
 ):
+    upstream_model = model
     if str(model).lower() in BUMING_CHAT_MODELS:
         upstream_base, upstream_key = BUMING_BASE, BUMING_KEY
         if not upstream_key:
             raise UpstreamError("未配置不鸣AI key（KY_BUMING_KEY）。")
-    elif str(model).lower().startswith("deepseek"):
-        upstream_base, upstream_key = DEEPSEEK_BASE, DEEPSEEK_KEY
-        if not upstream_key:
-            raise UpstreamError("未配置 DeepSeek 官方 key（KY_DEEPSEEK_KEY）。")
     else:
         upstream_base, upstream_key = UPSTREAM_BASE, UPSTREAM_KEY
         if not upstream_key:
             raise UpstreamError("未配置上游 key（KY_ZL_KEY / ZL_KEY）。")
+        upstream_model = DOMAIN_MODEL_ALIASES.get(str(model).lower(), model)
     payload: Dict[str, Any] = {
-        "model": model,
+        "model": upstream_model,
         "messages": messages,
         "max_tokens": max_tokens,
         "temperature": temperature,
@@ -2836,7 +2835,6 @@ class Handler(BaseHTTPRequestHandler):
                     "backup_model": BACKUP_MODEL,
                     "roles": model_roles(),
                     "upstream_configured": bool(UPSTREAM_KEY),
-                    "deepseek_official_configured": bool(DEEPSEEK_KEY),
                     "buming_configured": bool(BUMING_KEY),
                 },
             )
@@ -3492,7 +3490,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "再多写几句设定，AI 才整理得出来。")
         if len(text) > MAX_SOURCE_CHARS:
             raise ApiError(400, "设定文本太长了（最多 %d 字）。" % MAX_SOURCE_CHARS)
-        if not UPSTREAM_KEY and not DEEPSEEK_KEY:
+        if not UPSTREAM_KEY:
             raise ApiError(500, "服务器还没有配置上游 key。")
         uid = int(u["id"])
         parse_est = token_cost_cents(
@@ -4094,7 +4092,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "重新生成不用再带图片。")
         if not regenerate_id and not text and not upload_image_id:
             raise ApiError(400, "先说点什么吧，或者上传一张图片。")
-        if not UPSTREAM_KEY and not DEEPSEEK_KEY:
+        if not UPSTREAM_KEY:
             raise ApiError(500, "服务器还没有配置上游 key。")
         if int(u["balance_cents"] or 0) < 1:
             raise ApiError(402, "余额不足，请先充值。")
@@ -4521,7 +4519,6 @@ def main() -> None:
         BACKUP_MODEL,
     ), flush=True)
     print("upstream=%s key=%s" % (UPSTREAM_BASE, "ok" if UPSTREAM_KEY else "MISSING"), flush=True)
-    print("deepseek_official=%s key=%s" % (DEEPSEEK_BASE, "ok" if DEEPSEEK_KEY else "MISSING"), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

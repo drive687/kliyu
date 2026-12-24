@@ -10,13 +10,13 @@
 
 | 角色 | 模型 | 负责什么 |
 |---|---|---|
-| 整理 | DeepSeek Flash 官方（`deepseek-flash`） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
-| 创意 | DeepSeek Flash 官方（`deepseek-flash`） | 只补空字段：一句话、开场白、当前场景、示例对话 |
+| 整理 | DeepSeek Flash（`deepseek-flash`，领域上游） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
+| 创意 | DeepSeek Flash（`deepseek-flash`，领域上游） | 只补空字段：一句话、开场白、当前场景、示例对话 |
 | 聊天（默认） | Claude Sonnet 5.5（`claude-sonnet-5-5`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
 | 角色发图 | GPT Image 2.5（`gpt-image-2.5`） | P8 `photo` 块自动出 1K 图，**43 分/张**；手动「生成插画」同价 |
 | 备选 | DeepSeek Flash（`deepseek-flash`） | 玩家选的模型（或整理/创意的主模型）打不开或空回复时，自动顶上 |
 
-2026-12-21 提速：整理/创意默认改为 DeepSeek Flash 官方直连；实测同一段 285 字人设，旧 Claude Sonnet 仅整理就要 **56.85 秒**，DeepSeek Flash 整理 3.49 秒 + 创意补全 1.70 秒，共 **5.19 秒**。DeepSeek Flash 失败时按序回退到 gpt-6.2-sol（可用 `KY_PARSE_MODEL` / `KY_CREATIVE_MODEL` / `KY_PARSE_FALLBACK_MODEL` / `KY_CREATIVE_FALLBACK_MODEL` 覆盖）。
+2026-12-21 提速：整理/创意默认改为 DeepSeek Flash（当时走官方直连，0.12.65 起改走领域上游）；实测同一段 285 字人设，旧 Claude Sonnet 仅整理就要 **56.85 秒**，DeepSeek Flash 整理 3.49 秒 + 创意补全 1.70 秒，共 **5.19 秒**。DeepSeek Flash 失败时按序回退到 gpt-6.2-sol（可用 `KY_PARSE_MODEL` / `KY_CREATIVE_MODEL` / `KY_PARSE_FALLBACK_MODEL` / `KY_CREATIVE_FALLBACK_MODEL` 覆盖）。
 
 ## 扮演执行层
 
@@ -77,9 +77,17 @@
 
 ## 人设整理提速（0.10.1）
 
-- 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（官方直连）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
+- 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（0.12.65 起走领域上游）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
+
+## 0.12.65 DeepSeek 改走领域上游并按领域价重定价
+
+- `upstream_open()` 不再按 `deepseek*` 前缀分流官方直连：`deepseek-flash`、`deepseek-v4-pro` 和其它非千问模型一样走 `UPSTREAM_BASE`（领域）+ `UPSTREAM_KEY`。代码不再读取 `KY_DEEPSEEK_KEY` / `KY_DEEPSEEK_BASE`；`/api/health` 去掉 `deepseek_official_configured`。
+- 跨领域这把领域 token 没放行 `deepseek-flash`，放行了同价的 `deepseek-v4.1-flash-1017`。`upstream_open()` 发请求时把站内 `deepseek-flash` 别名成 `deepseek-v4.1-flash-1017`（`DOMAIN_MODEL_ALIASES`）；站内 ID、展示、计费和账本仍是 `deepseek-flash`，不改数据库历史。
+- 按 12-24 领域粉丝价、仍按「上游成本 ×2.00，向上取整到分」：`deepseek-flash` **520 / 2074 → 30 / 120**（领域 0.15 / 0.60 元每百万），`deepseek-v4-pro` **2282 / 6844 → 2567 / 7699**（领域 12.8304 / 38.4912 元每百万）。其余 15 个模型价格没动。
+- 模型目录和展示名没变，仍为 17 个：现在 16 个文本走领域上游 + 千问 3.7 Plus 走不鸣 AI。DeepSeek 不再要求单独配置官方 key；`api_parse` / `api_chat` 只检查 `UPSTREAM_KEY`。
+- BUILD 0.12.65 / ?v=0.12.65；SW `kliyu-v22-deepseek-domain`。
 
 ## 0.12.64 领域目录的展示元数据快照补齐
 
@@ -623,7 +631,7 @@
 ## 长期记忆 / 跨平台旧对话（0.10.0）
 
 - 新增 `memories` 表：每个角色一份长期记忆卡，三个区块——`summary`（故事与关系）、`state`（当前状态）、`facts`（长期事实）。每轮聊天都把这份记忆拼进 system prompt。
-- 自动整理：每当有 8 条未整理消息（4 轮）时，后台用 DeepSeek 官方 Flash 合并旧记忆 + 新对话，写回记忆卡并推进 `through_message_id`。不阻塞当轮回复，不改角色扮演规则。
+- 自动整理：每当有 8 条未整理消息（4 轮）时，后台用 DeepSeek Flash 合并旧记忆 + 新对话，写回记忆卡并推进 `through_message_id`。不阻塞当轮回复，不改角色扮演规则。
 - 导入：聊天页顶部「记忆 · 导入其他平台的旧对话 →」/ `#/memory/<id>`；支持 `.txt / .md / .json / .jsonl / .docx / .zip`（普通说话人标签、OpenAI messages 数组、ChatGPT conversations mapping）。只保存整理后的长期记忆，不保存原文件。
 - 设计参考：#1 [OpenClaw Reflect](https://github.com/theprint/openclaw-reflect-skill) 的“立即写入/合并去重/不要把事件堆成清单/不制造内容”，#2 Letta 的“命名 memory blocks 每轮注入 system prompt”，#3 [Generative Agents](https://github.com/joonspk-research/generative_agents) 的反思阈值。详细的采用点见根目录调研笔记。
 - 局限：当前是一层压缩（summary 1600 字 + state 800 字 + facts 24 条），不是向量检索；原文（source_text）仍在 system prompt 里。100 轮是否不丢，取决于后台总结是否成功；失败时未总结消息仍由最近 6000 token 历史兜底。
@@ -635,11 +643,12 @@
 - 例外的原则（详情见页面 `#/privacy`）：收到有权机关依法出具的正式协查要求，或发生严重危及玩家生命安全的重大事件、相关有权人员正式找到站长时，才按法律要求和最小必要范围调取必要记录。服务器最高权限与管理后台不是同一回事，这条也写在隐私页里。
 - 站内入口：首页页脚「隐私说明」、我的页「隐私说明」；`#/privacy` 是公开页面。
 
-## DeepSeek 官方直连
+## DeepSeek 走领域上游
 
-- `deepseek-flash` / `deepseek-v4-pro`（以及以后 `deepseek*` 开头的模型）现在走官方 `https://api.deepseek.com/v1/chat/completions`；其它模型仍走原上游。
-- 配置：`KY_DEEPSEEK_KEY`（官方 key，只在 env，不进 repo）与可选 `KY_DEEPSEEK_BASE`。`upstream_open` 按模型名前缀选择 base/key；官方 `/models` 给出的 ID 与目录一致。
-- 原上游维护时，非 DeepSeek 模型失败后的 DeepSeek 备选也走官方通道。
+- 0.12.65 起，`deepseek-flash` / `deepseek-v4-pro`（以及以后 `deepseek*` 开头的模型）和其它非千问模型一样，走领域 `UPSTREAM_BASE` / `UPSTREAM_KEY`，不再读 `KY_DEEPSEEK_KEY` / `KY_DEEPSEEK_BASE`。
+- `deepseek-flash` 发给领域的实际模型 ID 是 `deepseek-v4.1-flash-1017`（跨领域 token 只放行了这个同价 Flash 快照；响应会显示 `deepseek-v4.1-flash-1214`）。映射只在发请求时生效，页面/价格/账本仍是 `deepseek-flash`。
+- 售价按领域粉丝价 ×2 重定为 `deepseek-flash` 30 / 120、`deepseek-v4-pro` 2567 / 7699 分每百万 token。
+- 官方直连时代的 `KY_DEEPSEEK_KEY`、`KY_DEEPSEEK_BASE` 还留在服务器 `app.env`，但代码已不读取，可日后清理。
 
 ## 现在还没有（别误会）
 
@@ -703,13 +712,13 @@ python3 app.py
 | `KY_ZL_KEY` | 无（必须） | 上游 key；也兼容 `ZL_KEY` |
 | `KY_UPSTREAM_BASE` | `https://api.zhankaiai.cn` | 上游地址；兼容 `ZL_BASE` |
 | `KY_CHAT_MODEL` | `claude-sonnet-5-5` | 聊天模型（旧变量 `KY_MODEL` 仍兼容） |
-| `KY_PARSE_MODEL` | `deepseek-flash` | 整理人设的模型（0.10.1 起，官方直连） |
-| `KY_CREATIVE_MODEL` | `deepseek-flash` | 创意补全的模型（0.10.1 起，官方直连） |
+| `KY_PARSE_MODEL` | `deepseek-flash` | 整理人设的模型（0.12.65 起走领域上游） |
+| `KY_CREATIVE_MODEL` | `deepseek-flash` | 创意补全的模型（0.12.65 起走领域上游） |
 | `KY_PARSE_FALLBACK_MODEL` | `gpt-6.2-sol` | 整理失败后的备用模型 |
 | `KY_CREATIVE_FALLBACK_MODEL` | `gpt-6.2-sol` | 创意补全失败后的备用模型 |
 | `KY_BACKUP_MODEL` | `deepseek-flash` | 备选；上面三个失败时自动兜底 |
-| `KY_DEEPSEEK_KEY` | 无 | DeepSeek 官方 key，只在 env，不进 repo |
-| `KY_DEEPSEEK_BASE` | `https://api.deepseek.com` | DeepSeek 官方地址 |
+| `KY_DEEPSEEK_KEY` | 无 | 已停用（0.12.65 起 DeepSeek 走领域；env 里仍留着，代码不读） |
+| `KY_DEEPSEEK_BASE` | `https://api.deepseek.com` | 已停用（同上，代码不读） |
 | `KY_BUMING_KEY` | 无 | 不鸣AI key；配置后目录追加 `qwen3.7-plus`，只在 env |
 | `KY_BUMING_BASE` | `https://api.lk888.ai` | 不鸣AI 地址（该 key 实测用这个域名） |
 | `KY_MODEL_CATALOG_URL` | `https://api.zhankaiai.cn/api/pricing` | 玩家可选模型目录（领域，带 Bearer）；取不到用快照 |
