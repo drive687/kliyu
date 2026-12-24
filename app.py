@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.72-2026-12-24"
+BUILD = "0.12.73-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -3334,7 +3334,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, {
             "has_alipay": (STATIC_DIR / "payqr.png").is_file(),
             "has_wechat": (STATIC_DIR / "paywx.png").is_file(),
-            "has_wx": WECHAT_RECHARGE_ENABLED and (STATIC_DIR / "wxqr.png").is_file(),
+            "has_wx": WECHAT_RECHARGE_ENABLED and (STATIC_DIR / "wechat-reward.jpg").is_file(),
             "min_cents": 100, "max_cents": 500000,
         })
 

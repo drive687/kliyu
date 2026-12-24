@@ -3449,18 +3449,6 @@
             '<button type="button" class="btn btn-ink" data-contact-open>打开售后 QQ 群</button>' +
             '<a class="btn btn-ghost" href="#/feedback">意见收集箱</a>' +
           "</div></section>" +
-        '<section class="wallet-card me-reward">' +
-          '<p class="eyebrow">微信赞赏</p>' +
-          '<h2>愿意的话，请站长喝杯水。</h2>' +
-          '<div class="reward-box">' +
-            '<a class="reward-qr-link" href="/static/wechat-reward.jpg" target="_blank" rel="noopener" aria-label="打开微信赞赏码大图">' +
-              '<img src="/static/wechat-reward.jpg" alt="微信赞赏码：微信赞赏不用于商业用途" loading="lazy" width="180" height="180"></a>' +
-            '<div class="reward-copy">' +
-              '<p class="reward-title">微信扫码赞赏</p>' +
-              '<p class="reward-note">微信赞赏不用于商业用途</p>' +
-              '<p class="muted small">只是对站长的鼓励，不是充值，不会增加账号余额。</p>' +
-            '</div>' +
-          '</div></section>' +
         '<section class="wallet-card"><p class="muted">跨领域的余额只能在这里用。角色和聊天记录归这个账号；不要把密码告诉别人。</p>' +
           '<div class="wallet-actions">' +
             (u.is_admin ? '<a class="btn btn-ghost" href="#/admin">站长审核</a>' : "") +
@@ -3628,8 +3616,9 @@
             '<div class="wallet-card-head"><h2>扫码充值</h2><span class="muted small">人工确认</span></div>' +
             '<div class="field"><p class="field-label">支付方式</p><div class="wallet-seg" id="rc-ch">' +
               '<button type="button" data-ch="alipay" class="active">支付宝</button>' +
-              (qr.has_wx ? '<button type="button" data-ch="wechat">微信（加站长）</button>' : "") +
+              (qr.has_wx ? '<button type="button" data-ch="wechat">微信支付</button>' : "") +
             '</div></div>' +
+            (qr.has_wx ? '<p class="muted small rc-wx-note">微信赞赏不用于商业用途。</p>' : "") +
             '<div class="field"><label for="rc-custom">充值金额（元）</label>' +
               '<input id="rc-custom" type="text" inputmode="decimal" placeholder="1 – 5000" autocomplete="off"></div>' +
             '<div class="wallet-seg wallet-amts" id="rc-amts">' +
@@ -3687,11 +3676,11 @@
         if (!box) return;
         var isWechat = o.channel === "wechat";
         box.hidden = false;
-        $("#rc-qr").src = isWechat ? "/static/wxqr.png" : "/static/payqr.png";
-        $("#rc-qr").alt = isWechat ? "站长微信二维码" : "支付宝收款码";
+        $("#rc-qr").src = isWechat ? "/static/wechat-reward.jpg" : "/static/payqr.png";
+        $("#rc-qr").alt = isWechat ? "微信支付收款码（微信赞赏不用于商业用途）" : "支付宝收款码";
         $("#rc-amount").textContent = money(o.pay_cents);
         $("#rc-pay-hint").textContent = isWechat
-          ? "扫码添加站长微信，转账时备注这个订单号；金额请按上面付。"
+          ? "请用微信扫码，按上面的金额付款并备注订单号；微信赞赏不用于商业用途。付完点「我已付款」。"
           : "请按这个金额精确付款。尾数用来区分订单，不是手续费，会全额到账。";
         $("#rc-pay-id").textContent = "订单号 " + o.id;
         $("#rc-msg").textContent = "15 分钟内完成付款，然后点「我已付款」。";

@@ -41,7 +41,7 @@
 
 - `users` + HMAC 签名的 `ky_session` cookie（30 天，HttpOnly，SameSite=Lax）；密码 PBKDF2-SHA256。邮箱作登录名；注册后发验证链接（48 小时）。
 - 每个角色有 `owner_id`，所有角色 / 消息接口都按当前登录用户过滤。迁移时 `owner_id=0` 的旧 7 个角色归站长；新用户注册时是空列表，**验证邮箱后自动复制 9 个 Gemini 示例角色**（只复制角色卡和开场白，不复制任何人的对话）。站长用 `KY_ADMIN_EMAIL` / `KY_ADMIN_PASSWORD` 在 `init_db()` 里建（已有账号不重置密码）。
-- 充值：使用支付宝二维码 `static/payqr.png`；**微信充值入口目前先下掉**（`KY_WECHAT_RECHARGE_ENABLED`，默认关；设 1 + 重启才重新出现）。跨领域订单 ID 是 `KY-…`，独立 `orders` / `codes` / `ledger` 表，不和无限串账。
+- 充值：使用支付宝二维码 `static/payqr.png`；**微信支付 0.12.73 起在 staging 恢复**（`KY_WECHAT_RECHARGE_ENABLED=1`；收款码 `static/wechat-reward.jpg`，备注「微信赞赏不用于商业用途」）；prod 暂时仍关。跨领域订单 ID 是 `KY-…`，独立 `orders` / `codes` / `ledger` 表，不和无限串账。
   - 金额 ¥1–¥5000；`pay_cents` 自动加 1–99 分尾数区分订单，不是手续费，全额到账。
   - 未标记付款 15 分钟失效；点了「我已付款」后 24 小时等站长审核。站长页面 `/admin` 可以「通过 / 拒绝」；通过后余额 = `pay_cents`（含尾数）。
   - 兑换码 `KY…`：站长生成，一次性使用；`/recharge` 可以兑。
@@ -67,7 +67,7 @@
 - **模型选择处的轮数估算**：每个模型后面标 `¥10 ≈ 短 N 轮 / 长 M 轮`（短对话按 5,000 token/轮、长对话按 12,000 token/轮估；每次最低 1 分）；价格表同样显示。
 - **站内公告**：首页和登录页顶部有「公告」块，含 QQ 群 467086608 联系方式。0.12.71 起 QQ 群入口不再藏在折叠的公告里：桌面侧栏/手机列表底部常驻「售后 QQ 群 467086608」+「意见收集箱」，聊天页脚和聊天「…」菜单也有；「我的」页新增售后与意见卡片。
 - **意见收集箱（0.12.71）**：`#/feedback` 页面，玩家登录后可写 4–2000 字意见（可选联系方式）；站长页面可看未读/已读、标为已读、删除。只有站长能看，不公开、不进入聊天记录。
-- **微信赞赏（0.12.72）**：「我的」页新增微信赞赏码（`static/wechat-reward.jpg`，玩家微信扫码「赞赏」），旁注 **微信赞赏不用于商业用途**；不是充值、不加余额。
+- **微信支付（0.12.73）**：充值页恢复「微信支付」方式，微信收款码用 `static/wechat-reward.jpg`，并注明 **微信赞赏不用于商业用途**。充值和以前一样建 KY 订单、按精确金额付款、点「我已付款」等站长确认。
 - **速度优化**：HTTP 连接复用（requests Session，失败自动回退 urllib）、服务端关 Nagle、规则文件按 mtime 缓存、前端 SSE 改为 requestAnimationFrame 合并渲染。
 - **首屏提速（0.12.68）**：HTML 一到就并发预取关键 API；Service Worker 的导航改缓存优先（后台更新）；带 `?v=` 的静态资源一年 immutable。
 - **记忆导入（0.12.69/0.12.70）**：长/复杂旧对话导入不再因 DeepSeek Flash 的思考 token 吃满 1600 上限而报「记忆整理失败」；记忆整理改用 GLM 5.3 FlashX，失败会重试一次并记 `data/memory_failures.log`（不含正文）。旧对话单次上限 0.12.70 起为 **24MB 文件 / 50 万字**，同时最多 2 个整理在跑。
@@ -96,7 +96,15 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
-## 0.12.72 微信赞赏码进「我的」页
+## 0.12.73 微信收款码恢复为充值方式
+
+- 玩家给了微信收款码（图中是「赞赏码」）后，0.12.72 被误当成“赞赏”放在「我的」页；用户指出要当**充值方式**用 —— 0.12.73 已把它改回充值页的「微信支付」。
+- `api_qr_info.has_wx` 的二维码文件从旧的 `wxqr.png`（加站长微信）改为 **`static/wechat-reward.jpg`**；staging `/opt/kliyu-staging/app.env` 的 `KY_WECHAT_RECHARGE_ENABLED` 从 0 → 1 并重启（prod env 仍是 0，没动）。
+- 充值页：支付方式按钮从「微信（加站长）」→「微信支付」；选微信 + 生成付款订单后二维码用 `/static/wechat-reward.jpg`（不再是 wxqr.png）。文案改成「用微信扫码，按上面的金额付款并备注订单号」，并显示 **微信赞赏不用于商业用途**。未改订单 / 余额 / 审核流程。
+- 撤掉 0.12.72 在「我的」页加的「微信赞赏」卡片（同一个码，放错了地方）；`static/wechat-reward.jpg` 文件留着给充值页用。0.12.72 的 MIME 修复保留。
+- BUILD 0.12.73-2026-12-24 / `?v=0.12.73` / SW `kliyu-v30-wx-recharge`。仅 staging。
+
+## 0.12.72 微信赞赏码进「我的」页（误，已由 0.12.73 改为充值方式）
 
 - 玩家给的 1152×1152 微信赞赏码原图放进 `static/wechat-reward.jpg`（67KB，不改内容/不转码图）。
 - `send_static` 的 `MIME_TYPES` 原来没有 `.jpg`（会发 application/octet-stream）；这次补上 `.jpg/.jpeg/.webp/.gif`，staging 取 `/static/wechat-reward.jpg?v=0.12.72` 返回 200 / `image/jpeg`。
