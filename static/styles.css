@@ -1638,6 +1638,65 @@ button.notice-link {
   text-align: center;
 }
 
+.composer-attachment {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 8px 0 4px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.composer-attachment[hidden] {
+  display: none;
+}
+
+.composer-attachment img {
+  display: block;
+  flex: none;
+  width: 54px;
+  height: 54px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.composer-attachment-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.composer-attachment-text strong {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.composer-attachment-remove {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.composer-attachment-remove:hover {
+  background: #eef2ef;
+  color: var(--ink);
+}
+
 @media (min-width: 760px) {
   .composer-hint {
     display: block;

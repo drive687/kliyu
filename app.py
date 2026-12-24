@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.61-2026-12-24"
+BUILD = "0.12.62-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -241,6 +241,9 @@ MEMORY_UPDATE_EVERY = 8
 IMAGE_MODEL = "gpt-image-2.5"
 IMAGE_PRICES_CENTS = {"1K": 43}
 IMAGE_SIZES = {"1K": "1024x1024"}
+IMAGE_DESCRIBE_MODEL = os.environ.get("KY_IMAGE_DESCRIBE_MODEL") or "qwen3.7-plus"
+MAX_CHAT_IMAGE_BYTES = 6 * 1024 * 1024
+MAX_CHAT_IMAGE_REQUEST_BYTES = 8_000_000
 MAX_IMPORT_FILE_BYTES = 12 * 1024 * 1024
 MAX_IMPORT_REQUEST_BYTES = 20_000_000
 MAX_IMPORT_TEXT_CHARS = 100_000
@@ -680,7 +683,8 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at INTEGER NOT NULL,
     cost_cents INTEGER NOT NULL DEFAULT 0,
     edited_at INTEGER NOT NULL DEFAULT 0,
-    image_id INTEGER NOT NULL DEFAULT 0
+    image_id INTEGER NOT NULL DEFAULT 0,
+    image_desc TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_messages_persona ON messages(persona_id, id);
 CREATE TABLE IF NOT EXISTS orders (
@@ -827,6 +831,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE messages ADD COLUMN edited_at INTEGER NOT NULL DEFAULT 0")
         if "image_id" not in mcols:
             conn.execute("ALTER TABLE messages ADD COLUMN image_id INTEGER NOT NULL DEFAULT 0")
+        if "image_desc" not in mcols:
+            conn.execute("ALTER TABLE messages ADD COLUMN image_desc TEXT NOT NULL DEFAULT ''")
         seed_admin(conn)
         conn.execute("PRAGMA journal_mode = WAL")
 
@@ -1486,15 +1492,28 @@ def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional
     return layer + "\n\n===== 以下是这次角色扮演的角色资料与世界观原文 =====\n\n" + body
 
 
+def _message_text_with_image(row: sqlite3.Row) -> str:
+    content = str(row["content"] or "")
+    try:
+        desc = str(row["image_desc"] or "").strip()
+    except (KeyError, IndexError):
+        desc = ""
+    if desc:
+        note = "（玩家上传了一张图片，图片内容：%s）" % desc
+        content = (content.rstrip() + "\n\n" + note) if content.strip() else note
+    return content
+
+
 def pick_history(rows: Iterable[sqlite3.Row]) -> List[Dict[str, str]]:
     items = list(rows)
     chosen: List[Dict[str, str]] = []
     total = 0
     for r in reversed(items):
-        t = approx_tokens(r["content"])
+        content = _message_text_with_image(r)
+        t = approx_tokens(content)
         if chosen and total + t > HISTORY_TOKEN_BUDGET:
             break
-        chosen.append({"role": r["role"], "content": r["content"]})
+        chosen.append({"role": r["role"], "content": content})
         total += t
     chosen.reverse()
     return chosen
@@ -1557,7 +1576,7 @@ def _memory_transcript(rows: Iterable[sqlite3.Row], persona_name: str) -> str:
     out = []
     for row in rows:
         who = "玩家" if row["role"] == "user" else (persona_name or "角色")
-        out.append("%s：%s" % (who, str(row["content"] or "").strip()))
+        out.append("%s：%s" % (who, _message_text_with_image(row).strip()))
     return "\n\n".join(out)
 
 
@@ -1800,7 +1819,8 @@ def _memory_update_worker(persona_id: int, force: bool = False) -> None:
                 memory = memory_for(conn, persona_id)
                 through = int((memory or {}).get("through_message_id") or 0)
                 rows = conn.execute(
-                    "SELECT id, role, content FROM messages WHERE persona_id = ? AND id > ? ORDER BY id LIMIT 200",
+                    "SELECT id, role, content, image_desc FROM messages "
+                    "WHERE persona_id = ? AND id > ? ORDER BY id LIMIT 200",
                     (persona_id, through),
                 ).fetchall()
                 if not rows:
@@ -2011,6 +2031,39 @@ def upstream_text(
         return str(content or "")
     except Exception as e:
         raise UpstreamError("上游返回无法解析：%s" % str(e)[:160])
+
+
+IMAGE_DESCRIBE_PROMPT = (
+    "你是跨领域的图片转述助手。请用简洁、客观的中文描述这张图片："
+    "画面主体、人物或动物的表情和动作、场景、可见文字和重要细节。"
+    "只描述看到的内容，不评价，不角色扮演，不超过 300 字。"
+)
+
+
+def describe_user_image(raw: bytes, mime: str, caption: str = "") -> Tuple[str, Dict[str, int]]:
+    """让多模态模型把玩家上传的图片转成文字，供任意聊天模型阅读。"""
+    data_url = "data:%s;base64,%s" % (
+        mime or _image_mime(raw), base64.b64encode(raw).decode("ascii")
+    )
+    prompt = IMAGE_DESCRIBE_PROMPT
+    if caption.strip():
+        prompt += "\n玩家给这张图的配文：" + clean_text(caption, 500)
+    messages = [{
+        "role": "user",
+        "content": [
+            {"type": "text", "text": prompt},
+            {"type": "image_url", "image_url": {"url": data_url}},
+        ],
+    }]
+    usage: Dict[str, int] = {}
+    text = upstream_text(
+        messages, IMAGE_DESCRIBE_MODEL,
+        max_tokens=400, temperature=0.1, usage=usage,
+    )
+    desc = clean_text(text, 1200)
+    if not desc:
+        raise UpstreamError("识图模型没有返回描述。")
+    return desc, usage
 
 
 def _image_mime(raw: bytes) -> str:
@@ -2905,6 +2958,9 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/personas/(\d+)/images", path)
         if m:
             return self.api_generate_image(int(m.group(1)))
+        m = re.fullmatch(r"/api/personas/(\d+)/upload-image", path)
+        if m:
+            return self.api_upload_image(int(m.group(1)))
         m = re.fullmatch(r"/api/personas/(\d+)/chat/interrupt", path)
         if m:
             return self.api_chat_interrupt(int(m.group(1)))
@@ -3617,7 +3673,8 @@ class Handler(BaseHTTPRequestHandler):
             old_memory = memory_for(conn, pid)
             old_through = int((old_memory or {}).get("through_message_id") or 0)
             local_rows = conn.execute(
-                "SELECT id, role, content FROM messages WHERE persona_id = ? AND id > ? ORDER BY id",
+                "SELECT id, role, content, image_desc FROM messages "
+                "WHERE persona_id = ? AND id > ? ORDER BY id",
                 (pid, old_through),
             ).fetchall()
             current_max = int(conn.execute(
@@ -3692,6 +3749,42 @@ class Handler(BaseHTTPRequestHandler):
             "ok": True, "imported_messages": imported_count,
             "chars": len(imported_transcript), "memory": new_memory,
         })
+
+    def api_upload_image(self, pid: int) -> None:
+        """玩家上传要给角色看的图片（先存 generated_images，发送时再识图）。"""
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json(max_bytes=MAX_CHAT_IMAGE_REQUEST_BYTES)
+        data = _image_data(body.get("data"), MAX_CHAT_IMAGE_REQUEST_BYTES)
+        if not data:
+            raise ApiError(400, "先选一张图片。")
+        try:
+            raw = base64.b64decode(data.split(",", 1)[1])
+        except Exception:
+            raise ApiError(400, "图片数据不完整，请重新选择。")
+        try:
+            from PIL import Image
+            im = Image.open(io.BytesIO(raw))
+            im.thumbnail((1600, 1600))
+            if im.mode not in ("RGB", "RGBA"):
+                im = im.convert("RGBA" if "transparency" in im.info else "RGB")
+            out = io.BytesIO()
+            im.save(out, "WEBP", quality=88, method=6)
+            raw = out.getvalue()
+            mime = "image/webp"
+        except Exception:
+            raise ApiError(400, "这张图片读不出来，换一张试试。")
+        if not raw or len(raw) > MAX_CHAT_IMAGE_BYTES:
+            raise ApiError(400, "图片太大了，请换一张小一点的。")
+        with _db_lock, db() as conn:
+            get_persona(conn, pid, uid)
+            cur = conn.execute(
+                "INSERT INTO generated_images(owner_id, persona_id, prompt, model, size, "
+                "cost_cents, mime, image, created_at) VALUES (?, ?, '', 'user-upload', '', 0, ?, ?, ?)",
+                (uid, pid, mime, sqlite3.Binary(raw), now_ts()),
+            )
+            iid = int(cur.lastrowid)
+        return self.send_json(200, {"ok": True, "image_id": iid, "mime": mime, "bytes": len(raw)})
 
     def api_generate_image(self, pid: int) -> None:
         """GPT Image 2.5 生图：先按张预扣，失败退回；成功后作为一条对话消息落库。"""
@@ -3951,8 +4044,14 @@ class Handler(BaseHTTPRequestHandler):
             regenerate_id = int(body.get("regenerate_message_id") or 0)
         except (TypeError, ValueError):
             raise ApiError(400, "要重新生成的消息不对。")
-        if not regenerate_id and not text:
-            raise ApiError(400, "先说点什么吧。")
+        try:
+            upload_image_id = int(body.get("image_id") or 0)
+        except (TypeError, ValueError):
+            raise ApiError(400, "要发送的图片不对。")
+        if regenerate_id and upload_image_id:
+            raise ApiError(400, "重新生成不用再带图片。")
+        if not regenerate_id and not text and not upload_image_id:
+            raise ApiError(400, "先说点什么吧，或者上传一张图片。")
         if not UPSTREAM_KEY and not DEEPSEEK_KEY:
             raise ApiError(500, "服务器还没有配置上游 key。")
         if int(u["balance_cents"] or 0) < 1:
@@ -3984,6 +4083,36 @@ class Handler(BaseHTTPRequestHandler):
         sse_hb_thread: Optional[threading.Thread] = None
         sse_write_lock = threading.Lock()
         try:
+            upload_desc = ""
+            vision_cost = 0
+            if upload_image_id:
+                with db() as conn:
+                    image_row = conn.execute(
+                        "SELECT id, prompt, cost_cents, image, mime FROM generated_images "
+                        "WHERE id = ? AND owner_id = ? AND persona_id = ? AND model = 'user-upload'",
+                        (upload_image_id, uid, pid),
+                    ).fetchone()
+                if not image_row:
+                    raise ApiError(404, "这张图片不存在或不属于这个角色。")
+                upload_desc = str(image_row["prompt"] or "").strip()
+                vision_cost = int(image_row["cost_cents"] or 0) if upload_desc else 0
+                if not upload_desc:
+                    try:
+                        upload_desc, vusage = describe_user_image(
+                            bytes(image_row["image"]), str(image_row["mime"] or ""), text
+                        )
+                    except Exception as e:
+                        raise ApiError(502, "图片识别失败：%s" % str(e)[:160])
+                    vision_cost = token_cost_cents(
+                        IMAGE_DESCRIBE_MODEL,
+                        int(vusage.get("prompt_tokens") or 0),
+                        int(vusage.get("completion_tokens") or 0),
+                    )
+                    with _db_lock, db() as conn:
+                        conn.execute(
+                            "UPDATE generated_images SET prompt = ?, cost_cents = ? WHERE id = ?",
+                            (upload_desc, vision_cost, upload_image_id),
+                        )
             ts = now_ts()
             with db() as conn:
                 row = get_persona(conn, pid, uid)
@@ -3997,19 +4126,21 @@ class Handler(BaseHTTPRequestHandler):
                     if target["role"] != "assistant":
                         raise ApiError(400, "只能重新生成角色的回复。")
                     all_rows = conn.execute(
-                        "SELECT role, content FROM messages WHERE persona_id = ? AND id < ? ORDER BY id",
+                        "SELECT role, content, image_desc FROM messages "
+                        "WHERE persona_id = ? AND id < ? ORDER BY id",
                         (pid, regenerate_id),
                     ).fetchall()
                     memory = memory_for(conn, pid)
                 else:
                     cur = conn.execute(
-                        "INSERT INTO messages (persona_id, role, content, model, created_at) VALUES (?, 'user', ?, '', ?)",
-                        (pid, text, ts),
+                        "INSERT INTO messages (persona_id, role, content, model, created_at, image_id, image_desc) "
+                        "VALUES (?, 'user', ?, '', ?, ?, ?)",
+                        (pid, text, ts, upload_image_id, upload_desc),
                     )
                     user_msg_id = cur.lastrowid
                     conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (ts, pid))
                     all_rows = conn.execute(
-                        "SELECT role, content FROM messages WHERE persona_id = ? ORDER BY id",
+                        "SELECT role, content, image_desc FROM messages WHERE persona_id = ? ORDER BY id",
                         (pid,),
                     ).fetchall()
                     memory = memory_for(conn, pid)
@@ -4106,7 +4237,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(502, "TA 这次没能回答（%s）。" % (last_error or "上游不可用"))
 
             tin = sum(approx_tokens(str(m.get("content") or "")) for m in chosen_payload)
-            est = token_cost_cents(chosen_model, tin, max_tokens)
+            est = token_cost_cents(chosen_model, tin, max_tokens) + vision_cost
             with _db_lock, db() as conn:
                 have = int(conn.execute(
                     "SELECT balance_cents FROM users WHERE id = ?", (uid,)
@@ -4211,7 +4342,7 @@ class Handler(BaseHTTPRequestHandler):
 
             pt = int(usage_box.get("prompt_tokens") or 0) or tin
             ct = int(usage_box.get("completion_tokens") or 0) or approx_tokens(content)
-            actual = token_cost_cents(chosen_model, pt, ct)
+            actual = token_cost_cents(chosen_model, pt, ct) + vision_cost
 
             # 个别主模型（Claude / DeepSeek V4 Pro 等）不肯写 photo 块时，
             # 只在玩家明确要图且主回复里没有 photo 块时，用已通过验证的廉价辅助模型补答。
@@ -4295,6 +4426,8 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
                 bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
                 detail = ("重新生成 · " if regenerate_id else "对话 · ") + chosen_model
+                if vision_cost:
+                    detail += "（含图片识别）"
                 if actual > charged_est:
                     detail += "（用量超出预估，按实际用量结算）"
                 add_ledger(conn, uid, "chat", -settled, bal + image_cost, detail, str(aid))
@@ -4305,6 +4438,7 @@ class Handler(BaseHTTPRequestHandler):
                 "done": True, "message_id": aid, "model": chosen_model,
                 "cost": total_cost, "balance_cents": bal,
                 "image_id": image_id, "image_cost": image_cost, "image_error": image_error,
+                "vision_cost": vision_cost,
                 "user_message_id": user_msg_id,
                 "photo_fallback_model": fallback_photo_model,
                 "usage": {"prompt_tokens": pt, "completion_tokens": ct},

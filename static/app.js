@@ -1139,12 +1139,13 @@
         '<form class="composer" id="composer" autocomplete="off">' +
           '<label class="sr-only" for="chat-input">对 ' + name + " 说</label>" +
           '<textarea id="chat-input" rows="1" maxlength="4000" placeholder="想说什么，都可以从这里开始。"></textarea>' +
+          '<div class="composer-attachment" id="composer-attachment" hidden></div>' +
           '<div class="composer-bottom">' +
             '<div class="composer-tools">' +
               '<button type="button" class="composer-tool" id="composer-file-btn" aria-label="上传文件" title="上传文件">' +
                 sqIcon("upload") + "<span>上传文件</span></button>" +
-              '<button type="button" class="composer-tool" id="composer-image-btn" aria-label="生成图片" title="生成图片（按张收费）">' +
-                sqIcon("image") + "<span>图片</span></button>" +
+              '<button type="button" class="composer-tool" id="composer-image-btn" aria-label="上传图片" title="上传图片">' +
+                sqIcon("image") + "<span>上传图片</span></button>" +
               '<button type="button" class="composer-tool" id="composer-text-btn" aria-label="粘贴文本" title="粘贴文本">' +
                 sqIcon("text") + "<span>文本</span></button>" +
             "</div>" +
@@ -1158,8 +1159,9 @@
           "</div>" +
         "</form>" +
         '<input type="file" id="composer-file-input" accept=".txt,.md,.json,.docx,text/plain,text/markdown,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>' +
+        '<input type="file" id="composer-image-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>' +
         '<p class="composer-queue" id="composer-queue" hidden></p>' +
-        '<p class="composer-note">AI 角色 · 回复由模型生成 · 角色发图 1K / 43 分每张</p>' +
+        '<p class="composer-note">AI 角色 · 回复由模型生成 · 角色发图 1K / 43 分每张 · 上传图片按识图用量计费</p>' +
       "</div>" +
       '<div class="multi-bar" id="multi-bar" hidden>' +
         '<span id="multi-count">已选 0 条</span>' +
@@ -1226,7 +1228,7 @@
         if (bi === bubbleTexts.length - 1) bubble.classList.add("msg-bubble-last");
       }
       bubble.textContent = part;
-      if (!displayText && diagramParts) bubble.hidden = true;
+      if (!String(displayText || "").trim()) bubble.hidden = true;
       body.appendChild(bubble);
       if (!text) text = bubble;
     });
@@ -1236,6 +1238,7 @@
       });
     }
     if (m.image_id) {
+      var isUserImage = m.role === "user";
       var fig = document.createElement("figure");
       fig.className = "msg-image-card";
       var imgLink = document.createElement("a");
@@ -1245,14 +1248,14 @@
       imgLink.className = "msg-image-link";
       var imgEl = document.createElement("img");
       imgEl.src = "/api/images/" + m.image_id;
-      imgEl.alt = "角色发来的图片";
+      imgEl.alt = isUserImage ? "你发给角色的图片" : "角色发来的图片";
       imgEl.loading = "lazy";
       imgLink.appendChild(imgEl);
       fig.appendChild(imgLink);
       var imgFoot = document.createElement("a");
       imgFoot.className = "msg-image-download";
       imgFoot.href = "/api/images/" + m.image_id;
-      imgFoot.download = "跨领域-插画-" + m.image_id + ".webp";
+      imgFoot.download = "跨领域-" + (isUserImage ? "图片-" : "插画-") + m.image_id + ".webp";
       imgFoot.textContent = "下载图片";
       fig.appendChild(imgFoot);
       body.insertBefore(fig, text);
@@ -1990,7 +1993,8 @@
       streaming: false,
       selecting: false,
       selected: {},
-      pendingSends: []
+      pendingSends: [],
+      attachment: null
     };
     ensureRosterTabFor(pid);
     rememberPersonaId(pid);
@@ -1998,6 +2002,7 @@
     rebuildThread();
     wireRosterArea();
     wireChat();
+    paintComposerAttachment(state.chat);
     var list = document.getElementById("conversation-list");
     if (list) list.scrollTop = listScroll || 0;
     scrollBottom($("#chat-scroll"));
@@ -2021,7 +2026,7 @@
       return;
     }
     state.chat = { personaId: pid, persona: null, messages: [], streaming: false,
-      selecting: false, selected: {}, pendingSends: [] };
+      selecting: false, selected: {}, pendingSends: [], attachment: null };
     ensureRosterTabFor(pid);
     var hasList = (state.personas || []).length > 0;
     if (hasList) {
@@ -2677,6 +2682,27 @@
     });
   }
 
+  function paintComposerAttachment(chat) {
+    var box = document.getElementById("composer-attachment");
+    if (!box) return;
+    var att = chat && chat.attachment;
+    if (!att || !att.preview) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = '<img alt="待发送的图片">' +
+      '<div class="composer-attachment-text"><strong>图片已附上</strong>' +
+      "<span>发送时会一起发给 TA</span></div>" +
+      '<button type="button" class="composer-attachment-remove" id="composer-attachment-remove" aria-label="移除图片">×</button>';
+    box.querySelector("img").src = att.preview;
+    box.querySelector("#composer-attachment-remove").addEventListener("click", function () {
+      if (chat) chat.attachment = null;
+      paintComposerAttachment(chat);
+    });
+  }
+
   function wireChat() {
     var ta = $("#chat-input");
     var form = $("#composer");
@@ -2696,7 +2722,48 @@
     $("#open-card").addEventListener("click", openCardDialog);
     $("#model-btn").addEventListener("click", openModelDialog);
     var composerImage = $("#composer-image-btn");
-    if (composerImage) composerImage.addEventListener("click", openImageDialog);
+    var composerImageInput = $("#composer-image-input");
+    if (composerImage && composerImageInput) {
+      composerImage.addEventListener("click", function () {
+        if (!state.chat) return;
+        if (state.chat.streaming) { showToast("等 TA 回完这条再传图片。", 3600); return; }
+        composerImageInput.click();
+      });
+      composerImageInput.addEventListener("change", function () {
+        var file = composerImageInput.files && composerImageInput.files[0];
+        composerImageInput.value = "";
+        if (!file) return;
+        var chat = state.chat;
+        if (!chat) return;
+        if (chat.streaming) { showToast("等 TA 回完这条再传图片。", 3600); return; }
+        if (!/^image\//i.test(file.type || "")) {
+          showToast("只能传图片（JPG / PNG / WebP / GIF）。", 3600);
+          return;
+        }
+        chat.attachmentBusy = true;
+        composerImage.disabled = true;
+        showToast("正在处理图片…", 1800);
+        compressImageFile(file, 1400, false, 0.82).then(function (dataUrl) {
+          return api("/api/personas/" + chat.personaId + "/upload-image", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ data: dataUrl })
+          }).then(function (d) { return { d: d, dataUrl: dataUrl }; });
+        }).then(function (res) {
+          chat.attachmentBusy = false;
+          composerImage.disabled = false;
+          if (state.chat !== chat) return;
+          chat.attachment = { image_id: Number(res.d.image_id || 0), preview: res.dataUrl };
+          paintComposerAttachment(chat);
+          showToast("图片已附上，点发送或按 Enter 发给 TA。", 3800);
+          if (ta && document.body.contains(ta)) ta.focus();
+        }).catch(function (err) {
+          chat.attachmentBusy = false;
+          composerImage.disabled = false;
+          showToast((err && err.message) || "图片没传上，换一张再试。", 4600);
+        });
+      });
+    }
     function putIntoComposer(text, notice) {
       var clean = String(text || "").replace(/^\uFEFF/, "").trim();
       if (!clean) { showToast("这里没有可用的文字。"); return; }
@@ -2918,8 +2985,20 @@
     var ta = $("#chat-input");
     if (!ta) return;
     var text = ta.value.trim();
-    if (!text) return;
+    var attachment = chat.attachment;
+    if (!text && !attachment) return;
+    if (chat.attachmentBusy) { showToast("图片还在上传，稍等一下。", 3200); return; }
     if (text.length > 4000) { showToast("这太长了，分几段说给 TA 听。"); return; }
+    if (attachment) {
+      if (chat.streaming) { showToast("等 TA 回完这条再发图片。", 3600); return; }
+      if ((chat.pendingSends || []).length) { showToast("先等排队的文字发完，再发图片。", 3600); return; }
+      chat.attachment = null;
+      paintComposerAttachment(chat);
+      ta.value = "";
+      autoGrow(ta);
+      sendChat(text, attachment.image_id, attachment);
+      return;
+    }
     chat.pendingSends = chat.pendingSends || [];
     if (chat.pendingSends.length >= 8) { showToast("先攒 8 条，等 TA 回完再加。", 3200); return; }
     chat.pendingSends.push(text);
@@ -2952,7 +3031,7 @@
     }
   }
 
-  function sendChat(queuedText) {
+  function sendChat(queuedText, imageId, attachment) {
     var chat = state.chat;
     if (!chat) return;
     if (chat.selecting) {
@@ -2966,7 +3045,9 @@
     if (!ta || !sendBtn || !scroller || !thread) return;
     var fromQueue = typeof queuedText === "string";
     var text = (fromQueue ? queuedText : ta.value).trim();
-    if (!text) return;
+    var imgId = Number(imageId || 0);
+    var sentAttachment = attachment || null;
+    if (!text && !imgId) return;
     if (text.length > 4000) { showToast("这太长了，分几段说给 TA 听。"); return; }
 
     if (chat.streaming) {
@@ -2993,7 +3074,7 @@
     var oldEmpty = thread.querySelector(".chat-empty");
     if (oldEmpty) oldEmpty.remove();
 
-    var userEl = messageEl({ role: "user", content: text }, chat.persona);
+    var userEl = messageEl({ role: "user", content: text, image_id: imgId }, chat.persona);
     thread.appendChild(userEl);
     setChatTyping(true);
     scrollBottom(scroller);
@@ -3064,10 +3145,12 @@
       }
     };
 
+    var sendPayload = { message: text, max_tokens: chatTokenBudget(text) };
+    if (imgId) sendPayload.image_id = imgId;
     fetch("/api/personas/" + chat.personaId + "/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: text, max_tokens: chatTokenBudget(text) })
+      body: JSON.stringify(sendPayload)
     }).then(function (res) {
       if (!res.ok) {
         return res.text().then(function (t) {
@@ -3092,6 +3175,7 @@
                   id: interruptedUserMessageId || undefined,
                   role: "user",
                   content: text,
+                  image_id: imgId || 0,
                   edited_at: 0
                 });
                 rebuildThread();
@@ -3110,6 +3194,7 @@
                   id: doneEvent && doneEvent.user_message_id ? doneEvent.user_message_id : undefined,
                   role: "user",
                   content: text,
+                  image_id: imgId || 0,
                   edited_at: 0
                 });
                 chat.messages.push({
@@ -3179,6 +3264,10 @@
         ta.value = restoreParts.join("\n\n");
         autoGrow(ta);
         renderQueueHint(chat);
+        if (sentAttachment && !chat.attachment) {
+          chat.attachment = sentAttachment;
+          paintComposerAttachment(chat);
+        }
       }
       showToast(err.message || "发送失败，再试一次。", 4600);
       if (state.chat === chat) {

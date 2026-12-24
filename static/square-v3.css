@@ -1700,6 +1700,19 @@ body.sq-shell-mode {
   text-align: center;
 }
 
+.composer-attachment {
+  border-radius: var(--sq-radius);
+  background: var(--bg);
+}
+
+.composer-attachment img {
+  border-radius: var(--sq-radius);
+}
+
+.composer-attachment-remove {
+  border-radius: var(--sq-radius);
+}
+
 .composer-queue {
   max-width: 830px;
   margin: 7px auto 0;
