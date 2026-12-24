@@ -45,10 +45,10 @@
   - 金额 ¥1–¥5000；`pay_cents` 自动加 1–99 分尾数区分订单，不是手续费，全额到账。
   - 未标记付款 15 分钟失效；点了「我已付款」后 24 小时等站长审核。站长页面 `/admin` 可以「通过 / 拒绝」；通过后余额 = `pay_cents`（含尾数）。
   - 兑换码 `KY…`：站长生成，一次性使用；`/recharge` 可以兑。
-- 计价：`chat_prices.json` 是 2026-12-24 的价目快照（输入/输出，分 / 百万 token；上游成本 ×2.00），`/api/pricing` 可读。
+- 计价：`chat_prices.json` 是 2026-12-24 的价目快照（输入/输出，分 / 百万 token；2026-12-24 0.12.82 起 17 个模型均为上游成本 ×2.20），`/api/pricing` 可读。
   前端不再提“和无限同价”，只显示价格表和「按模型用量计费」。公式：
   `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。**聊天按实际 usage 全额结算，不再以预扣封顶**：预扣只是开聊门槛，超出部分照实补扣，余额可能变负，下一轮需充值；超出预扣的记录仍写 `data/chat_cost_overruns.log`。旧版「超出预扣由平台承担」曾导致 445 轮聊天只收回 ¥5.52、上游成本约 ¥7.66～9.00，已在 0.12.58 修正。
-- 管理员首页/充值页/我的：`#/admin`、`#/recharge`、`#/me`、`#/login`；`GET /api/me`, `/api/pricing`, `/api/orders`, `/api/ledger`；`POST /api/orders`, `/api/orders/mark-paid`, `/api/redeem`, `/api/admin/codes`, `/api/admin/order-review`。
+- 管理员首页/充值页/我的：`#/admin`、`#/recharge`、`#/me`、`#/login`；`GET /api/me`, `/api/pricing`, `/api/orders`, `/api/ledger`；`POST /api/orders`, `/api/orders/mark-paid`, `/api/redeem`, `/api/admin/codes`, `/api/admin/order-review`。站长手动加余额：`GET /api/admin/users?q=`, `GET /api/admin/grants`, `POST /api/admin/balance`。
 - 邮箱验证 / 找回密码：`POST /api/verify`（token 来自邮件）、`/api/resend-verify`、`/api/forgot`、`/api/reset`；页面 `#/verify`、`#/forgot`、`#/reset`。验证前不能新建/聊天/充值（403），验证后送 9 个示例角色。重置 token 30 分钟有效；忘记密码页无论邮箱是否存在都统一返回成功。
 - 新用户赠送：验证邮箱成功后送 **¥0.30**（30 分，`KY_REGISTER_BONUS_CENTS`）；`users` 总人数达到 **500** 后关闭（`KY_REGISTER_BONUS_MAX_USERS=500`，按总人数含未验证算）。记 `users.bonus_cents` 并写一条 `bonus` 账本。照无限的模式，同一 `signup_ip` 只送一次（`signup_ip` 在注册时记）。之后同 IP 的新号仍能验证、拿 9 个示例角色，但不再送钱。
 - 验证页每 2.5 秒轮询 `/api/me`：手机上点完验证链接，另一个仍开着 `#/verify` 的页面会自动跳到角色列表；另有「我已点过验证，刷新状态」按钮。
@@ -96,6 +96,16 @@
 - **修复**：未设 `KY_MEMORY_MODEL` 时，记忆整理默认改用 `glm-5.3-flashx`（领域上游，输入/输出 ¥0.17 / ¥0.63 每百万，和 DeepSeek Flash 几乎同价）；`MEMORY_MAX_TOKENS=2400`；解析失败会用「重新只回 JSON」再试一次；`upstream_text(..., meta=...)` 可回填 finish_reason / reasoning tokens；`data/memory_failures.log` 记失败的长度/token（**不写对话正文**）。
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
+
+## 0.12.82 正式发布：站长手动加余额 + 原文清空 + 断网提示 + 17 个模型 ×2.20
+
+**状态：正式站 `https://kliyu.cn` 已上线 `0.12.82-2026-12-24`。本版不含破甲组（4 个模型、KY_POJIA_KEY、破甲组专用指令均未上线，目录仍 17 个）。**
+
+- **17 个现有文本模型全部按上游成本 ×2.20 重新定价**（向上取整到分）：Claude Sonnet 5.5 99/495、DeepSeek Flash 33/132、DeepSeek V4 Pro 2823/8469、Gemini 4 Argon 546/2728、Gemini 4 Carbon 1848/9207、Gemini 4 Hydrogen 568/2812、Gemini 4 Neon 2258/11273、GLM 5.3 Flash 891/2376、GPT-6 Astra 330/1650、GPT-6.2 Sol 212/1037、GPT-6.3 Astra 317/1584、MiMo V2.6 Pro 297/594、MiniMax M4 262/1010、GLM 5.3 71/220、GLM 5.3 FlashX 38/139、Kimi K3.1 Pro 275/1375、千问 3.7 Plus 445/1769。
+- **站长后台「手动加余额」**（`#/admin`）：填对方邮箱或数字 ID、金额、可选备注 → 确认 → 立刻到账；写 `ledger.kind='admin_grant'`（账单标签「站长加余额」）；带 `request_id` 防重复；`GET /api/admin/users?q=`、`GET /api/admin/grants`、`POST /api/admin/balance`；仅站长可用。
+- **新建角色原文框「清空」**：字数后面加 `清空` 按钮 → 确认 → 清掉 textarea、state、file input，字数归 0。
+- **Load failed**：手机断网时 fetch 的 `Load failed` 改成中文「网络断了，请检查网络后再点一次（刚填的内容还在）。」；不自动重试；原文保留。
+- 来自 staging 已验的 0.12.80 / 0.12.81；0.12.75–0.12.79 的破甲组内容不随本版上线。BUILD `0.12.82-2026-12-24`；`?v=0.12.82`；SW `kliyu-v39-prod-cleanup`。
 
 ## 0.12.74 模型列表置顶 + 模型弹层关闭 / 页面切换卡顿
 

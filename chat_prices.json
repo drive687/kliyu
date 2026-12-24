@@ -1,74 +1,74 @@
 {
-  "source": "2026-12-24 0.12.65: DeepSeek switched to domain upstream; deepseek-flash request alias = deepseek-v4.1-flash-1017 (same domain price 0.15/0.60 yuan); deepseek-v4-pro 12.8304/38.4912 yuan; all sale prices = upstream cost x2.00 (ceil to cent); qwen3.7-plus BY-default; gemini-4-argon 248/1240",
+  "source": "2026-12-24 0.12.82 (prod): 17 non-破甲 models sale price = upstream fan price x2.20, ceil to cent. deepseek-flash request alias=deepseek-v4.1-flash-1017; deepseek-v4-pro 12.8304/38.4912 yuan; qwen3.7-plus BY-default; gemini-4-argon 248/1240",
   "unit": "cents per 1,000,000 tokens",
   "chat": {
     "claude-sonnet-5-5": {
-      "in": 90,
-      "out": 450
+      "in": 99,
+      "out": 495
     },
     "deepseek-flash": {
-      "in": 30,
-      "out": 120
+      "in": 33,
+      "out": 132
     },
     "deepseek-v4-pro": {
-      "in": 2567,
-      "out": 7699
+      "in": 2823,
+      "out": 8469
     },
     "gemini-4-argon": {
-      "in": 496,
-      "out": 2480
+      "in": 546,
+      "out": 2728
     },
     "gemini-4-carbon": {
-      "in": 1680,
-      "out": 8370
+      "in": 1848,
+      "out": 9207
     },
     "gemini-4-hydrogen": {
-      "in": 516,
-      "out": 2556
+      "in": 568,
+      "out": 2812
     },
     "gemini-4-neon": {
-      "in": 2052,
-      "out": 10248
+      "in": 2258,
+      "out": 11273
     },
     "glm-5.3-flash": {
-      "in": 810,
-      "out": 2160
+      "in": 891,
+      "out": 2376
     },
     "gpt-6-astra": {
-      "in": 300,
-      "out": 1500
+      "in": 330,
+      "out": 1650
     },
     "gpt-6.2-sol": {
-      "in": 192,
-      "out": 942
+      "in": 212,
+      "out": 1037
     },
     "gpt-6.3-astra": {
-      "in": 288,
-      "out": 1440
+      "in": 317,
+      "out": 1584
     },
     "mimo-v2.6-pro": {
-      "in": 270,
-      "out": 540
+      "in": 297,
+      "out": 594
     },
     "minimax-m4": {
-      "in": 238,
-      "out": 918
+      "in": 262,
+      "out": 1010
     },
     "glm-5.3": {
-      "in": 64,
-      "out": 200
+      "in": 71,
+      "out": 220
     },
     "glm-5.3-flashx": {
-      "in": 34,
-      "out": 126
+      "in": 38,
+      "out": 139
     },
     "kimi-k3.1-pro": {
-      "in": 250,
-      "out": 1250
+      "in": 275,
+      "out": 1375
     },
     "qwen3.7-plus": {
-      "in": 404,
-      "out": 1608
+      "in": 445,
+      "out": 1769
     }
   }
 }

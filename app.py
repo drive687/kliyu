@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.74-2026-12-24"
+BUILD = "0.12.82-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -369,7 +369,7 @@ def send_mail(to: str, subject: str, body: str) -> bool:
 
 
 def load_chat_prices() -> Dict[str, Dict[str, float]]:
-    """价格快照（分 / 百万 token），按上游成本 ×2.00 取整（DeepSeek 也走领域上游）。"""
+    """价格快照（分 / 百万 token），按上游成本 ×2.20 取整（DeepSeek 也走领域上游）。"""
     try:
         d = json.loads(CHAT_PRICES_FILE.read_text(encoding="utf-8"))
         src = d.get("chat") if isinstance(d, dict) else None
@@ -1308,7 +1308,6 @@ ROLEPLAY_LAYER_PATH = HERE / "rules" / "扮演执行层-v1.2.md"
 
 ANCIENT_CHAT_LAYER_PATH = HERE / "rules" / "古法聊天-v1.0.md"
 _ANCIENT_CHAT_LAYER_CACHE: Dict[str, Any] = {"key": None, "text": ""}
-
 
 def load_ancient_chat_layer() -> str:
     try:
@@ -2982,6 +2981,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_admin_codes_list()
         if path == "/api/admin/feedback":
             return self.api_admin_feedback_list()
+        if path == "/api/admin/users":
+            return self.api_admin_users()
+        if path == "/api/admin/grants":
+            return self.api_admin_grants()
         if path == "/api/personas":
             u = self.require_user()
             with db() as conn:
@@ -3091,6 +3094,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_admin_codes_create()
         if path == "/api/admin/feedback":
             return self.api_admin_feedback_action()
+        if path == "/api/admin/balance":
+            return self.api_admin_balance_grant()
         if path == "/api/feedback":
             return self.api_feedback_create()
         if path == "/api/extract-docx":
@@ -3436,6 +3441,134 @@ class Handler(BaseHTTPRequestHandler):
                 (u["id"],),
             ).fetchall()
         return self.send_json(200, {"items": [dict(x) for x in rows]})
+
+    def _admin_find_user(self, conn: sqlite3.Connection, ident: str):
+        """站长输入：纯数字按 users.id，其余按邮箱精确匹配（不分大小写）。"""
+        ident = str(ident or "").strip()
+        if not ident:
+            return None
+        row = None
+        if ident.isdigit():
+            row = conn.execute(
+                "SELECT id, email, balance_cents, verified, is_admin FROM users WHERE id = ?",
+                (int(ident),),
+            ).fetchone()
+        if row is None:
+            row = conn.execute(
+                "SELECT id, email, balance_cents, verified, is_admin FROM users "
+                "WHERE lower(email) = lower(?)",
+                (ident,),
+            ).fetchone()
+        return row
+
+    def api_admin_users(self) -> None:
+        """站长查人：给「手动加余额」用。不带 q 时返回最近 30 个用户。"""
+        u = self.require_user()
+        if not u["is_admin"]:
+            raise ApiError(403, "需要站长权限。")
+        q = clean_text((parse_qs(urlparse(self.path).query).get("q") or [""])[0], 100).strip().lower()
+        with db() as conn:
+            if q:
+                if q.isdigit():
+                    rows = conn.execute(
+                        "SELECT id, email, balance_cents, verified, is_admin, created_at "
+                        "FROM users WHERE id = ? OR lower(email) LIKE ? "
+                        "ORDER BY (id = ?) DESC, id DESC LIMIT 30",
+                        (int(q), "%" + q + "%", int(q)),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT id, email, balance_cents, verified, is_admin, created_at "
+                        "FROM users WHERE lower(email) LIKE ? ORDER BY id DESC LIMIT 30",
+                        ("%" + q + "%",),
+                    ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id, email, balance_cents, verified, is_admin, created_at "
+                    "FROM users ORDER BY id DESC LIMIT 30"
+                ).fetchall()
+            total = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+        return self.send_json(200, {"items": [dict(x) for x in rows], "total": total})
+
+    def api_admin_grants(self) -> None:
+        """最近 50 条站长手动加余额（ledger kind=admin_grant）。"""
+        u = self.require_user()
+        if not u["is_admin"]:
+            raise ApiError(403, "需要站长权限。")
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT l.id, l.user_id, us.email, l.amount_cents, l.balance_cents, "
+                "l.detail, l.ref, l.created_at FROM ledger l "
+                "LEFT JOIN users us ON us.id = l.user_id "
+                "WHERE l.kind = 'admin_grant' ORDER BY l.id DESC LIMIT 50"
+            ).fetchall()
+        return self.send_json(200, {"items": [dict(x) for x in rows]})
+
+    def api_admin_balance_grant(self) -> None:
+        """站长手动给别人加余额：立刻到账 + 记一条 admin_grant 账本。
+
+        请求体：{"user": "邮箱或数字ID", "yuan": "10.00", "note": "可选",
+                  "request_id": "可选防重复 token"}
+        """
+        u = self.require_user()
+        if not u["is_admin"]:
+            raise ApiError(403, "需要站长权限。")
+        body = self.read_json(max_bytes=20_000)
+        ident = clean_text(body.get("user") or body.get("user_id") or body.get("email") or "", 200).strip()
+        if not ident:
+            raise ApiError(400, "要加给谁？填对方邮箱或数字 ID。")
+        raw_yuan = str(body.get("yuan") if body.get("yuan") is not None else "").strip()
+        raw_yuan = raw_yuan.replace("¥", "").replace("￥", "").replace(",", "").strip()
+        m = re.fullmatch(r"(\d{1,7})(?:\.(\d{1,2}))?", raw_yuan)
+        if not m:
+            raise ApiError(400, "金额要写成数字，最多两位小数。")
+        amount = int(m.group(1)) * 100 + int(((m.group(2) or "") + "00")[:2])
+        if amount <= 0:
+            raise ApiError(400, "加余额金额必须大于 0。")
+        if amount > 10_000_000:
+            raise ApiError(400, "单次最多加 ¥100,000。")
+        note = clean_text(body.get("note"), 200)
+        request_id = clean_text(body.get("request_id"), 80)
+        if request_id and not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", request_id):
+            raise ApiError(400, "request_id 格式不对。")
+        ref = ("admin-grant:" + request_id) if request_id else ""
+        out = None
+        with _db_lock, db() as conn:
+            row = self._admin_find_user(conn, ident)
+            if not row:
+                raise ApiError(404, "没找到用户：%s" % ident)
+            target_id = int(row["id"])
+            prev = None
+            if ref:
+                prev = conn.execute(
+                    "SELECT amount_cents, balance_cents FROM ledger "
+                    "WHERE user_id = ? AND kind = 'admin_grant' AND ref = ? LIMIT 1",
+                    (target_id, ref),
+                ).fetchone()
+            if prev is not None:
+                cur = int(conn.execute(
+                    "SELECT balance_cents FROM users WHERE id = ?", (target_id,)
+                ).fetchone()[0])
+                out = {
+                    "ok": True, "duplicate": True, "user_id": target_id,
+                    "email": row["email"], "amount_cents": int(prev["amount_cents"]),
+                    "balance_cents": cur,
+                }
+            else:
+                conn.execute(
+                    "UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                    (amount, target_id),
+                )
+                bal = int(conn.execute(
+                    "SELECT balance_cents FROM users WHERE id = ?", (target_id,)
+                ).fetchone()[0])
+                detail = "站长手动加余额" + (("：" + note) if note else "")
+                add_ledger(conn, target_id, "admin_grant", amount, bal, detail, ref)
+                out = {
+                    "ok": True, "duplicate": False, "user_id": target_id,
+                    "email": row["email"], "amount_cents": amount, "balance_cents": bal,
+                }
+        return self.send_json(200, out)
 
     def api_admin_orders(self) -> None:
         u = self.require_user()
