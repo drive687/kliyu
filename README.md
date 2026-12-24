@@ -67,7 +67,7 @@
 - **站内公告**：首页和登录页顶部有「公告」块，含 QQ 群 467086608 联系方式。
 - **速度优化**：HTTP 连接复用（requests Session，失败自动回退 urllib）、服务端关 Nagle、规则文件按 mtime 缓存、前端 SSE 改为 requestAnimationFrame 合并渲染。
 - **首页 / 我的角色**：剧情型、陪伴型分成两组，各有位数和一句话说明；新建确认页的类型选项也用同一句说明
-- **新建角色**：粘贴文字或上传 `.txt / .md / .json / .docx` → Claude 整理 + Gemini 补全空缺 → 可以逐项改 → 创建。`.docx` 用 `POST /api/extract-docx`（登录且验证邮箱后），服务器只读 `word/document.xml` 抽段落文字，5 MB 上限，整份文档不分格式只取正文
+- **新建角色**：粘贴文字或上传 `.txt / .md / .json / .docx` → Claude 整理 + Gemini 补全空缺 → 可以逐项改 → 创建。文本类文件 1 MB 上限，原文最多 1,048,576 字；`.docx` 用 `POST /api/extract-docx`（登录且验证邮箱后），服务器只读 `word/document.xml` 抽段落文字，5 MB 上限，整份文档不分格式只取正文
 - 整理解析容错：`extract_json_object` 可容忍模型回复前后的解释文字、代码围栏、未转义换行和尾逗号；模型回了非 JSON 会先让同一模型再试一次（失败调用不计用户用量），两个模型都失败才 502；失败原文会记到 `data/parse_failures.log` 供排查
 - **聊天**：流式回复，按角色卡的口吻说话；消息存在服务端 SQLite
 - **玩家选模型**：每个角色单独选聊天模型；创建前能选，聊天页右上角随时换（**Claude Opus 5.5 已于 2026-12-22 删除，不再使用**：此前因上游 usage 把缓存输入报成 30 万+ prompt_tokens、单轮可异常扣到 ¥21.16 而下架，现从价格表和目录快照中彻底删掉）
@@ -80,6 +80,16 @@
 - 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（0.12.65 起走领域上游）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
+
+## 0.12.66 文本文件上限 300 KB → 1 MB；原文上限 24,000 → 1,048,576 字
+
+- 新建角色页「上传 .txt / .md / .docx」和聊天输入区「上传文件」，文本类文件检查从 300 KB 提到 **1 MiB（1,048,576 字节）**；`.docx` 仍 5 MB。两份提示都改「最多 1 MB」。
+- 只改前端 file.size 不够：1MB 文件仍会被后端 400,000 字节请求体上限和 `MAX_SOURCE_CHARS=24000` 挡住。现在 `MAX_SOURCE_CHARS=1_048_576`；`/api/personas/parse`、`POST /api/personas` 的 `read_json(max_bytes=MAX_SOURCE_REQUEST_BYTES)`，`MAX_SOURCE_REQUEST_BYTES=4_000_000`。
+- 17:10 服务器：1.6GB 内存，约 1.0GB 可用，2 核，load 0.08；kliyu `MemoryCurrent` 59.4MB，Python RSS 峰值约 69MB；`/` 29GB 可用，DB 25MB；Caddy 没设 request body 上限。
+- 在服务器上做 1MB 文本微基准（JSON → clean_text → 约 token → system prompt → 上游 JSON）：英文 1,048,576 字符约 327,680 token，tracemalloc 峰值 8.1MB，0.08s；中文 1MB（349,525 字）约 349,525 token，峰值 3.1MB，0.24s；脚本 max RSS 39.9MB。单请求不重，几十个并发才需留意，当前余量够。
+- 代价在模型：1MB 原文约 33–35 万 token。**非 Claude 模型每轮都会把原文放进 system prompt**，按现价仅原文输入约：DeepSeek Flash 10.5 分、GLM 5.3 22.4 分、GPT-6.3 Astra 100.7 分、Gemini 4 Argon 173.4 分、Gemini 4 Neon 717.2 分、DeepSeek V4 Pro 897.2 分。Claude Sonnet 的 `build_system_prompt` 不带原文。余额不够会在预扣检查时 402。
+- 聊天输入区「上传文件」仍是只是把文字放进输入框，**最多取 4,000 字**（原行为）；这次扩的是文件大小和新建角色的原文额度，不是单条聊天消息长度。
+- BUILD 0.12.66 / ?v=0.12.66；SW `kliyu-v23-source-1mb`。
 
 ## 0.12.65 DeepSeek 改走领域上游并按领域价重定价
 
@@ -211,7 +221,7 @@
 
 - 侧栏「公告与更新」从底部移到 logo 下方、搜索框上方（`.sq-notices-top`）；仍可折叠，底部快捷操作和用户栏保持原位。
 - 会话列表增加「未读」小标：`localStorage.ky_chat_read_v1_<uid>_<pid>` 记录打开会话时的消息数。只有已有消息记录且本地曾打开过该角色的会话，之后消息数增加才显示；打开会话即清除。未聊过的示例角色不显示未读。列表/缓存读取到比缓存更新的消息数时会跳过旧缓存。
-- 输入区三个入口改为「上传文件 / 图片 / 文本」：文件支持 txt/md/json/docx，读出文字放进输入框（超过 4000 字会截断提示）；文本打开粘贴框，可追加进输入框；图片仍是现有按张收费的图片功能。共同记录仍在聊天头部，角色卡在角色名/更多菜单。
+- 输入区三个入口改为「上传文件 / 图片 / 文本」：文件支持 txt/md/json/docx（文本类文件 1 MB 上限，.docx 仍 5 MB），读出文字放进输入框（超过 4000 字会截断提示）；文本打开粘贴框，可追加进输入框；图片仍是现有按张收费的图片功能。共同记录仍在聊天头部，角色卡在角色名/更多菜单。
 - 修复陪伴型被问「现在人多吗」时切成客服助手：`古法聊天-v1.0.md` 增「别切换成客服助手」规则（不列建议菜单、不说“没有接口/无法联网”，不知道就按角色口吻说不知道），`CLAUDE_ROLEPLAY_INTRO` 也加保持角色身份/不输出选项清单。模型是该轮 Claude Sonnet 5.5 自由生成导致的出戏，不是接口报错；那条历史消息不会自动改写，可在消息长按菜单中重新生成。
 - BUILD 0.12.49 / ?v=0.12.49；SW VERSION `kliyu-v6-composer-unread`。
 

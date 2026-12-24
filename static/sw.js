@@ -3,7 +3,7 @@
  * 页面 → 网络优先，失败回退缓存的 index
  * 静态资源 → 缓存优先、后台刷新；其他同源 GET 仍网络优先
  */
-const VERSION = "kliyu-v22-deepseek-domain";
+const VERSION = "kliyu-v23-source-1mb";
 const SHELL = [
   "/",
   "/index.html",

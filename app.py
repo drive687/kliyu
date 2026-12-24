@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.65-2026-12-24"
+BUILD = "0.12.66-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -272,12 +272,13 @@ def is_known_chat_model(model: str) -> bool:
     return any(m["id"] == model for m in items)
 
 
-MAX_SOURCE_CHARS = 24000
+MAX_SOURCE_CHARS = 1_048_576
 MAX_MESSAGE_CHARS = 4000
 HISTORY_TOKEN_BUDGET = 6000
 MAX_DOCX_BYTES = 5 * 1024 * 1024
 MAX_DOCX_XML_BYTES = 4 * 1024 * 1024
 MAX_DOCX_REQUEST_BYTES = 8_000_000
+MAX_SOURCE_REQUEST_BYTES = 4_000_000
 PARSE_MAX_TOKENS = 2600
 MEMORY_MODEL = os.environ.get("KY_MEMORY_MODEL") or "deepseek-flash"
 MEMORY_UPDATE_EVERY = 8
@@ -3484,7 +3485,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_parse(self) -> None:
         u = self.require_verified()
-        body = self.read_json()
+        body = self.read_json(max_bytes=MAX_SOURCE_REQUEST_BYTES)
         text = clean_text(body.get("text"))
         if len(text) < 10:
             raise ApiError(400, "再多写几句设定，AI 才整理得出来。")
@@ -3604,7 +3605,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_create(self) -> None:
         u = self.require_verified()
-        body = self.read_json()
+        body = self.read_json(max_bytes=MAX_SOURCE_REQUEST_BYTES)
         name = clean_text(body.get("name"), 60)
         if not name:
             raise ApiError(400, "角色需要一个名字。")
