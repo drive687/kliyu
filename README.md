@@ -66,6 +66,7 @@
 - **模型选择处的轮数估算**：每个模型后面标 `¥10 ≈ 短 N 轮 / 长 M 轮`（短对话按 5,000 token/轮、长对话按 12,000 token/轮估；每次最低 1 分）；价格表同样显示。
 - **站内公告**：首页和登录页顶部有「公告」块，含 QQ 群 467086608 联系方式。
 - **速度优化**：HTTP 连接复用（requests Session，失败自动回退 urllib）、服务端关 Nagle、规则文件按 mtime 缓存、前端 SSE 改为 requestAnimationFrame 合并渲染。
+- **首屏提速（0.12.68）**：HTML 一到就并发预取关键 API；Service Worker 的导航改缓存优先（后台更新）；带 `?v=` 的静态资源一年 immutable。
 - **首页 / 我的角色**：剧情型、陪伴型分成两组，各有位数和一句话说明；新建确认页的类型选项也用同一句说明
 - **新建角色**：粘贴文字或上传 `.txt / .md / .json / .docx` → Claude 整理 + Gemini 补全空缺 → 可以逐项改 → 创建。文本类文件 1 MB 上限，原文最多 1,048,576 字；`.docx` 用 `POST /api/extract-docx`（登录且验证邮箱后），服务器只读 `word/document.xml` 抽段落文字，5 MB 上限，整份文档不分格式只取正文
 - 整理解析容错：`extract_json_object` 可容忍模型回复前后的解释文字、代码围栏、未转义换行和尾逗号；模型回了非 JSON 会先让同一模型再试一次（失败调用不计用户用量），两个模型都失败才 502；失败原文会记到 `data/parse_failures.log` 供排查
@@ -80,6 +81,15 @@
 - 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（0.12.65 起走领域上游）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
+
+## 0.12.68 首屏加载加速：关键 API 并发预取 + SW 导航缓存优先
+
+- 背景：这段时间从本机到香港主机的 TTFB 约 0.9–2.6 秒（偶发到 8 秒），server 本机 `/api/health` 只要 1.2ms；慢在跨境链路，不是主机负载或 SQLite。0.12.67 的启动链路还要在 JS 下载完后**串行**等 `/api/me` → 再等 personas / 当前角色 / models；Service Worker 命中的二次打开也还要先等导航请求的 TTFB。
+- **HTML 解析时预取关键 GET**（`static/index.html` 内联小脚本）：有 `ky_has_session=1` 时，HTML 一到就并行发 `/api/me`、`/api/personas`、当前 `/api/personas/<id>`、`/api/models`；首页额外预取上次角色详情，充值页额外预取 orders / ledger / qr / pricing。`app.js` 的 `api()` 会接住这些响应，每个只请求一次；超过 30 秒未用、或响应非 2xx 就丢掉重新正常发。`ky_has_session` 在 `route()` 按 `state.user` 写入，登录 / 退出时 `resetChatCache()` 也会清空剩余预取，不能跨登录态复用。未登录时只发 `/api/me`（200 user:null），不会刷一串 401。
+- **SW 导航改缓存优先**：有缓存 index 就立刻回壳（毫秒级），同时后台拉新并写回 `/index.html`；没缓存仍等网络。`VERSION` → `kliyu-v25-boot-prefetch`。SW 安装改为只请求一次首页，再按 HTML 里真实的 `/static/...` 地址缓存（不再把无 `?v=` 的 app.js / CSS 再下一次）。静态资源仍缓存优先、后台刷新；缓存写入失败不影响响应。
+- **带版本静态资源长缓存**：`/static/*?v=...` 从 `no-cache` 改为 `public, max-age=31536000, immutable`；`sw.js`、无 `?v=` 的资源仍 `no-cache`。版本随 index 的 `?v=0.12.68` 换。
+- 本地 A/B（同库、Playwright 人为加 RTT）：API 400ms 时旧版 1.41–2.06s → 新版 0.83s；HTML 400 + 静态 600 + API 400ms 时旧版 2.34s → 新版 1.07s（约 -54%）。staging `#/chat/50`：带提示冷加载 `/api/me`、personas、当前角色、models 都在 HTML 到达后并发（2.47s 起，约 2.06s 完成），首屏可用约 4.59s；SW 二次打开导航 TTFB 1–3ms、静态 `transferSize=0`，首屏可用 0.81–2.32s（网络波动）。无 `ky_has_session` 的首次打开只预取 `/api/me`（staging 6.30s），路由后 hint 会写 1，下一次打开走整套预取。
+- 未改聊天、计费、数据库、角色数据；没调模型。BUILD 0.12.68-2026-12-24 / ?v=0.12.68；SW `kliyu-v25-boot-prefetch`。
 
 ## 0.12.67 订单推送只推「已付款待确认」，不再推刚下单的充值订单
 
