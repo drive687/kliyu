@@ -81,6 +81,17 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.52 充值页人工审核时段说明 + 充值订单即时推送
+
+- 充值页顶部加提示：「充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。」
+- 新增 `order_alerts.py`：cron 每分钟扫一次 `orders`，有 `pending` 订单就推企业微信（走无限主机同一个 `notify.py`，正文带【跨领域】前缀）。
+  - 新订单（用户还没点「我已付款」）：推「有新充值订单」；未标记付款 15 分钟内有效。
+  - 用户点「我已付款」后：推「有已付款订单待确认」，站长去 `#/admin` 核对通过。
+  - 状态存在 `data/order_alerts_state.json`，同一订单每个状态只推一次；推送失败下分钟重试；审核/过期后清掉。
+- 原因：之前跨领域只有 `health_check.py` 的站点故障告警，**没有任何代码检查充值订单**，所以不会推送。12-24 01:30 的 `KY-4500EEC3FD682FDA` 未点「我已付款」、15 分钟后已过期。
+- 香港 root crontab 已加：`* * * * * flock -n /tmp/kliyu-order-alerts.lock /usr/bin/python3 /opt/kliyu/order_alerts.py >> /var/log/kliyu_order_alerts.log 2>&1`
+- BUILD 0.12.52 / ?v=0.12.52；SW `kliyu-v9-order-alerts`。
+
 ## 0.12.51 新用户赠送改为 ¥0.50
 
 - 新用户验证邮箱后的赠送从 **¥1.88（188 分）** 改为 **¥0.50（50 分）**；`KY_REGISTER_BONUS_CENTS=50`，`app.py` 默认值、注册/验证页文案、两封验证邮件同步改。
@@ -628,6 +639,12 @@ python3 health_check.py          # 写日志式：OK 或打印问题（同一 ke
 检查内容：`/api/health`（ok / upstream_configured / build 与本地 app.py 一致）、首页与静态资源、`/api/models`、`/api/personas`、HTTPS 证书（<14 天告警）、`kliyu.service`、磁盘、可用内存、SQLite `quick_check`。
 告警通过 SSH 调无限主机的 `notify.py`，**和无限共用同一个企业微信机器人**；跨领域消息首行始终带 `【跨领域】` 前缀，不会和无限的消息混。`KY_ALERT_WEBHOOK` 仍可作备用。
 香港 root 的 `~/.ssh/config` 里有 `Host wuxian-cn` → `8.148.252.221`（key `id_ed25519_cn`）；`health_check.py` 用它执行远端 `notify.send`。
+
+充值订单提醒另跑一条 cron（每分钟）：
+```
+* * * * * flock -n /tmp/kliyu-order-alerts.lock /usr/bin/python3 /opt/kliyu/order_alerts.py >> /var/log/kliyu_order_alerts.log 2>&1
+```
+`order_alerts.py` 读 `orders.status='pending'`：新下单推一条，用户点「我已付款」后推一条「待确认」；同一个订单每种状态只推一次。手动测试：`python3 order_alerts.py --test`（发一条测试消息）或 `--dry-run`（只打印）。
 
 ## 接口
 

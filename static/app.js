@@ -3399,6 +3399,7 @@
           '<div class="wallet-head"><p class="eyebrow">钱包</p>' +
             '<h1>充一点，接着聊。</h1>' +
             '<p class="lede">按模型用量扣费。跨领域的余额独立，只在跨领域用。</p></div>' +
+          '<p class="wallet-notice" role="note">充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。</p>' +
           '<section class="wallet-card wallet-balance-card"><span class="eyebrow">当前余额</span>' +
             '<div class="wallet-balance" id="wallet-balance">' + esc(money(state.user.balance_cents)) + "</div>" +
             '<p class="muted">订单号以 KY- 开头；订单和余额都在这里单独记账。</p></section>' +

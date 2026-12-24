@@ -3,7 +3,7 @@
  * 页面 → 网络优先，失败回退缓存的 index
  * 静态资源 → 缓存优先、后台刷新；其他同源 GET 仍网络优先
  */
-const VERSION = "kliyu-v8-bonus-50";
+const VERSION = "kliyu-v9-order-alerts";
 const SHELL = [
   "/",
   "/index.html",

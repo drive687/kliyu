@@ -316,6 +316,10 @@ body.sq-shell-mode {
   border-radius: var(--sq-radius);
 }
 
+.wallet-notice {
+  border-radius: var(--sq-radius);
+}
+
 .auth-alt a,
 .privacy-link,
 .foot-link,

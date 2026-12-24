@@ -2398,6 +2398,17 @@ textarea {
   line-height: 1.2;
 }
 
+.wallet-notice {
+  margin: 20px 0 0;
+  padding: 12px 16px;
+  border: 1px solid rgba(47, 91, 67, 0.22);
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
 .wallet-card {
   margin-top: 20px;
   padding: 24px;
