@@ -1,5 +1,5 @@
 {
-  "source": "2026-12-24 repricing: upstream cost x2.00 (ceil to cent); DeepSeek official-direct cost x2.00; qwen3.7-plus BY-default cost x2.00",
+  "source": "2026-12-24 repricing: upstream cost x2.00 (ceil to cent); DeepSeek official-direct cost x2.00; qwen3.7-plus BY-default cost x2.00; gemini-4-argon cost updated to 248/1240",
   "unit": "cents per 1,000,000 tokens",
   "chat": {
     "claude-sonnet-5-5": {
@@ -15,8 +15,8 @@
       "out": 6844
     },
     "gemini-4-argon": {
-      "in": 74,
-      "out": 370
+      "in": 496,
+      "out": 2480
     },
     "gemini-4-carbon": {
       "in": 1680,

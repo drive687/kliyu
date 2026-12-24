@@ -4,7 +4,7 @@
 > 2026-12-19 第一步：**把「上传人设 → 角色卡 → 聊天」这条最小闭环跑通。**
 > 2026-12-20：**同一个角色，玩家自己选聊天模型来试。**
 
-不挂在无限里，用自己的前端、自己的库、自己的数据表；只复用无限那套上游模型渠道。
+不挂在无限里，用自己的前端、自己的库、自己的数据表；直接调用领域 API 的上游模型渠道。
 
 ## 模型分工
 
@@ -31,7 +31,7 @@
 
 同一个角色、同一张角色卡、同一份聊天记录——只换背后说话的模型。
 
-- 可选项来自无限 `/api/models` 的聊天模型目录（现在 17 个：GPT、Claude、Gemini、GLM、DeepSeek、MiMo、MiniMax、千问…），带分组和介绍；缓存 5 分钟，连不上就用快照。
+- 可选项来自领域 `/api/pricing` 的文本模型目录（现在 17 个：GPT、Claude、Gemini、GLM、DeepSeek、MiMo、MiniMax、千问…），不再绕无限 `/api/models`；带分组和介绍，缓存 5 分钟，连不上就用快照。只上架已经配了 `chat_prices.json` 售价的模型，避免新模型错按最低 1 分卖。
 - 新建角色的「确认」页可以直接选；创建后，聊天页右上角的模型按钮随时可换。
 - 选择存在 `personas.chat_model` 上，按角色记住；不复制角色、不改人设、不清对话。换了之后是在原来的对话上接着说。
 - 选的模型就是「主模型」；它打不开或空回复时，仍是 DeepSeek Flash 自动顶上（会提示这次是备选答的）。
@@ -80,6 +80,13 @@
 - 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（官方直连）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
+
+## 0.12.63 模型目录直连领域；修正 Gemini 4 Argon 新成本
+
+- `get_chat_models()` 不再请求无限 `https://mywuxian.com/api/models`。默认直接取 **领域 `https://api.zhankaiai.cn/api/pricing`**（带站内 `ZL_KEY` 的 Bearer），筛选 `tags` 含「文本」且 `chat_prices.json` 已配置售价的模型；展示名/分组/简介用本地 `model_catalog_fallback.json`，新模型回退 id/描述。仍兼容旧的无限 catalog 响应结构；失败/超时走 5 分钟缓存和快照。`KY_MODEL_CATALOG_URL` 默认值同步变为领域地址。
+- 这样直接查领域时发现 **Gemini 4 Argon 上游粉丝价已从 37 / 185 分/百万改成 248 / 1240（¥2.48 / ¥12.40 每百万 token）**；原站内 74 / 370 分还是按旧成本 ×2，已经低于新成本。按既定「上游成本 ×2.00」改为 **496 / 2480 分/百万 token**。
+- 继续过滤 `claude-opus-5-5` 和未定价的 `deepseek-v4.1-flash-1017`，不上架未定价模型。
+- BUILD 0.12.63 / ?v=0.12.63；SW `kliyu-v20-domain-catalog`。
 
 ## 0.12.62 聊天输入区「图片」改成上传图片发给角色
 
@@ -700,7 +707,7 @@ python3 app.py
 | `KY_DEEPSEEK_BASE` | `https://api.deepseek.com` | DeepSeek 官方地址 |
 | `KY_BUMING_KEY` | 无 | 不鸣AI key；配置后目录追加 `qwen3.7-plus`，只在 env |
 | `KY_BUMING_BASE` | `https://api.lk888.ai` | 不鸣AI 地址（该 key 实测用这个域名） |
-| `KY_MODEL_CATALOG_URL` | `https://mywuxian.com/api/models` | 玩家可选模型目录；取不到用快照 |
+| `KY_MODEL_CATALOG_URL` | `https://api.zhankaiai.cn/api/pricing` | 玩家可选模型目录（领域，带 Bearer）；取不到用快照 |
 | `KY_PORT` | `8781` | 端口 |
 | `KY_HOST` | `127.0.0.1` | 默认只听本机 |
 | `KY_DB` | `data/kuayulingyu.db` | SQLite 路径 |
@@ -736,7 +743,7 @@ python3 health_check.py          # 写日志式：OK 或打印问题（同一 ke
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | GET | `/api/health` | build、模型、上游是否配置 |
-| GET | `/api/models` | 玩家可选的聊天模型清单（来自无限目录，缓存 5 分钟） |
+| GET | `/api/models` | 玩家可选的聊天模型清单（来自领域 `/api/pricing`，缓存 5 分钟） |
 | GET | `/api/personas` | 角色列表 |
 | POST | `/api/personas/parse` | 文本 → Claude 整理 + Gemini 补全 → 角色卡草稿（不保存） |
 | POST | `/api/personas` | 创建角色 |

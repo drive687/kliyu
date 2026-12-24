@@ -5,7 +5,7 @@
 独立工程。只做一条最小闭环：
   粘贴 / 上传人设 → AI 整理成角色卡 → 和这个角色聊天（流式）。
 
-复用无限的上游模型渠道，但不共用账号、数据库、前端。
+直接调用领域 API 的上游模型渠道，不共用账号、数据库、前端。
 运行：
     KY_ZL_KEY=... python3 app.py
 """
@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.62-2026-12-24"
+BUILD = "0.12.63-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -93,7 +93,7 @@ CHAT_MODEL = (
 
 # 2026-12-20: Claude Opus 5.5 的上游 usage 把 prompt cache 读/写放大成 30 万+ prompt_tokens，
 # 单轮结算异常，先下架。2026-12-22 用户确认不再使用：价格表和目录快照已删；
-# 这里保留过滤，挡住无限 catalog 里仍会返回的同名项。
+# 这里保留过滤，挡住领域 /api/pricing 里仍会返回的同名项。
 DISABLED_CHAT_MODELS = {"claude-opus-5-5"}
 
 
@@ -124,7 +124,7 @@ def model_roles() -> Dict[str, Any]:
 
 
 MODEL_CATALOG_URL = (
-    os.environ.get("KY_MODEL_CATALOG_URL") or "https://mywuxian.com/api/models"
+    os.environ.get("KY_MODEL_CATALOG_URL") or (UPSTREAM_BASE + "/api/pricing")
 )
 FALLBACK_MODELS_FILE = HERE / "model_catalog_fallback.json"
 _model_catalog_lock = threading.Lock()
@@ -168,8 +168,47 @@ def _fallback_chat_models() -> List[Dict[str, str]]:
     return items
 
 
+def _domain_pricing_chat_items(data: Dict[str, Any]) -> List[Dict[str, str]]:
+    """把领域 /api/pricing 的文本模型转成跨领域自己的聊天目录。
+
+    领域接口只给 model_name / description / tags，没有站内的展示名、分组和角标；
+    这些静态展示字段沿用本地快照，新模型则回退为 id / 描述。未配置价格的模型
+    先不上架，避免按「最低 1 分」错卖。
+    """
+    raw = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(raw, list):
+        return []
+    try:
+        with open(FALLBACK_MODELS_FILE, encoding="utf-8") as f:
+            meta = {m["id"]: m for m in _clean_model_items(json.load(f))}
+        order = {m["id"]: i for i, m in enumerate(meta.values())}
+    except Exception:
+        meta, order = {}, {}
+    priced = set(load_chat_prices())
+    out: List[Dict[str, str]] = []
+    for row in raw:
+        if not isinstance(row, dict) or "文本" not in str(row.get("tags") or ""):
+            continue
+        mid = clean_text(row.get("model_name") or row.get("id"), 80)
+        if not mid or mid in DISABLED_CHAT_MODELS or mid not in priced:
+            continue
+        base = meta.get(mid, {})
+        description = clean_text(row.get("description"), 300)
+        out.append(
+            {
+                "id": mid,
+                "name": base.get("name") or mid,
+                "group": base.get("group") or "其他",
+                "note": base.get("note") or description,
+                "badge": base.get("badge") or "",
+            }
+        )
+    out.sort(key=lambda m: order.get(m["id"], 999))
+    return out
+
+
 def _with_extra_chat_models(items: List[Dict[str, str]]) -> List[Dict[str, str]]:
-    """不鸣AI 的模型不在无限的目录里；只有配了 key 才出现在界面里。"""
+    """不鸣AI 的模型不在领域目录里；只有配了 key 才出现在界面里。"""
     out = [dict(m) for m in items]
     if not BUMING_KEY:
         return out
@@ -183,8 +222,8 @@ def _with_extra_chat_models(items: List[Dict[str, str]]) -> List[Dict[str, str]]
 def get_chat_models(force: bool = False) -> Dict[str, Any]:
     """用户可选的聊天模型清单。
 
-    优先取无限 /api/models 的 catalog.chat（同无限里那份列表）；拿不到就用快照。
-    缓存 5 分钟，避免每个请求都去问无限。
+    直接取领域 /api/pricing 的文本模型（仍兼容旧的无限 catalog 结构）；拿不到就用快照。
+    缓存 5 分钟，避免每个请求都去问领域。
     """
     now = time.time()
     with _model_catalog_lock:
@@ -192,25 +231,28 @@ def get_chat_models(force: bool = False) -> Dict[str, Any]:
         if not force and cached["items"] and now - cached["at"] < 300:
             return {"items": cached["items"], "default": CHAT_MODEL, "source": cached["source"]}
         try:
-            req = urllib.request.Request(
-                MODEL_CATALOG_URL, headers={"User-Agent": "kuayulingyu/0.2"}
-            )
+            headers = {"User-Agent": "kuayulingyu/0.2", "Accept": "application/json"}
+            if MODEL_CATALOG_URL.startswith(UPSTREAM_BASE + "/") and UPSTREAM_KEY:
+                headers["Authorization"] = "Bearer " + UPSTREAM_KEY
+            req = urllib.request.Request(MODEL_CATALOG_URL, headers=headers)
             with urllib.request.urlopen(req, timeout=6) as r:
                 data = json.loads(r.read().decode("utf-8", "replace"))
-            catalog = data.get("catalog") if isinstance(data, dict) else None
-            kinds = (data.get("kinds") or {}).get("chat") if isinstance(data, dict) else None
-            allowed = set(kinds) if isinstance(kinds, list) and kinds else None
-            raw_items = catalog.get("chat") if isinstance(catalog, dict) else None
-            items = _attach_round_estimates(
-                _with_extra_chat_models(_clean_model_items(raw_items, allowed))
-            )
+            if isinstance(data, dict) and isinstance(data.get("data"), list):
+                items = _domain_pricing_chat_items(data)
+            else:
+                catalog = data.get("catalog") if isinstance(data, dict) else None
+                kinds = (data.get("kinds") or {}).get("chat") if isinstance(data, dict) else None
+                allowed = set(kinds) if isinstance(kinds, list) and kinds else None
+                raw_items = catalog.get("chat") if isinstance(catalog, dict) else None
+                items = _clean_model_items(raw_items, allowed)
+            items = _attach_round_estimates(_with_extra_chat_models(items))
             if items:
                 cached.update({"at": now, "items": items, "source": "live"})
                 return {"items": items, "default": CHAT_MODEL, "source": "live"}
         except Exception:
             pass
         if cached["items"]:
-            # 无限暂时连不上：继续用上一份，不反复等超时
+            # 领域暂时连不上：继续用上一份，不反复等超时
             cached["at"] = now
             return {"items": cached["items"], "default": CHAT_MODEL, "source": "cache"}
         items = _attach_round_estimates(_with_extra_chat_models(_fallback_chat_models()))
