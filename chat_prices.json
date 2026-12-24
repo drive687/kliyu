@@ -1,5 +1,5 @@
 {
-  "source": "2026-12-24 0.12.65: DeepSeek switched to domain upstream; deepseek-flash request alias = deepseek-v4.1-flash-1017 (same domain price 0.15/0.60 yuan); deepseek-v4-pro 12.8304/38.4912 yuan; all sale prices = upstream cost x2.00 (ceil to cent); qwen3.7-plus BY-default; gemini-4-argon 248/1240",
+  "source": "2026-12-24 0.12.75 (pending, not deployed): new 破甲组 4 models priced at upstream fan price x2.20, ceil to cent; existing 17 keep x2.00 (deepseek-flash alias=deepseek-v4.1-flash-1017; deepseek-v4-pro 12.8304/38.4912 yuan; qwen3.7-plus BY-default; gemini-4-argon 248/1240)",
   "unit": "cents per 1,000,000 tokens",
   "chat": {
     "claude-sonnet-5-5": {
@@ -69,6 +69,22 @@
     "qwen3.7-plus": {
       "in": 404,
       "out": 1608
+    },
+    "deepseek-v4.1-flash-abliterated": {
+      "in": 462,
+      "out": 1562
+    },
+    "glm-5.3-abliterated": {
+      "in": 2464,
+      "out": 8360
+    },
+    "glm-5.3-flash-uncensored": {
+      "in": 440,
+      "out": 1320
+    },
+    "kimi-k3.1-pro-uncensored": {
+      "in": 4620,
+      "out": 22880
     }
   }
 }

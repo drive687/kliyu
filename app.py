@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.74-2026-12-24"
+BUILD = "0.12.75-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -65,6 +65,17 @@ UPSTREAM_KEY = os.environ.get("KY_ZL_KEY") or os.environ.get("ZL_KEY") or ""
 BUMING_BASE = (os.environ.get("KY_BUMING_BASE") or "https://api.lk888.ai").rstrip("/")
 BUMING_KEY = os.environ.get("KY_BUMING_KEY") or ""
 BUMING_CHAT_MODELS = {"qwen3.7-plus"}
+# 2026-12-24：上游分出「破甲组」，单独一把 key（KY_POJIA_KEY）。
+# 这 4 个 ID 只在破甲组 token 的 /v1/models 里，跨领域旧 ZL_KEY 调不到；
+# 目录仍从领域 /api/pricing 来（旧 key 也能看到这 4 行的粉丝价）。
+POJIA_BASE = (os.environ.get("KY_POJIA_BASE") or UPSTREAM_BASE).rstrip("/")
+POJIA_KEY = os.environ.get("KY_POJIA_KEY") or ""
+POJIA_CHAT_MODELS = {
+    "deepseek-v4.1-flash-abliterated",
+    "glm-5.3-abliterated",
+    "glm-5.3-flash-uncensored",
+    "kimi-k3.1-pro-uncensored",
+}
 # 跨领域 token 没被放行 deepseek-flash；领域同价的 V4.1 Flash 快照
 # deepseek-v4.1-flash-1017 已放行并实测可用。站内 ID、展示和计费不变。
 DOMAIN_MODEL_ALIASES = {"deepseek-flash": "deepseek-v4.1-flash-1017"}
@@ -233,8 +244,13 @@ def get_chat_models(force: bool = False) -> Dict[str, Any]:
             return {"items": cached["items"], "default": CHAT_MODEL, "source": cached["source"]}
         try:
             headers = {"User-Agent": "kuayulingyu/0.2", "Accept": "application/json"}
+            catalog_key = ""
             if MODEL_CATALOG_URL.startswith(UPSTREAM_BASE + "/") and UPSTREAM_KEY:
-                headers["Authorization"] = "Bearer " + UPSTREAM_KEY
+                catalog_key = UPSTREAM_KEY
+            elif MODEL_CATALOG_URL.startswith(POJIA_BASE + "/") and POJIA_KEY:
+                catalog_key = POJIA_KEY
+            if catalog_key:
+                headers["Authorization"] = "Bearer " + catalog_key
             req = urllib.request.Request(MODEL_CATALOG_URL, headers=headers)
             with urllib.request.urlopen(req, timeout=6) as r:
                 data = json.loads(r.read().decode("utf-8", "replace"))
@@ -369,7 +385,8 @@ def send_mail(to: str, subject: str, body: str) -> bool:
 
 
 def load_chat_prices() -> Dict[str, Dict[str, float]]:
-    """价格快照（分 / 百万 token），按上游成本 ×2.00 取整（DeepSeek 也走领域上游）。"""
+    """价格快照（分 / 百万 token）。常规 17 个为上游成本 ×2.00，
+    2026-12-24 新接的 4 个破甲组为上游成本 ×2.20（均为向上取整到分）。"""
     try:
         d = json.loads(CHAT_PRICES_FILE.read_text(encoding="utf-8"))
         src = d.get("chat") if isinstance(d, dict) else None
@@ -2056,6 +2073,11 @@ def upstream_open(
         upstream_base, upstream_key = BUMING_BASE, BUMING_KEY
         if not upstream_key:
             raise UpstreamError("未配置不鸣AI key（KY_BUMING_KEY）。")
+    elif str(model).lower() in POJIA_CHAT_MODELS:
+        # 破甲组是上游单独的一组模型，走单独一把 key；不能拿普通组 key 去调。
+        upstream_base, upstream_key = POJIA_BASE, POJIA_KEY
+        if not upstream_key:
+            raise UpstreamError("未配置破甲组 key（KY_POJIA_KEY）。")
     else:
         upstream_base, upstream_key = UPSTREAM_BASE, UPSTREAM_KEY
         if not upstream_key:
@@ -2943,6 +2965,7 @@ class Handler(BaseHTTPRequestHandler):
                     "roles": model_roles(),
                     "upstream_configured": bool(UPSTREAM_KEY),
                     "buming_configured": bool(BUMING_KEY),
+                    "pojia_configured": bool(POJIA_KEY),
                 },
             )
         if path == "/api/me":
@@ -3673,7 +3696,7 @@ class Handler(BaseHTTPRequestHandler):
         if approx_tokens(text) > MAX_SOURCE_TOKENS:
             raise ApiError(400, "设定文本太长了：约 %d 万 token，最多约 %d 万 token（模型上下文上限）。"
                            % (approx_tokens(text) // 10000, MAX_SOURCE_TOKENS // 10000))
-        if not UPSTREAM_KEY:
+        if not (UPSTREAM_KEY or POJIA_KEY):
             raise ApiError(500, "服务器还没有配置上游 key。")
         uid = int(u["id"])
         parse_est = token_cost_cents(
@@ -4286,7 +4309,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "重新生成不用再带图片。")
         if not regenerate_id and not text and not upload_image_id:
             raise ApiError(400, "先说点什么吧，或者上传一张图片。")
-        if not UPSTREAM_KEY:
+        if not (UPSTREAM_KEY or POJIA_KEY):
             raise ApiError(500, "服务器还没有配置上游 key。")
         if int(u["balance_cents"] or 0) < 1:
             raise ApiError(402, "余额不足，请先充值。")
@@ -4712,7 +4735,8 @@ def main() -> None:
         " → ".join(pipeline_chain_for(CREATIVE_MODEL, CREATIVE_FALLBACK_MODEL)),
         BACKUP_MODEL,
     ), flush=True)
-    print("upstream=%s key=%s" % (UPSTREAM_BASE, "ok" if UPSTREAM_KEY else "MISSING"), flush=True)
+    print("upstream=%s key=%s pojia=%s" % (
+        UPSTREAM_BASE, "ok" if UPSTREAM_KEY else "MISSING", "ok" if POJIA_KEY else "MISSING"), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

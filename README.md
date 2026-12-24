@@ -32,7 +32,7 @@
 
 同一个角色、同一张角色卡、同一份聊天记录——只换背后说话的模型。
 
-- 可选项来自领域 `/api/pricing` 的文本模型目录（现在 17 个：GPT、Claude、Gemini、GLM、DeepSeek、MiMo、MiniMax、千问…），不再绕无限 `/api/models`；带分组和介绍，缓存 5 分钟，连不上就用快照。只上架已经配了 `chat_prices.json` 售价的模型，避免新模型错按最低 1 分卖。
+- 可选项来自领域 `/api/pricing` 的文本模型目录（现在 21 个：常规 17 个 + 2026-12-24 新接的破甲组 4 个；GPT、Claude、Gemini、GLM、DeepSeek、MiMo、MiniMax、千问…），不再绕无限 `/api/models`；带分组和介绍，缓存 5 分钟，连不上就用快照。只上架已经配了 `chat_prices.json` 售价的模型，避免新模型错按最低 1 分卖。
 - 新建角色的「确认」页可以直接选；创建后，聊天页右上角的模型按钮随时可换。
 - 选择存在 `personas.chat_model` 上，按角色记住；不复制角色、不改人设、不清对话。换了之后是在原来的对话上接着说。
 - 选的模型就是「主模型」；它打不开或空回复时，仍是 DeepSeek Flash 自动顶上（会提示这次是备选答的）。
@@ -45,7 +45,7 @@
   - 金额 ¥1–¥5000；`pay_cents` 自动加 1–99 分尾数区分订单，不是手续费，全额到账。
   - 未标记付款 15 分钟失效；点了「我已付款」后 24 小时等站长审核。站长页面 `/admin` 可以「通过 / 拒绝」；通过后余额 = `pay_cents`（含尾数）。
   - 兑换码 `KY…`：站长生成，一次性使用；`/recharge` 可以兑。
-- 计价：`chat_prices.json` 是 2026-12-24 的价目快照（输入/输出，分 / 百万 token；上游成本 ×2.00），`/api/pricing` 可读。
+- 计价：`chat_prices.json` 是 2026-12-24 的价目快照（输入/输出，分 / 百万 token；常规 17 个为上游成本 ×2.00，破甲组 4 个为 ×2.20），`/api/pricing` 可读。
   前端不再提“和无限同价”，只显示价格表和「按模型用量计费」。公式：
   `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。**聊天按实际 usage 全额结算，不再以预扣封顶**：预扣只是开聊门槛，超出部分照实补扣，余额可能变负，下一轮需充值；超出预扣的记录仍写 `data/chat_cost_overruns.log`。旧版「超出预扣由平台承担」曾导致 445 轮聊天只收回 ¥5.52、上游成本约 ¥7.66～9.00，已在 0.12.58 修正。
 - 管理员首页/充值页/我的：`#/admin`、`#/recharge`、`#/me`、`#/login`；`GET /api/me`, `/api/pricing`, `/api/orders`, `/api/ledger`；`POST /api/orders`, `/api/orders/mark-paid`, `/api/redeem`, `/api/admin/codes`, `/api/admin/order-review`。
@@ -96,6 +96,15 @@
 - **修复**：未设 `KY_MEMORY_MODEL` 时，记忆整理默认改用 `glm-5.3-flashx`（领域上游，输入/输出 ¥0.17 / ¥0.63 每百万，和 DeepSeek Flash 几乎同价）；`MEMORY_MAX_TOKENS=2400`；解析失败会用「重新只回 JSON」再试一次；`upstream_text(..., meta=...)` 可回填 finish_reason / reasoning tokens；`data/memory_failures.log` 记失败的长度/token（**不写对话正文**）。
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
+
+## 0.12.75 破甲组接入（本地待审核，未上线）
+
+- 2026-12-24 上游新增 4 个「破甲组」文本模型，单独一把 key（`KY_POJIA_KEY`，只在 env，不写代码/文档/仓库）。`GET /v1/models` 只回这 4 个，全部 `文本,破甲组`，`/api/service-status` 四个都 healthy，逐个最小请求 200（Kimi 首次 SSL EOF，重试两次正常）。
+- 目录仍从领域 `/api/pricing` 读：这 4 个模型带 `text,破甲组`，`tags` 含「文本」即会列出（旧 ZL_KEY 也能看到这 4 行的粉丝价）。`model_catalog_fallback.json` 给它们加了展示元数据：`group` 一律「破甲组」（和常规 17 个分开），排在目录最后。
+- 路由：`POJIA_CHAT_MODELS` 4 个 ID 在 `upstream_open()` 里走 `POJIA_BASE` + `POJIA_KEY`；其它模型仍走 `UPSTREAM_BASE` + `UPSTREAM_KEY`；不鸣的 qwen 不变。`/api/health` 加 `pojia_configured`。
+- 价：只这 4 个按 **上游粉丝价 ×2.20，向上取整到分**：deepseek-v4.1-flash-abliterated 462/1562、glm-5.3-abliterated 2464/8360、glm-5.3-flash-uncensored 440/1320、kimi-k3.1-pro-uncensored 4620/22880（分 / 百万 token）。其余 17 个仍是 ×2.00，未动。
+- BUILD `0.12.75-2026-12-24`；`?v=0.12.75`；SW `kliyu-v32-pojia`。
+- **状态：只在本地 dev 提交（未 push），未部署 staging 或正式。** 等价格表过目后再走发布。
 
 ## 0.12.74 模型列表置顶 + 模型弹层关闭 / 页面切换卡顿
 
@@ -859,6 +868,8 @@ python3 app.py
 | `KY_DEEPSEEK_BASE` | `https://api.deepseek.com` | 已停用（同上，代码不读） |
 | `KY_BUMING_KEY` | 无 | 不鸣AI key；配置后目录追加 `qwen3.7-plus`，只在 env |
 | `KY_BUMING_BASE` | `https://api.lk888.ai` | 不鸣AI 地址（该 key 实测用这个域名） |
+| `KY_POJIA_KEY` | 无 | 破甲组专用 key（2026-12-24 新增）；`POJIA_CHAT_MODELS` 里 4 个模型只走这把 key，只在 env |
+| `KY_POJIA_BASE` | 同 `KY_UPSTREAM_BASE` | 破甲组地址；默认和领域同一个 `https://api.zhankaiai.cn` |
 | `KY_MODEL_CATALOG_URL` | `https://api.zhankaiai.cn/api/pricing` | 玩家可选模型目录（领域，带 Bearer）；取不到用快照 |
 | `KY_PORT` | `8781` | 端口 |
 | `KY_HOST` | `127.0.0.1` | 默认只听本机 |

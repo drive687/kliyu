@@ -90,6 +90,8 @@ def check():
             add("health_ok", "/api/health ok 不是 true")
         if not health.get("upstream_configured"):
             add("health_upstream", "upstream_configured 不是 true —— key 可能没配上")
+        if "pojia_configured" in health and not health.get("pojia_configured"):
+            add("health_pojia", "pojia_configured 不是 true —— 破甲组 key 可能没配上")
         lb = local_build()
         if lb and health.get("build") != lb:
             add(
