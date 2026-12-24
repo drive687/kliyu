@@ -45,7 +45,7 @@
   - 金额 ¥1–¥5000；`pay_cents` 自动加 1–99 分尾数区分订单，不是手续费，全额到账。
   - 未标记付款 15 分钟失效；点了「我已付款」后 24 小时等站长审核。站长页面 `/admin` 可以「通过 / 拒绝」；通过后余额 = `pay_cents`（含尾数）。
   - 兑换码 `KY…`：站长生成，一次性使用；`/recharge` 可以兑。
-- 计价：`chat_prices.json` 是 2026-12-24 的价目快照（输入/输出，分 / 百万 token；常规 17 个为上游成本 ×2.00，破甲组 4 个为 ×2.20），`/api/pricing` 可读。
+- 计价：`chat_prices.json` 是 2026-12-24 的价目快照（输入/输出，分 / 百万 token；0.12.76 起非破甲 17 个 = 上游成本 ×2.20；破甲组的 GLM 5.3 Flash 无审查版、DeepSeek V4.1 Flash 破甲版 = ×2.40，GLM 5.3 破甲版、Kimi K3.1 Pro 无审查版 = ×2.20），`/api/pricing` 可读。
   前端不再提“和无限同价”，只显示价格表和「按模型用量计费」。公式：
   `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。**聊天按实际 usage 全额结算，不再以预扣封顶**：预扣只是开聊门槛，超出部分照实补扣，余额可能变负，下一轮需充值；超出预扣的记录仍写 `data/chat_cost_overruns.log`。旧版「超出预扣由平台承担」曾导致 445 轮聊天只收回 ¥5.52、上游成本约 ¥7.66～9.00，已在 0.12.58 修正。
 - 管理员首页/充值页/我的：`#/admin`、`#/recharge`、`#/me`、`#/login`；`GET /api/me`, `/api/pricing`, `/api/orders`, `/api/ledger`；`POST /api/orders`, `/api/orders/mark-paid`, `/api/redeem`, `/api/admin/codes`, `/api/admin/order-review`。
@@ -97,7 +97,14 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
-## 0.12.75 破甲组接入（本地待审核，未上线）
+## 0.12.76 定价：非破甲 ×2.20，破甲组分档 ×2.40 / ×2.20（仅 staging）
+
+- 2026-12-24 22:10 定的最终口径：**非破甲 17 个一律上游成本 ×2.20**；破甲组里**便宜的 2 个按 ×2.40**（`glm-5.3-flash-uncensored` 480 / 1440、`deepseek-v4.1-flash-abliterated` 504 / 1704），**贵的 2 个按 ×2.20**（`glm-5.3-abliterated` 2464 / 8360、`kimi-k3.1-pro-uncensored` 4620 / 22880）。分 / 百万 token，输入 / 输出，均 ceil 到分。
+- 轮数（¥10 短/长）变为：GLM 5.3 Flash 无审查 333/142、DeepSeek V4.1 Flash 破甲 333/142、GLM 5.3 破甲 71/29、Kimi K3.1 Pro 无审查 37/14。其余 17 个按 ×2.20 重算（与 0.12.75 的全 21 个 2.20x 文字表一致）。
+- BUILD `0.12.76-2026-12-24`；`?v=0.12.76`；SW `kliyu-v33-mixed-price`。
+- 本次**只上线 staging**（不 prod）。staging `/opt/kliyu-staging/app.env` 加 `KY_POJIA_KEY`（值同本机，gitignored，不落仓库/文档）。
+
+## 0.12.75 破甲组接入（历史：待审核稿，已被 0.12.76 取代）
 
 - 2026-12-24 上游新增 4 个「破甲组」文本模型，单独一把 key（`KY_POJIA_KEY`，只在 env，不写代码/文档/仓库）。`GET /v1/models` 只回这 4 个，全部 `文本,破甲组`，`/api/service-status` 四个都 healthy，逐个最小请求 200（Kimi 首次 SSL EOF，重试两次正常）。
 - 目录仍从领域 `/api/pricing` 读：这 4 个模型带 `text,破甲组`，`tags` 含「文本」即会列出（旧 ZL_KEY 也能看到这 4 行的粉丝价）。`model_catalog_fallback.json` 给它们加了展示元数据：`group` 一律「破甲组」（和常规 17 个分开），排在目录最后。

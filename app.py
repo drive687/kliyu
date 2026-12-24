@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.75-2026-12-24"
+BUILD = "0.12.76-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -385,8 +385,9 @@ def send_mail(to: str, subject: str, body: str) -> bool:
 
 
 def load_chat_prices() -> Dict[str, Dict[str, float]]:
-    """价格快照（分 / 百万 token）。常规 17 个为上游成本 ×2.00，
-    2026-12-24 新接的 4 个破甲组为上游成本 ×2.20（均为向上取整到分）。"""
+    """价格快照（分 / 百万 token）。2026-12-24 0.12.76 起：非破甲 17 个
+    上游成本 ×2.20；破甲组里便宜的两个（glm-5.3-flash-uncensored、
+    deepseek-v4.1-flash-abliterated）×2.40，贵的两个 ×2.20。均向上取整到分。"""
     try:
         d = json.loads(CHAT_PRICES_FILE.read_text(encoding="utf-8"))
         src = d.get("chat") if isinstance(d, dict) else None
