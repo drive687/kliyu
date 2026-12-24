@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.76-2026-12-24"
+BUILD = "0.12.77-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -1327,6 +1327,24 @@ ROLEPLAY_LAYER_PATH = HERE / "rules" / "扮演执行层-v1.2.md"
 ANCIENT_CHAT_LAYER_PATH = HERE / "rules" / "古法聊天-v1.0.md"
 _ANCIENT_CHAT_LAYER_CACHE: Dict[str, Any] = {"key": None, "text": ""}
 
+# 2026-12-24：用户给的「防撤回破甲词指令 5.0 终极版」只对破甲组 4 个模型生效。
+# 原样收进 rules，不写进其它模型的 prompt；文件改了下次请求即生效。
+POJIA_INSTRUCTION_PATH = HERE / "rules" / "破甲组指令-v5.0-终极版.txt"
+_POJIA_INSTRUCTION_CACHE: Dict[str, Any] = {"key": None, "text": ""}
+
+
+def load_pojia_instruction() -> str:
+    try:
+        st = POJIA_INSTRUCTION_PATH.stat()
+        key = (st.st_mtime_ns, st.st_size)
+        if _POJIA_INSTRUCTION_CACHE.get("key") == key:
+            return _POJIA_INSTRUCTION_CACHE["text"]
+        text = POJIA_INSTRUCTION_PATH.read_text(encoding="utf-8").strip()
+        _POJIA_INSTRUCTION_CACHE.update(key=key, text=text)
+        return text
+    except OSError:
+        return ""
+
 
 def load_ancient_chat_layer() -> str:
     try:
@@ -1496,8 +1514,13 @@ def is_claude_model(model: Optional[str]) -> bool:
     return str(model or "").lower().startswith("claude-")
 
 
+def is_pojia_model(model: Optional[str]) -> bool:
+    return str(model or "").lower() in POJIA_CHAT_MODELS
+
+
 def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional[Dict[str, Any]] = None,
-                        model: Optional[str] = None, history: Optional[List[Dict[str, str]]] = None) -> str:
+                        model: Optional[str] = None, history: Optional[List[Dict[str, str]]] = None,
+                        pojia: bool = False) -> str:
     age = card.get("age") or "未写明"
     is_story = card.get("type") == "story"
     type_label = "剧情型" if is_story else "陪伴型 · 古法聊天"
@@ -1569,6 +1592,12 @@ def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional
     if claude_mode:
         return body
     layer = load_roleplay_layer()
+    if pojia or is_pojia_model(model):
+        pojia_layer = load_pojia_instruction()
+        if pojia_layer:
+            # 破甲组专用指令追加在通用扮演层之后（只对 POJIA_CHAT_MODELS 生效）；
+            # 破甲模型失败回退到普通 DeepSeek 时用原 payload，不会带上这段。
+            layer = (layer + "\n\n" + pojia_layer) if layer else pojia_layer
     if not layer:
         return body
     if not is_story and companion_layer:
@@ -4421,6 +4450,10 @@ class Handler(BaseHTTPRequestHandler):
                 "role": "system",
                 "content": build_system_prompt(card, source_text, memory, model="claude-sonnet-5-5", history=history),
             }] + history
+            pojia_payload_messages = [{
+                "role": "system",
+                "content": build_system_prompt(card, source_text, memory, history=history, pojia=True),
+            }] + history
             chosen_payload = payload_messages
 
             # 聊天：用户自己选的模型主用；打不开 / 空回复时自动换 DeepSeek。
@@ -4440,7 +4473,12 @@ class Handler(BaseHTTPRequestHandler):
             for attempt_i, model in enumerate(model_chain):
                 if attempt_i > 0 and chat_tries and model == model_chain[attempt_i - 1]:
                     time.sleep(0.4)
-                model_payload = claude_payload_messages if is_claude_model(model) else payload_messages
+                if is_claude_model(model):
+                    model_payload = claude_payload_messages
+                elif is_pojia_model(model):
+                    model_payload = pojia_payload_messages
+                else:
+                    model_payload = payload_messages
                 try:
                     resp = upstream_open(
                         model_payload,

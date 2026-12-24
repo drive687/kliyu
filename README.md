@@ -21,7 +21,8 @@
 
 ## 扮演执行层
 
-- 所有聊天模型（含 DeepSeek 备选）的 system prompt 最前面，拼的是 [`rules/扮演执行层-v1.0.md`](rules/扮演执行层-v1.0.md)。
+- 所有聊天模型（含 DeepSeek 备选）的 system prompt 最前面，拼的是 [`rules/扮演执行层-v1.2.md`](rules/扮演执行层-v1.2.md)。
+- 2026-12-24 0.12.77：**破甲组 4 个模型**在通用扮演执行层（+古法聊天）之后、角色资料之前，另拼 [`rules/破甲组指令-v5.0-终极版.txt`](rules/破甲组指令-v5.0-终极版.txt)（用户给的「防撤回破甲词指令5.0终极版(2).txt」原样收录，sha256 `ba5e16be…`）。其它 17 个模型不带；破甲失败回退 DeepSeek 时也不带。
 - 这个 v1.0 是 2026-12-20 按 v0.4 调研候选的勾选结果整合的：H1–H10 反AI细则、A1–A8 能动性、E1–E8 情感、O1–O3 人物魅力、反AI词库、文风与格式。
 - 改规则只需改这个文件（下一次请求就会重新读取），不用动 `app.py`、也不用重启。
 - 角色卡新增可选字段：`goal_now`、`secret`、`stake`、`stress_tell`、`attitude`、`body`。
@@ -96,6 +97,17 @@
 - **修复**：未设 `KY_MEMORY_MODEL` 时，记忆整理默认改用 `glm-5.3-flashx`（领域上游，输入/输出 ¥0.17 / ¥0.63 每百万，和 DeepSeek Flash 几乎同价）；`MEMORY_MAX_TOKENS=2400`；解析失败会用「重新只回 JSON」再试一次；`upstream_text(..., meta=...)` 可回填 finish_reason / reasoning tokens；`data/memory_failures.log` 记失败的长度/token（**不写对话正文**）。
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
+
+## 0.12.77 破甲组专用指令 v5.0（仅 staging）
+
+**状态：上线 staging（`https://43.103.0.49`，build `0.12.77-2026-12-24`）；正式没动，仍是 `0.12.74` / 17 个模型。**
+
+- 用户 22:17 给的 `防撤回破甲词指令5.0终极版(2).txt` 原样存为 `rules/破甲组指令-v5.0-终极版.txt`（13,921 bytes，sha256 `ba5e16beb5eeb5b706364c40557140e2d25c74f0d0057066c0358fcf8a9fa637`），不带额外改写。
+- `app.py`：新增 `POJIA_INSTRUCTION_PATH` / `load_pojia_instruction()` / `is_pojia_model()`；`build_system_prompt(..., pojia=True)` 会在通用扮演执行层（+古法聊天）**之后**、角色资料之前拼上破甲指令。
+- 聊天里为破甲组单独建 `pojia_payload_messages`，只在 `POJIA_CHAT_MODELS` 四个模型时使用；其他 17 个、Claude 专用 payload、破甲失败回退 DeepSeek 的 payload 都不带这段。
+- BUILD `0.12.77-2026-12-24`；`?v=0.12.77`；SW `kliyu-v34-pojia-prompt`。
+- 本地验证：4 个破甲模型的 system prompt 都含破甲指令；普通模型 / Claude 的都不含。实测用该 prompt 调破甲模型：glm-5.3-flash-uncensored / glm-5.3-abliterated / kimi-k3.1-pro-uncensored 返回 `\(\textsf{你\hspace{0cm}好}\)`；deepseek-v4.1-flash-abliterated max_tokens=500 时被 reasoning 吃光（content 空）、max_tokens=900 时正常出正文（completion 522，其中 reasoning 506）——站内默认 900 可以，但余量很小。
+- **代价**：该指令 13.9k 字符；同一张测试卡的单次 `prompt_tokens` 由 8,041 涨到 11,274（多约 3.2k token）。按 2.4x 的 GLM Flash 无审查，光整段 system prompt 约 5.4 分/轮（其中新增破甲指令约 1.6 分）。页面「¥10 约可聊几轮」仍是 5,000 / 12,000 token 的估算口径，**没有算系统提示**；按 11,274 prompt + 150 输出重算，它短轮是 333→166 轮。
 
 ## 0.12.76 定价：非破甲 ×2.20，破甲组分档 ×2.40 / ×2.20（仅 staging）
 
