@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.85-2026-12-25"
+BUILD = "0.12.86-2026-12-25"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -3430,6 +3430,27 @@ class Handler(BaseHTTPRequestHandler):
         uid = int(u["id"])
         with _db_lock, db() as conn:
             expire_orders(conn)
+            pending = conn.execute(
+                "SELECT id, amount_cents, pay_cents, channel, status, created_at, paid_at "
+                "FROM orders WHERE user_id = ? AND status = 'pending' "
+                "ORDER BY (paid_at <> '') DESC, id DESC LIMIT 1",
+                (uid,),
+            ).fetchone()
+            if pending is not None:
+                same = int(pending["amount_cents"]) == amt and str(pending["channel"]) == channel
+                if same:
+                    return self.send_json(200, {
+                        "ok": True, "id": pending["id"], "amount_cents": pending["amount_cents"],
+                        "pay_cents": pending["pay_cents"], "channel": pending["channel"],
+                        "status": pending["status"], "created_at": pending["created_at"],
+                        "paid_at": pending["paid_at"], "reused": True,
+                    })
+                label = "微信支付" if str(pending["channel"]) == "wechat" else "支付宝"
+                if str(pending["paid_at"] or ""):
+                    raise ApiError(409, "你有一张待确认的充值订单（¥%.2f，%s）。站长确认前不用再生成新订单。"
+                                   % (float(pending["pay_cents"]) / 100.0, label))
+                raise ApiError(409, "你有一张未完成的充值订单（¥%.2f，%s）。先完成它，或等 15 分钟过期后再生成新订单。"
+                               % (float(pending["pay_cents"]) / 100.0, label))
             used = {r[0] for r in conn.execute(
                 "SELECT pay_cents FROM orders WHERE status = 'pending'"
             ).fetchall()}
@@ -3445,7 +3466,8 @@ class Handler(BaseHTTPRequestHandler):
             )
         return self.send_json(200, {
             "ok": True, "id": oid, "amount_cents": amt, "pay_cents": pay,
-            "channel": channel, "status": "pending",
+            "channel": channel, "status": "pending", "created_at": now,
+            "paid_at": "", "reused": False,
         })
 
     def api_orders_list(self) -> None:

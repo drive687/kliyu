@@ -98,6 +98,17 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.86 充值订单防重复（同用户 pending 单复用 / 拦截）
+
+- `POST /api/orders` 在 `_db_lock` 内先 `expire_orders`，再找该用户最新的 `status='pending'` 订单（优先已标记付款的）：
+  - 同金额 + 同渠道 → 返回原来的订单（`reused:true`，带 `created_at/paid_at/status`），**不再 INSERT**；
+  - 同用户已有 pending 但金额/渠道不同 → 409 提示「你有一张未完成/待确认的充值订单（¥x·渠道）…」，阻止再开新单；
+  - 只有没有任何 pending 才按旧逻辑分配尾数并 INSERT。
+- 前端 `showOrder` 识别 `paid_at`：已标记付款时提示「等站长确认」并禁用「我已付款」；`reused` 时提示「你已有一张待付款订单，已打开原订单，没有重复生成」。
+- 正常新单响应多返回 `created_at/paid_at/reused:false`。
+- 不改数据库表结构；旧的重复 pending 单仍在，需站长手动处理（没自动清理）。
+- BUILD `0.12.86-2026-12-25`；`?v=0.12.86`；SW `kliyu-v43-order-dedupe`。
+
 ## 0.12.85 意见收集箱回复功能（仅本地，未上线）
 
 - `feedback` 表加 `reply` / `reply_at`（`init_db()` 自动 ALTER 迁移旧库）；不改其它表。
