@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.67-2026-12-24"
+BUILD = "0.12.68-2026-12-24"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -2632,7 +2632,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
-    def send_static(self, filename: str) -> None:
+    def send_static(self, filename: str, immutable: bool = False) -> None:
         if "/" in filename or "\\" in filename or filename.startswith("."):
             raise ApiError(404, "没有这个文件。")
         fp = STATIC_DIR / filename
@@ -2643,7 +2643,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-cache")
+        # index.html 里的 ?v= 每次发布都会换；带版本的静态资源可以一年不回头问。
+        # 没有 v 的（sw.js 等）继续 no-cache，避免发布后拿到旧文件。
+        self.send_header("Cache-Control",
+                         "public, max-age=31536000, immutable" if immutable else "no-cache")
         self.end_headers()
         try:
             self.wfile.write(data)
@@ -2823,7 +2826,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/manifest.webmanifest":
             return self.send_static("site.webmanifest")
         if path.startswith("/static/"):
-            return self.send_static(path[len("/static/"):])
+            versioned = bool((parse_qs(urlparse(self.path).query).get("v") or [""])[0])
+            return self.send_static(path[len("/static/"):], immutable=versioned)
         if path == "/api/health":
             return self.send_json(
                 200,

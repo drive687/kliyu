@@ -97,12 +97,30 @@
     return { short: Math.floor(1000 / shortCost), long: Math.floor(1000 / longCost) };
   }
 
+  function takeBootPrefetch(path) {
+    // index.html 在解析时已经发出的 GET（见 window.__kliyuBootPrefetch）。
+    // 只用一次；登录态变了 / 放太久就不用了，回退到正常 fetch。
+    var bucket = window.__kliyuBootPrefetch;
+    if (!bucket || !Object.prototype.hasOwnProperty.call(bucket, path)) return null;
+    var item = bucket[path];
+    delete bucket[path];
+    if (!item || !item.p || Date.now() - item.at > 30000) return null;
+    return item.p;
+  }
+
   function api(path, options) {
     var opts = Object.assign({}, options || {});
     if (opts.body && !opts.headers) {
       opts.headers = { "Content-Type": "application/json" };
     }
-    return fetch(path, opts).then(function (res) {
+    var usePrefetch = (!opts.method || opts.method === "GET") && !opts.body && !opts.headers;
+    var pending = usePrefetch ? takeBootPrefetch(path) : null;
+    var request = pending ? pending.then(function (res) {
+      // 预取可能发生在登录之前（401/403），这种不能复用，重新发正常请求。
+      if (res && res.ok) return res;
+      return fetch(path, opts);
+    }) : fetch(path, opts);
+    return request.then(function (res) {
       return res.text().then(function (text) {
         var data = null;
         try { data = text ? JSON.parse(text) : null; } catch (e) { /* not json */ }
@@ -1888,6 +1906,8 @@
     state.chatCacheEpoch += 1;
     state.chatCache = {};
     state.chatPrefetching = {};
+    // 换账号 / 登录 / 退出时，首屏预取里还没用掉的响应也一并丢掉，不能跨登录态复用。
+    window.__kliyuBootPrefetch = {};
     if (state.chatWarmTimer) {
       clearTimeout(state.chatWarmTimer);
       state.chatWarmTimer = 0;
@@ -4377,7 +4397,16 @@
     });
   }
 
+  function rememberSessionHint() {
+    // index.html 的预取脚本据此决定要不要提前拉登录后的接口（避免未登录时一串 401）。
+    try {
+      if (state.user) localStorage.setItem("ky_has_session", "1");
+      else localStorage.removeItem("ky_has_session");
+    } catch (e) {}
+  }
+
   function route() {
+    rememberSessionHint();
     var parsed = parseHash(location.hash || "#/");
     var hash = parsed.path;
     rememberActiveChat();

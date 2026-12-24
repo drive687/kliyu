@@ -1,35 +1,30 @@
 /* 跨领域 PWA Service Worker
  * /api/* → 不缓存，直接走网络
- * 页面 → 网络优先，失败回退缓存的 index
+ * 页面 → 缓存优先（立即出壳），后台拉新 index；没有缓存才等网络
  * 静态资源 → 缓存优先、后台刷新；其他同源 GET 仍网络优先
+ * 0.12.68：安装时只拉当前 index 里的带版本资源，不再把无 ?v= 的 CSS/JS 重复下一次；
+ *          导航改缓存优先，打开过的用户下次不用先等跨境 TTFB。
  */
-const VERSION = "kliyu-v24-paid-only-alerts";
-const SHELL = [
-  "/",
-  "/index.html",
-  "/static/styles.css",
-  "/static/square-v3.css",
-  "/static/app.js",
-  "/static/favicon.svg",
-  "/static/icon-192.png",
-  "/static/icon-512.png",
-  "/static/apple-touch-icon.png"
-];
+const VERSION = "kliyu-v25-boot-prefetch";
+const EXTRA_SHELL = ["/manifest.webmanifest"];
 
 self.addEventListener("install", function (e) {
   e.waitUntil(
     caches.open(VERSION).then(function (c) {
-      return Promise.allSettled(SHELL.map(function (u) {
-        return c.add(new Request(u, { cache: "reload" }));
-      }));
-    }).catch(function () { return null; })
-    .then(function () {
-      // 首页里的 JS / CSS 带 ?v=，安装时也把当前版本缓存起来，
-      // 这样下次从桌面打开就能直接命中缓存。
-      return caches.open(VERSION).then(function (c) {
-        return fetch("/", { cache: "reload" }).then(function (r) { return r.text(); }).then(function (html) {
-          var urls = [];
-          var re = /(?:href|src)="(\/static\/[^"]+\?v=[^"]+)"/g;
+      // 只拉一次首页：同一份 HTML 存 / 和 /index.html 两个键；
+      // 再按 HTML 里真实的带 ?v= 地址缓存 CSS / JS / 图标，避免无 ?v= 的重复下载。
+      return fetch("/", { cache: "reload" }).then(function (r) {
+        if (!r || !r.ok) throw new Error("index fetch failed");
+        var htmlCopy = r.clone();
+        var htmlP = htmlCopy.text();
+        return Promise.all([
+          htmlP,
+          c.put("/index.html", r.clone()),
+          c.put("/", r)
+        ]).then(function (out) {
+          var html = out[0];
+          var urls = EXTRA_SHELL.slice();
+          var re = /(?:href|src)="(\/static\/[^"]+)"/g;
           var m;
           while ((m = re.exec(html))) {
             if (urls.indexOf(m[1]) === -1) urls.push(m[1]);
@@ -37,9 +32,10 @@ self.addEventListener("install", function (e) {
           return Promise.allSettled(urls.map(function (u) {
             return c.add(new Request(u, { cache: "reload" }));
           }));
-        }).catch(function () {});
+        });
       });
-    }).then(function () { return self.skipWaiting(); })
+    }).catch(function () { return null; })
+    .then(function () { return self.skipWaiting(); })
   );
 });
 
@@ -60,12 +56,22 @@ self.addEventListener("fetch", function (e) {
   if (url.pathname.startsWith("/api/")) return;
 
   if (req.mode === "navigate" || (req.headers.get("accept") || "").includes("text/html")) {
+    // 先把缓存的应用壳交出去（毫秒级），网络在后台更新。没有缓存才等网络。
+    var fresh = fetch(req).then(function (r) {
+      if (!r || !r.ok) return r;
+      return caches.open(VERSION).then(function (c) {
+        return c.put("/index.html", r.clone());
+      }).catch(function () {}).then(function () { return r; });
+    });
     e.respondWith(
-      fetch(req).then(function (r) {
-        if (r && r.ok) caches.open(VERSION).then(function (c) { c.put("/index.html", r.clone()); });
-        return r;
-      }).catch(function () {
-        return caches.match("/index.html");
+      caches.match("/index.html").then(function (cached) {
+        if (cached) {
+          e.waitUntil(fresh.then(function () {}, function () {}));
+          return cached;
+        }
+        return fresh.catch(function () {
+          return caches.match("/index.html").then(function (c) { return c || Response.error(); });
+        });
       })
     );
     return;
@@ -76,7 +82,9 @@ self.addEventListener("fetch", function (e) {
     // 同时在后台更新，避免每次从桌面打开都重新下载 165KB JS 和 251KB 二维码。
     var network = fetch(req).then(function (r) {
       if (r && r.ok && r.type === "basic") {
-        caches.open(VERSION).then(function (c) { c.put(req, r.clone()); });
+        return caches.open(VERSION).then(function (c) {
+          return c.put(req, r.clone());
+        }).catch(function () {}).then(function () { return r; });
       }
       return r;
     });
