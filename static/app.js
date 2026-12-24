@@ -3759,8 +3759,14 @@
           ? "请用微信扫码，按上面的金额付款并备注订单号；微信赞赏不用于商业用途。付完点「我已付款」。"
           : "请按这个金额精确付款。尾数用来区分订单，不是手续费，会全额到账。";
         $("#rc-pay-id").textContent = "订单号 " + o.id;
-        $("#rc-msg").textContent = "15 分钟内完成付款，然后点「我已付款」。";
-        $("#rc-paid").disabled = false;
+        if (o.paid_at) {
+          $("#rc-msg").textContent = "这张订单已标记付款，等站长确认。";
+          $("#rc-paid").disabled = true;
+        } else {
+          $("#rc-msg").textContent = (o.reused ? "还是刚才那张订单，没有重复生成。" : "") +
+            "15 分钟内完成付款，然后点「我已付款」。";
+          $("#rc-paid").disabled = false;
+        }
         box.scrollIntoView({ behavior: "smooth", block: "center" });
       }
 
@@ -3795,6 +3801,9 @@
           body: JSON.stringify({ amount_cents: amount, channel: channel })
         }).then(function (o) {
           showOrder(o);
+          if (o.reused) {
+            showToast(o.paid_at ? "这张订单已经标记付款，等站长确认，不用再生成。" : "你已有一张待付款订单，已打开原订单，没有重复生成。", 4600);
+          }
           refreshOrders();
         }).catch(function (err) {
           showToast(err.message || "下单失败，再试一次。", 4600);

@@ -97,6 +97,14 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.86 充值订单防重复（正式，不含破甲组）
+
+- 根因见 `跨领域-充值订单重复排查-2026-12-25.md`：玩家短时间内重复点「生成付款订单」，前端按钮 disable 只在请求期间；服务端每 POST 必 INSERT，因此重复点会多张。不是服务端自动重复下单（57 张订单对应 57 个分开的 POST，无同秒重复）。
+- `POST /api/orders` 在 `_db_lock` 内先 `expire_orders`，再查该用户最新 `pending` 单（优先已标记付款的）：同金额+同渠道 → 返回原订单 `reused:true` 不 INSERT；同用户已有 pending 但金额/渠道不同 → 409 提示；没有 pending 才按旧逻辑插入。
+- 前端：`showOrder` 识别 `paid_at`（提示等确认、禁用「我已付款」）；`reused` 时提示已打开原订单、未重复生成。
+- 本次从 main 0.12.84 起做的订单修复，**不含 staging 的 0.12.85 意见收集箱回复功能**，不含破甲组。旧重复 pending 单没自动清理。
+- BUILD `0.12.86-2026-12-25`；`?v=0.12.86`；SW `kliyu-v43-order-dedupe`。
+
 ## 0.12.84 站长后台「充值订单」默认收起
 
 - `#/admin` 的「充值订单」改成 `<details id="admin-orders-section">`，默认收起；summary 直接显示 `充值订单 · N 条 · 待处理 M 条`。
