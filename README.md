@@ -81,6 +81,11 @@
 - 保留原来的两步（先提取、再补空字段），不改角色卡规则、不改聊天模型和上游。
 - 实测（同一段 285 字沈确人设）：旧整理 56.85 秒；新整理 3.49 秒 + 创意 1.70 秒，总计 5.19 秒。另一个样本 8.93 秒。旧 Claude 的 usage 还异常显示 58,377 prompt_tokens。
 
+## 0.12.64 领域目录的展示元数据快照补齐
+
+- 0.12.63 改成直接读领域 `/api/pricing` 后，部分模型简介会回退到旧的长描述（甚至带旧上游单价）。把上一份无限 catalog 里纯展示用的 `name / group / note / badge` **冻结进本地 `model_catalog_fallback.json`**（16 条，不含价格、不发起请求），页面展示与改版前一致；运行时模型清单仍直接来自领域，不走无限。
+- BUILD 0.12.64 / ?v=0.12.64；SW `kliyu-v21-domain-catalog-meta`。
+
 ## 0.12.63 模型目录直连领域；修正 Gemini 4 Argon 新成本
 
 - `get_chat_models()` 不再请求无限 `https://mywuxian.com/api/models`。默认直接取 **领域 `https://api.zhankaiai.cn/api/pricing`**（带站内 `ZL_KEY` 的 Bearer），筛选 `tags` 含「文本」且 `chat_prices.json` 已配置售价的模型；展示名/分组/简介用本地 `model_catalog_fallback.json`，新模型回退 id/描述。仍兼容旧的无限 catalog 响应结构；失败/超时走 5 分钟缓存和快照。`KY_MODEL_CATALOG_URL` 默认值同步变为领域地址。

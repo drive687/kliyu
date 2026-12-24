@@ -70,6 +70,34 @@
     "badge": ""
   },
   {
+    "id": "kimi-k3.1-pro",
+    "name": "Kimi K3.1 Pro",
+    "group": "Kimi",
+    "note": "月之暗面旗舰 · 1M 上下文 · 图文输入",
+    "badge": ""
+  },
+  {
+    "id": "glm-5.3-flashx",
+    "name": "GLM 5.3 FlashX",
+    "group": "GLM",
+    "note": "极速多模态 · 1M 上下文 · 文本",
+    "badge": ""
+  },
+  {
+    "id": "glm-5.3",
+    "name": "GLM 5.3",
+    "group": "GLM",
+    "note": "智谱旗舰 · 1M 上下文 · 文本",
+    "badge": ""
+  },
+  {
+    "id": "gemini-4-argon",
+    "name": "Gemini 4 Argon",
+    "group": "Gemini",
+    "note": "Gemini 4 文本模型 · 按 token 计费",
+    "badge": ""
+  },
+  {
     "id": "deepseek-flash",
     "name": "DeepSeek Flash",
     "group": "通用对话",
@@ -81,34 +109,6 @@
     "name": "DeepSeek V4 Pro",
     "group": "深度推理",
     "note": "复杂推理、长文分析，单价更高",
-    "badge": ""
-  },
-  {
-    "id": "kimi-k3.1-pro",
-    "name": "Kimi K3.1 Pro",
-    "group": "Kimi",
-    "note": "Kimi K3.1 Pro：月之暗面旗舰文本模型，1M上下文，图文输入。按 token 计费：输入 ¥1.25/百万、输",
-    "badge": ""
-  },
-  {
-    "id": "glm-5.3-flashx",
-    "name": "GLM 5.3 FlashX",
-    "group": "GLM",
-    "note": "GLM 5.3 FlashX：智谱最新极速多模态文本模型，1M上下文。按 token 计费：输入 ¥0.17/百万、输出",
-    "badge": ""
-  },
-  {
-    "id": "glm-5.3",
-    "name": "GLM 5.3",
-    "group": "GLM",
-    "note": "GLM 5.3：智谱旗舰文本模型，1M上下文。按 token 计费：输入 ¥0.32/百万、输出 ¥1.00/百万，缓存",
-    "badge": ""
-  },
-  {
-    "id": "gemini-4-argon",
-    "name": "Gemini 4 Argon",
-    "group": "Gemini",
-    "note": "Gemini 4 文本模型 · 按 token 计费",
     "badge": ""
   }
 ]
