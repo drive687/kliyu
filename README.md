@@ -99,6 +99,15 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.90 整理人设：长原文收尾约束 + 重试带原回复 + 失败元数据（仅 staging 复测）
+
+- 玩家 feedback #5（user 565）：「上游一直失败，想新建角色卡一直整理不了」。查因：12:57:53–13:04:03 连续 6 次 `POST /api/personas/parse` 502；免费整理在 12:54:56 已成功用掉，不是免单/余额问题；6 次 502 未净扣款。
+- 主因：原文很长且是聊天记录体（该玩家 376,813 字 / 约 32 万 token）时，`deepseek-flash` 跟着原文续写剧情、不输出 JSON；原 prompt 只在最前面的 system 里说「只输出 JSON」。实测同模型同原文旧 prompt 3 次线上请求都失败，返回的是续写对话；在原文末尾加 `PARSE_TAIL_INSTRUCTION`（「【资料到此结束】…只输出角色卡严格合法 JSON…不要续写剧情」）后 3/3 合法 JSON（16–18 秒）。
+- 另有 `deepseek-flash` reasoning token 吃 `max_tokens` 的旧机制：`PARSE_MAX_TOKENS` 2600 → 4096；重试把上次错误回复（≤4000 字）作为 assistant 消息带回并补「不要再续写资料里的剧情」。
+- 可观测：`parse_failures.log` 的 `attempts` 新增 `finish_reason / completion_tokens / reasoning_tokens / reasoning_chars`；`api_parse` 的 502 分支新增 `user_id / stage / free_parse / error` 一行（原来只记「不是合法 JSON」，HTTP 错误/超时时没日志）。
+- `_test/test_01290_parse_prompt_anchor.py` 9 项 PASS；`_test/test_01289_free_parse.py` 复跑 PASS。未改数据库结构、免单规则、价格、聊天。
+- BUILD `0.12.90-2026-12-25`；`?v=0.12.90`；SW `kliyu-v47-parse-tail`。**本轮只上 staging 复测，prod 未动。**
+
 ## 0.12.89 限时整理人设免单 + 顶部更新公告 + 新用户赠送 ¥0.20
 
 - 0.12.89 限时活动：每个用户一次完整「让 AI 帮我整理」免单（`api_parse` 的整理 + 自动创意补全一起免）。`users` 加 `parse_free_used INTEGER NOT NULL DEFAULT 0`（旧库 `init_db()` 自动 ALTER，新老用户默认都能用一次）。首次整理先原子占名额（UPDATE 0→1），整理失败恢复；免单不扣余额，也不写 parse/creative 扣费，只写一条 `ledger(kind=parse_free, amount_cents=0, ref=free-parse-20261225)`。API 返回 `free_parse:true / charged_cents:0 / saved_cents:... / free_parse_available:false`；`/api/me` 的 `user.free_parse_available` 暴露是否还有资格。`KY_FREE_PARSE_ENABLED=0` 可关活动。

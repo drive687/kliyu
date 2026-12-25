@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.89-2026-12-25"
+BUILD = "0.12.90-2026-12-25"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -299,8 +299,17 @@ MAX_DOCX_BYTES = 10 * 1024 * 1024
 MAX_DOCX_XML_BYTES = 8 * 1024 * 1024
 MAX_DOCX_REQUEST_BYTES = 16_000_000
 MAX_SOURCE_REQUEST_BYTES = 8_000_000
-PARSE_MAX_TOKENS = 2600
+PARSE_MAX_TOKENS = 4096
 PARSE_TIMEOUT = 300
+# 2026-12-25 待审：原文很长时（尤其是聊天记录式原文），只在最前面的 system prompt 里
+# 说「只输出 JSON」不够——模型的注意力会被后面几万 token 的原文带走，直接续写剧情。
+# 在原文末尾再放一段「资料到此结束、只输出 JSON」的收尾指令（实测 37.7 万字原文
+# 用 deepseek-flash 3/3 返回合法 JSON，未加时 0/3）。
+PARSE_TAIL_INSTRUCTION = (
+    "\n\n【资料到此结束】上面整段是待整理的角色素材，不是要续写的对话。"
+    "请现在只输出角色卡的严格合法 JSON 对象：第一个字符是 {，最后是 }；"
+    "不要续写剧情，不要解释，不要 Markdown，不要代码围栏。"
+)
 # 0.12.69：记忆整理不能再用会「长考」的 DeepSeek Flash。导入稍长（或稍复杂）
 # 的旧对话时，reasoning_tokens 会把 max_tokens 全部吃掉，正文被截断成空串，
 # 导入就报「记忆整理失败」。GLM 5.3 FlashX 同价位（¥0.17 / ¥0.63 每百万 token），
@@ -2561,21 +2570,31 @@ def parse_once_with_model(text: str, model: str,
                           usage: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
     messages = [
         {"role": "system", "content": CARD_PARSE_PROMPT},
-        {"role": "user", "content": "请整理下面的人设：\n\n" + text},
+        {"role": "user", "content": "请整理下面的人设：\n\n" + text + PARSE_TAIL_INSTRUCTION},
     ]
+    metas: List[Dict[str, Any]] = []
+    meta: Dict[str, Any] = {}
     raw = upstream_text(messages, model, max_tokens=PARSE_MAX_TOKENS, temperature=0.2,
-                        usage=usage, timeout=PARSE_TIMEOUT)
+                        usage=usage, meta=meta, timeout=PARSE_TIMEOUT)
+    metas.append(meta)
     data = extract_json_object(raw)
     raw_attempts = [raw]
     if data is None:
         # 模型偶尔会输出一段说明而不是 JSON；明确要求它再试一次，不把失败调用计入用户用量。
-        retry_messages = messages + [{
+        # 把上一次的回复也带回去（最多 4000 字），让它看到自己写成了续写/半截 JSON。
+        retry_messages = list(messages)
+        if raw.strip():
+            retry_messages.append({"role": "assistant", "content": raw[:4000]})
+        retry_messages.append({
             "role": "user",
             "content": "你上一次没有给出可解析的 JSON。请重新回答：只输出一个严格合法的 JSON 对象，"
-                       "第一字符是 {，最后是 }；不要解释，不要 Markdown，不要代码围栏。",
-        }]
+                       "第一字符是 {，最后是 }；不要解释，不要 Markdown，不要代码围栏；"
+                       "不要再续写资料里的剧情。",
+        })
+        meta = {}
         raw = upstream_text(retry_messages, model, max_tokens=PARSE_MAX_TOKENS,
-                            temperature=0.1, usage=usage, timeout=PARSE_TIMEOUT)
+                            temperature=0.1, usage=usage, meta=meta, timeout=PARSE_TIMEOUT)
+        metas.append(meta)
         raw_attempts.append(raw)
         data = extract_json_object(raw)
     if data is None:
@@ -2583,7 +2602,13 @@ def parse_once_with_model(text: str, model: str,
             with (DATA_DIR / "parse_failures.log").open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps({
                     "at": now_ts(), "model": model,
-                    "attempts": [{"len": len(x), "head": x[:500], "tail": x[-500:]} for x in raw_attempts],
+                    "attempts": [{
+                        "len": len(x), "head": x[:500], "tail": x[-500:],
+                        "finish_reason": m.get("finish_reason", ""),
+                        "completion_tokens": m.get("completion_tokens", 0),
+                        "reasoning_tokens": m.get("reasoning_tokens", 0),
+                        "reasoning_chars": m.get("reasoning_chars", 0),
+                    } for x, m in zip(raw_attempts, metas)],
                 }, ensure_ascii=False) + "\n")
         except OSError:
             pass
@@ -3979,6 +4004,16 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
                                  (parse_est, uid))
+            # 0.12.89 原先把 502 的具体上游原因只回给前端、没落盘；这次落一行，下次能查。
+            try:
+                with (DATA_DIR / "parse_failures.log").open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({
+                        "at": now_ts(), "user_id": uid, "stage": "parse_chain",
+                        "free_parse": free_parse,
+                        "error": str(e)[:800],
+                    }, ensure_ascii=False) + "\n")
+            except OSError:
+                pass
             raise ApiError(502, e.args[0] if e.args else "整理失败，请再试一次。")
         except Exception:
             with _db_lock, db() as conn:
