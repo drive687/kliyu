@@ -178,6 +178,31 @@ body.sq-shell-mode {
   letter-spacing: 0;
 }
 
+.notice-new-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #e23d2c;
+  box-shadow: 0 0 0 2px rgba(226, 61, 44, 0.16);
+  vertical-align: 1px;
+}
+
+.notice-read-btn {
+  display: inline;
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  line-height: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
 .site-notice p {
   color: var(--ink-2);
   font-size: 12px;
@@ -954,7 +979,8 @@ body.sq-shell-mode {
 .sq-notices summary {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 7px;
   color: var(--ink-3);
   font-size: 10px;
   line-height: 1.6;
@@ -969,6 +995,7 @@ body.sq-shell-mode {
 
 .sq-notices summary::after {
   content: "＋";
+  margin-left: auto;
   color: var(--ink-3);
   font-size: 12px;
   letter-spacing: 0;
