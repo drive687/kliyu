@@ -281,6 +281,10 @@ body.sq-shell-mode {
   color: var(--accent-2);
 }
 
+.price-change {
+  border-radius: 2px;
+}
+
 .auth-main {
   max-width: 580px;
   padding-top: 24px;

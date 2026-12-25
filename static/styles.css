@@ -2000,6 +2000,54 @@ button.notice-link {
   line-height: 1.4;
 }
 
+.price-change {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.price-change.up {
+  background: #f4ddd3;
+  color: #8e3a27;
+}
+
+.price-change.down {
+  background: #dce8d8;
+  color: #2f5b43;
+}
+
+.price-change.mixed {
+  background: #ede1c8;
+  color: #6c541f;
+}
+
+.model-row-pricechange,
+.price-change-detail,
+.price-change-legend {
+  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+
+.model-row-pricechange {
+  display: block;
+}
+
+.price-change-legend {
+  margin: 12px 0 2px;
+}
+
+.price-change-detail {
+  flex-basis: 100%;
+  text-align: right;
+}
+
 .model-current {
   margin-left: auto;
   color: var(--accent);

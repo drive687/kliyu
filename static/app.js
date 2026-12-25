@@ -107,6 +107,22 @@
     return { short: Math.floor(1000 / shortCost), long: Math.floor(1000 / longCost) };
   }
 
+  function priceChangeText(change) {
+    var from = (change && change.from) || {};
+    var to = (change && change.to) || {};
+    return "较 " + ((change && change.since) || "上次") + "：输入 " +
+      money(from.in) + " → " + money(to.in) + " / 输出 " +
+      money(from.out) + " → " + money(to.out) + "（每百万 token）";
+  }
+
+  function priceChangeTagHTML(change) {
+    if (!change) return "";
+    var dir = change.direction === "down" ? "down" : (change.direction === "mixed" ? "mixed" : "up");
+    var label = dir === "down" ? "降价" : (dir === "mixed" ? "有涨有降" : "涨价");
+    return '<span class="price-change ' + dir + '" title="' + esc(priceChangeText(change)) + '">' +
+      label + "</span>";
+  }
+
   function takeBootPrefetch(path) {
     // index.html 在解析时已经发出的 GET（见 window.__kliyuBootPrefetch）。
     // 只用一次；登录态变了 / 放太久就不用了，回退到正常 fetch。
@@ -2566,11 +2582,15 @@
         '<span class="model-row-top"><strong>' + esc(m.name) + "</strong>" +
           (m.group ? '<span class="tag">' + esc(m.group) + "</span>" : "") +
           (m.badge && m.badge !== m.group ? '<span class="model-badge">' + esc(m.badge) + "</span>" : "") +
+          (m.price_change ? priceChangeTagHTML(m.price_change) : "") +
           (active ? '<span class="model-current">使用中</span>' : "") +
         "</span>" +
         (m.note ? '<span class="model-row-note">' + esc(m.note) + "</span>" : "") +
         (typeof m.turns_short === "number"
           ? '<span class="model-row-turns">¥10 ≈ 短 ' + esc(m.turns_short) + " 轮 / 长 " + esc(m.turns_long) + " 轮</span>"
+          : "") +
+        (m.price_change
+          ? '<span class="model-row-pricechange">' + esc(priceChangeText(m.price_change)) + "</span>"
           : "") +
       "</button>";
     }).join("");
@@ -3935,13 +3955,26 @@
     var chat = (pr && pr.chat) || {};
     var ids = Object.keys(chat);
     if (!ids.length) return '<p class="muted">价格表还没载入。</p>';
-    return '<div class="price-list">' + ids.map(function (id) {
+    var changes = (pr && pr.price_changes) || {};
+    var since = "";
+    ids.forEach(function (id) {
+      if (!since && changes[id] && changes[id].since) since = changes[id].since;
+    });
+    var legend = since
+      ? '<p class="price-change-legend">标了「涨价」「降价」的模型，是相对 ' + esc(since) +
+        ' 上一次价目的变动（一涨一降写「有涨有降」）；下面列出旧价 → 新价，单位每百万 token。</p>'
+      : "";
+    return legend + '<div class="price-list">' + ids.map(function (id) {
       var p = chat[id] || {};
       var hint = roundHintsForPrice(p);
+      var change = changes[id];
       return '<div class="price-row"><span>' + esc(modelDisplayName(id)) +
+        (change ? " " + priceChangeTagHTML(change) : "") +
         "</span><span>输入 " + esc(money(p.in)) + " / 输出 " + esc(money(p.out)) +
         " · 每百万 token</span>" +
-        '<span class="price-turns">¥10 ≈ 短 ' + esc(hint.short) + " 轮 / 长 " + esc(hint.long) + " 轮</span></div>";
+        '<span class="price-turns">¥10 ≈ 短 ' + esc(hint.short) + " 轮 / 长 " + esc(hint.long) + " 轮</span>" +
+        (change ? '<span class="price-change-detail">' + esc(priceChangeText(change)) + "</span>" : "") +
+        "</div>";
     }).join("") + "</div>" +
       '<p class="muted small">计价 = 输入 token × 输入价 + 输出 token × 输出价，按百万 token 折算；每次调用最低 1 分。</p>' +
       '<p class="muted small">聊天里 TA 发图（GPT Image 2.5）：自动按 1K ' + money(IMAGE_PRICES["1K"]) + " /张生成并直接扣费，失败退回。</p>" +

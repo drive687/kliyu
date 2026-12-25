@@ -66,7 +66,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.100-2026-12-26"
+BUILD = "0.12.101-2026-12-26"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -275,7 +275,7 @@ def get_chat_models(force: bool = False) -> Dict[str, Any]:
                 allowed = set(kinds) if isinstance(kinds, list) and kinds else None
                 raw_items = catalog.get("chat") if isinstance(catalog, dict) else None
                 items = _clean_model_items(raw_items, allowed)
-            items = _attach_round_estimates(_with_extra_chat_models(items))
+            items = _attach_price_changes(_attach_round_estimates(_with_extra_chat_models(items)))
             if items:
                 cached.update({"at": now, "items": items, "source": "live"})
                 return {"items": items, "default": CHAT_MODEL, "source": "live"}
@@ -285,7 +285,9 @@ def get_chat_models(force: bool = False) -> Dict[str, Any]:
             # 领域暂时连不上：继续用上一份，不反复等超时
             cached["at"] = now
             return {"items": cached["items"], "default": CHAT_MODEL, "source": "cache"}
-        items = _attach_round_estimates(_with_extra_chat_models(_fallback_chat_models()))
+        items = _attach_price_changes(
+            _attach_round_estimates(_with_extra_chat_models(_fallback_chat_models()))
+        )
         cached.update({"at": now, "items": items, "source": "fallback"})
         return {"items": items, "default": CHAT_MODEL, "source": "fallback"}
 
@@ -337,6 +339,9 @@ COOKIE_NAME = "ky_session"
 SESSION_DAYS = 30
 COOKIE_SECURE = os.environ.get("KY_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes")
 CHAT_PRICES_FILE = HERE / "chat_prices.json"
+# 0.12.101 起：上一轮价目（改价之前的 chat_prices.json），
+# 用来给界面算「涨价 / 降价」标签；chat_prices.json 的 chat 是现价。
+CHAT_PRICES_BASELINE_FILE = HERE / "chat_prices_baseline.json"
 ORDER_TTL_MIN = 15
 SITE_URL = os.environ.get("KY_SITE_URL") or "https://kliyu.cn"
 SMTP_HOST = os.environ.get("KY_SMTP_HOST") or os.environ.get("SMTP_HOST", "")
@@ -417,6 +422,53 @@ def load_chat_prices() -> Dict[str, Dict[str, float]]:
         return {}
 
 
+def load_chat_prices_baseline() -> Dict[str, Dict[str, float]]:
+    """上一轮调价时的价目（chat_prices_baseline.json 的 chat），缺文件就空。"""
+    try:
+        d = json.loads(CHAT_PRICES_BASELINE_FILE.read_text(encoding="utf-8"))
+        src = d.get("chat") if isinstance(d, dict) else None
+        return {str(k): {"in": float(v.get("in", 0)), "out": float(v.get("out", 0))}
+                for k, v in (src or {}).items() if isinstance(v, dict)}
+    except Exception:
+        return {}
+
+
+def chat_price_changes() -> Dict[str, Dict[str, Any]]:
+    """现价对比上一轮价目，给出「涨价 / 降价」标签（模型选择弹层 + 价格表）。
+
+    direction：up=涨价、down=降价、mixed=一涨一降；价格没变 / 新上架的模型不出现在这里。
+    """
+    cur = load_chat_prices()
+    old = load_chat_prices_baseline()
+    try:
+        d = json.loads(CHAT_PRICES_BASELINE_FILE.read_text(encoding="utf-8"))
+        since = clean_text(d.get("date"), 20) if isinstance(d, dict) else ""
+    except Exception:
+        since = ""
+    out: Dict[str, Dict[str, Any]] = {}
+    for mid, now_p in cur.items():
+        before = old.get(mid)
+        if not before:
+            continue
+        old_in, old_out = float(before["in"]), float(before["out"])
+        new_in, new_out = float(now_p["in"]), float(now_p["out"])
+        if new_in == old_in and new_out == old_out:
+            continue
+        if new_in >= old_in and new_out >= old_out:
+            direction = "up"
+        elif new_in <= old_in and new_out <= old_out:
+            direction = "down"
+        else:
+            direction = "mixed"
+        out[mid] = {
+            "direction": direction,
+            "from": {"in": old_in, "out": old_out},
+            "to": {"in": new_in, "out": new_out},
+            "since": since,
+        }
+    return out
+
+
 def chat_price_for(model: str) -> Tuple[float, float]:
     p = load_chat_prices().get(model) or {}
     try:
@@ -443,6 +495,16 @@ def _attach_round_estimates(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]
         long_cents = token_cost_cents(mid, 12000, 500)
         item["turns_short"] = 1000 // max(1, short_cents)
         item["turns_long"] = 1000 // max(1, long_cents)
+    return items
+
+
+def _attach_price_changes(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """给可选模型附上 price_change（涨价/降价标签），没有调价就不带。"""
+    changes = chat_price_changes()
+    for item in items:
+        ch = changes.get(str(item.get("id") or ""))
+        if ch:
+            item["price_change"] = ch
     return items
 
 
@@ -3194,9 +3256,14 @@ class Handler(BaseHTTPRequestHandler):
             shown_prices = {
                 k: v for k, v in load_chat_prices().items() if k not in DISABLED_CHAT_MODELS
             }
+            price_changes = {
+                k: v for k, v in chat_price_changes().items()
+                if k in shown_prices
+            }
             return self.send_json(200, {
                 "unit": "百万 token", "currency": "CNY",
                 "chat": shown_prices,
+                "price_changes": price_changes,
                 "note": "按模型用量计费。每次调用最低 1 分。",
             })
         if path == "/api/qr":
