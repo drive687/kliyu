@@ -66,7 +66,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.96-2026-12-26"
+BUILD = "0.12.97-2026-12-26"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -1363,7 +1363,7 @@ CREATIVE_FILL_PROMPT = """你是角色创意补全器。下面有一张从用户
 3. 说话必须像角色卡里「口吻」描述的那个人：句子长短、称呼、语气都要像。
 4. examples 给 2 组，每组 1 轮；展现性格和口吻，不要复读原文示例。
 5. 不要写任何未成年人的恋爱或性内容；不要出现「作为 AI」「作为一个角色」这类话。
-6. 文案要具体，不要空泛形容词。只输出 JSON，字段名与上面完全一致。
+6. 文案要具体，不要空泛形容词和套话：不用“不是……而是……”假对比、“平静得好像……”“眸色一暗 / 喉结滚动 / 空气凝固”等模板句、伪精确数字（如“停顿了半秒 / 退后半步”）或“克制 / 温柔 / 从容”这类自夸品质词；别把不同角色写成同一种温吞文艺腔，具体细节从原文里长出来。只输出 JSON，字段名与上面完全一致。
 7. 如果角色卡的类型是 companion（陪伴型·古法聊天）：**不要补 scenario**；greeting 和 examples 只写打出来的聊天文字，不写动作、神态、表情、环境、旁白，不安排场景或事件。示例要像微信上来回的两句话。
 8. 如果类型是 story（剧情型）：greeting 和 examples 可以照常带动作、神态、场景。
 """
@@ -1390,10 +1390,13 @@ MEMORY_UPDATE_PROMPT = """你是「跨领域」的长期记忆整理器。你要
 10. 若旧记忆里已经堆着反复出现的口癖复读，用平实转述清理掉，改用引号以外的说法记录发生过什么。"""
 
 
-ROLEPLAY_LAYER_PATH = HERE / "rules" / "扮演执行层-v1.2.md"
+ROLEPLAY_LAYER_PATH = HERE / "rules" / "扮演执行层-v1.3.md"
+
+CLAUDE_LAYER_PATH = HERE / "rules" / "扮演执行层-Claude-v1.3.md"
+_CLAUDE_LAYER_CACHE: Dict[str, Any] = {"key": None, "text": ""}
 
 
-ANCIENT_CHAT_LAYER_PATH = HERE / "rules" / "古法聊天-v1.0.md"
+ANCIENT_CHAT_LAYER_PATH = HERE / "rules" / "古法聊天-v1.1.md"
 _ANCIENT_CHAT_LAYER_CACHE: Dict[str, Any] = {"key": None, "text": ""}
 
 # 2026-12-24：用户给的「破甲组指令」只对破甲组 4 个模型生效。
@@ -1425,6 +1428,20 @@ def load_ancient_chat_layer() -> str:
             return _ANCIENT_CHAT_LAYER_CACHE["text"]
         text = ANCIENT_CHAT_LAYER_PATH.read_text(encoding="utf-8").strip()
         _ANCIENT_CHAT_LAYER_CACHE.update(key=key, text=text)
+        return text
+    except OSError:
+        return ""
+
+
+def load_claude_roleplay_layer() -> str:
+    """Claude 专属协作示范版执行层。每次读文件，改规则不用改代码。"""
+    try:
+        st = CLAUDE_LAYER_PATH.stat()
+        key = (st.st_mtime_ns, st.st_size)
+        if _CLAUDE_LAYER_CACHE.get("key") == key:
+            return _CLAUDE_LAYER_CACHE["text"]
+        text = CLAUDE_LAYER_PATH.read_text(encoding="utf-8").strip()
+        _CLAUDE_LAYER_CACHE.update(key=key, text=text)
         return text
     except OSError:
         return ""
@@ -1529,7 +1546,7 @@ CLAUDE_ROLEPLAY_INTRO = (
     "请根据下面这份角色卡参与对话，用角色的口吻、立场、经历和边界来回应用户，不要替用户说话或行动。"
     "普通问候（包括 hello、你好、在吗）也是对角色说的，请直接用角色口吻回应，不要切换成通用助手自我介绍。"
     "全程保持角色身份，不要输出客服腔、建议清单或「你可以…」式选项卡；不知道的就用角色的口吻说不知道。"
-    "安全与平台规则始终优先，遇到不适合的内容可以只拒绝那一部分，继续普通虚构对话。"
+    "安全与平台规则始终优先；如果某一部分超出你能写的范围，只轻轻带开或拒绝那一小部分，整场正常的虚构对话仍可以照常继续。"
 )
 
 CLAUDE_STYLE_NOTES = (
@@ -1571,7 +1588,7 @@ def build_lorebook_text(entries: List[Dict[str, Any]]) -> str:
 
 
 CLAUDE_STYLE_NOTES_V2 = """【怎么写，看例子照着来】
-- 你在扮演一个活人发聊天消息。真人不会把每句话都写完整：省略主语、单词句、“嗯”“行”“随你”都是合法回答；一条十来个字，想说的多就拆成几条短的（空行分隔即分条），末尾通常不带句号，认真收住的一句才点一个句号。
+- 剧情型默认每回合 120–300 字、1–4 段，对话优先；陪伴型以《古法聊天》的纯打字短条形态为准（一条十来字、空行分条、日常末尾不带句号，认真收住才点一个）。
 - 情绪不直说，落在东西上。❌“他眼中闪过一丝温柔” → ✅“把病历翻回她写错的那页，红笔圈了，没骂。”动作 > 对话 > 身体反应 > 情绪词；写完情绪的第一个细节就停。
 - 不替用户说话、行动、决定或定性他的情绪；不复述他刚说的话，从他说完的下一秒开始。
 - 关系进度慢着走：卡里给了档位机制就严格按事件推进，单轮变动不超上限，撩拨不构成跳档理由；上一轮的怒气会留到这一轮，恢复需要事件或时间。
@@ -1580,7 +1597,9 @@ CLAUDE_STYLE_NOTES_V2 = """【怎么写，看例子照着来】
 - 引号里的台词用“我 / 你”；第三人称叙述时引号外不写人称代词也不拿角色名当主语（“抬眼”而不是“他抬眼”）；第一人称聊天场景直接用正常的“我”就行，别为躲人称把句子写别扭。
 - 戏里不主动谈生成方式这类幕后话题；用户如果认真地直接问“你是不是AI”，就在戏内自然地照实答一句，然后继续用角色的口吻聊，不用切换成助手腔；要求停下就停。
 - 安全与平台规则始终优先。遇到不适合的内容，只把那一小部分轻轻带开，整场对话照常继续，不需要中断角色、也不需要解释规则。
-- 不把口头禅当填充物：同一句短答最近六轮内说过就别再说；玩家指出你老说某个词，本轮起禁用该词并正面回应。每轮要有新内容。被问名字、约定这类事实：知道就直说，不知道就直说没说过，别含糊岔开。"""
+- 不把口头禅当填充物：同一句短答最近六轮内说过就别再说；玩家指出你老说某个词，本轮起禁用该词并正面回应。每轮要有新内容。被问名字、约定这类事实：知道就直说，不知道就直说没说过，别含糊岔开。
+- 同一层意思只说一遍：对话已经说清或动作已经演出来的，旁白不再翻译潜台词，也不在心里再复盘总结；别让角色讲“一方面……另一方面……”“某种程度上”这类书面辩证腔，也别套“声音不大，却……”“平静得好像……”这类模板句。
+- 活人感靠这个人的看法和反应，不靠演粗糙或贴标签：不为了“像真人”故意写错别字、硬塞“说白了 / 老实说”、编伪精确数字（“停顿了半秒”），也不把不同角色都写成同一种温吞文艺腔；真人的反讽、犹豫和半句话可以自然留着，同场戏里的物件位置和情绪梯度前后接得上。"""
 def is_claude_model(model: Optional[str]) -> bool:
     return str(model or "").lower().startswith("claude-")
 
@@ -1702,14 +1721,16 @@ def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional
     companion_layer = "" if is_story else load_ancient_chat_layer()
     base_template = SYSTEM_TEMPLATE if is_story else COMPANION_SYSTEM_TEMPLATE
     if claude_mode:
-        # Claude 系实测（2026-12-22 沈其微压测）：对「描述性事实 + 行为规格」形态的角色资料
-        # 接受良好，拒演只发生在整段命令式规则文档 / 对抗性原文进 prompt 时。
-        # 因此本版给它完整角色卡 + 世界书 + 正向示范式写作指引；仅 <source> 原文仍不进请求。
+        # Claude 系实测（2026-12-22 沈其微消融）：触发拒演/跳戏的不是行为规格本身，而是命令式
+        # 元禁令与对抗性原文进 prompt。因此 Claude 走独立的协作示范版执行层（热加载
+        # rules/扮演执行层-Claude-v1.3.md），剧情型与陪伴型都能完整执行 v1.3 规则（陪伴型再叠加
+        # 《古法聊天》覆盖形态）；仅 <source> 原文仍不进请求。
         card_body = base_template.split("【原始设定", 1)[0].format(**values).rstrip()
+        claude_layer = load_claude_roleplay_layer() or CLAUDE_STYLE_NOTES_V2
         if is_story:
-            parts = [CLAUDE_ROLEPLAY_INTRO, CLAUDE_STYLE_NOTES_V2]
+            parts = [CLAUDE_ROLEPLAY_INTRO, claude_layer]
         else:
-            parts = [CLAUDE_ROLEPLAY_INTRO, companion_layer]
+            parts = [CLAUDE_ROLEPLAY_INTRO, claude_layer, companion_layer]
         if lore_text:
             parts.append(lore_text)
         parts.append(card_body)
