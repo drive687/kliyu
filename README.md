@@ -102,13 +102,21 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.103 充值开关复查：修掉「关闭后再打开，用户页面仍被本地拦截」
+
+- 复查 0.12.102 时发现：关闭时前端会把 `rechargeClosed` 记成 true，而点「生成付款订单」/「我已付款」/「兑换」前先看这个本地状态。站长重新开启后，用户不刷新页面仍会被本地短路、不请求服务器 → 付不了款。这是「关了再开」的 bug。
+- 修：删掉这 3 个本地前置拦截，永远让服务器判断；服务器 403 `recharge_closed` 仍被 `handleRechargeClosed` 接住、弹同一个 `<dialog id="notice-dialog">` 提示；重新开启后同一个页面直接能下单。
+- 下单 / 标记付款成功后 `syncRechargeBanner()` 把红框的关闭提示恢复成平时的充值提示；不用刷新页面。
+- 复查（本地端到端，仍是同一个测试）：关闭时 `/api/orders`、`/api/orders/mark-paid`、`/api/redeem` 都 403 + `recharge_closed`；重新打开后同一套接口 200（生成 KY- 订单成功）；站长审核、手动加余额、支付回调、生成兑换码都不走开关判断。
+- BUILD `0.12.103-2026-12-26`；`?v=0.12.103`；SW `kliyu-v57-recharge-switch-reopen-fix`。
+
 ## 0.12.102 站长后台：充值系统开关 + 自定义时间提示
 
 - 用户要求：加一个充值系统开关，带自定义时间选项；关上期间用户无法操作；用户点「生成付款订单」弹出提示「网站暂时为人工审核，想充值的小伙伴请在xx后充值，给老师们添麻烦了，望谅解。」
 - **后台**：`#/admin` 顶部新增「充值系统开关」卡片：勾「关闭充值」+ 填自定义时间（默认 10:30，最多 40 字，可写「明天早上 9:00」）+ 实时预览 + 保存；旁边显示 已开启 / 已关闭。
 - **数据**：新表 `settings(key, value)`；默认 `recharge_closed=0`、`recharge_reopen_time=10:30`（`init_db()` 用 `INSERT OR IGNORE` 种下）。`GET /api/admin/recharge` 读状态，`POST /api/admin/recharge`（body `{closed, reopen_time}`）写；只 `is_admin` 能访问，401/403 照旧。
 - **关着时拦什么**：`POST /api/orders`、`POST /api/orders/mark-paid`、`POST /api/redeem` 一律 403，body 带 `code: recharge_closed` + 同一段提示；`/api/qr` 多 `recharge_closed / recharge_reopen_time / recharge_notice`，充值页顶部把原来的白天 10:30-23:00 提示换成红框的关闭提示。
-- **前端弹窗**：用户点「生成付款订单」/「我已付款」/「兑换」时先在页面判断关闭 → 弹 `<dialog id="notice-dialog">` 的提示（标题「充值提示」，按钮「知道了」），不发请求；如果页面是关闭前打开的，后端 403 的 `recharge_closed` 也会转成同一个弹窗（`api()` 把 response 的 `code` 放到 `err.code`）。
+- **前端弹窗**（0.12.103 起）：用户点「生成付款订单」/「我已付款」/「兑换」时请求到服务器，被 403 `recharge_closed` 挡下 → `api()` 把 response 的 `code` 放到 `err.code` → `handleRechargeClosed` 弹出 `<dialog id="notice-dialog">` 的提示（标题「充值提示」，按钮「知道了」）。0.12.102 原先还有一层本地关闭判断，已因「关后再开不刷新仍被拦」删掉。
 - **不受影响**：站长审核订单、手动加余额、支付回调、生成兑换码；查看订单 / 账单也不受影响。未登录 / 未验证的拦截仍在开关判断之前。
 - BUILD `0.12.102-2026-12-26`；`?v=0.12.102`；SW `kliyu-v56-recharge-switch`。
 

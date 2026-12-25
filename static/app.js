@@ -4038,12 +4038,20 @@
         return false;
       }
 
+      function syncRechargeBanner() {
+        var el = document.getElementById("rc-wallet-notice");
+        if (!el) return;
+        el.classList.toggle("is-closed", rechargeClosed);
+        el.textContent = rechargeClosed ? rechargeNotice
+          : "充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。";
+      }
+
       app.innerHTML = '<div class="page wallet-page">' + topbarHTML() +
         '<main class="wallet-main">' +
           '<div class="wallet-head"><p class="eyebrow">钱包</p>' +
             '<h1>充一点，接着聊。</h1>' +
             '<p class="lede">按模型用量扣费。跨领域的余额独立，只在跨领域用。</p></div>' +
-          '<p class="wallet-notice' + (rechargeClosed ? " is-closed" : "") + '" role="note">' +
+          '<p class="wallet-notice' + (rechargeClosed ? " is-closed" : "") + '" role="note" id="rc-wallet-notice">' +
             esc(rechargeClosed ? rechargeNotice : "充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。") + '</p>' +
           '<section class="wallet-card wallet-balance-card"><span class="eyebrow">当前余额</span>' +
             '<div class="wallet-balance" id="wallet-balance">' + esc(money(state.user.balance_cents)) + "</div>" +
@@ -4153,7 +4161,6 @@
         syncAmt();
       });
       $("#rc-make").addEventListener("click", function () {
-        if (rechargeClosed) { noticeDialog(rechargeNotice, "充值提示"); return; }
         if (amount < 100 || amount > 500000) { showToast("金额需在 ¥1 – ¥5000 之间。"); return; }
         var btn = this;
         btn.disabled = true;
@@ -4161,6 +4168,8 @@
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ amount_cents: amount, channel: channel })
         }).then(function (o) {
+          rechargeClosed = false;
+          syncRechargeBanner();
           showOrder(o);
           if (o.reused) {
             showToast(o.paid_at ? "这张订单已经标记付款，等站长确认，不用再生成。" : "你已有一张待付款订单，已打开原订单，没有重复生成。", 4600);
@@ -4171,7 +4180,6 @@
         }).then(function () { btn.disabled = false; });
       });
       $("#rc-paid").addEventListener("click", function () {
-        if (rechargeClosed) { noticeDialog(rechargeNotice, "充值提示"); return; }
         if (!currentOrder) { showToast("先生成付款订单。"); return; }
         var btn = this;
         btn.disabled = true;
@@ -4179,6 +4187,8 @@
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id: currentOrder.id })
         }).then(function () {
+          rechargeClosed = false;
+          syncRechargeBanner();
           showToast("已标记付款，等站长确认。");
           $("#rc-msg").textContent = "已标记付款，等站长确认。";
           refreshOrders();
@@ -4188,7 +4198,6 @@
         });
       });
       $("#rc-redeem").addEventListener("click", function () {
-        if (rechargeClosed) { noticeDialog(rechargeNotice, "充值提示"); return; }
         var code = ($("#rc-code").value || "").trim().toUpperCase();
         var msg = $("#rc-redeem-msg");
         if (!code) { msg.textContent = "请输入兑换码。"; return; }
