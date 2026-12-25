@@ -16,6 +16,8 @@
   var TOP_NOTICE_ID = "2026-12-25-adult-only";
   var ANNOUNCEMENT_SEEN_KEY = "ky_announcement_seen_v1";
   var ACTIVITY_NOTICE_ID = "2026-12-25-free-parse";
+  var UPDATE_NOTICE_ID = "2026-12-26-auto-translate";
+  var ANNOUNCEMENT_IDS = [ACTIVITY_NOTICE_ID, UPDATE_NOTICE_ID];
 
   var state = {
     personas: [],
@@ -351,47 +353,86 @@
     "</header>";
   }
 
-  function activityNoticeUnread() {
+  function announcementUnread(id) {
     try {
       var seen = String(localStorage.getItem(ANNOUNCEMENT_SEEN_KEY) || "").split(",");
-      return seen.indexOf(ACTIVITY_NOTICE_ID) < 0;
+      return seen.indexOf(id) < 0;
     } catch (e) {
       return true;
     }
   }
 
-  function activityNoticeDotHTML() {
-    return activityNoticeUnread()
-      ? '<span class="notice-new-dot" data-announcement-dot role="status" aria-label="有新公告"></span>'
+  function anyAnnouncementUnread() {
+    return ANNOUNCEMENT_IDS.some(announcementUnread);
+  }
+
+  function announcementDotHTML(id) {
+    return announcementUnread(id)
+      ? '<span class="notice-new-dot" data-announcement-dot="' + esc(id) + '" role="status" aria-label="有新公告"></span>'
       : "";
   }
 
-  function markActivityNoticeRead() {
+  function syncSummaryNoticeState() {
+    var unread = anyAnnouncementUnread();
+    var boxes = document.querySelectorAll(".sq-notices-top");
+    for (var k = 0; k < boxes.length; k++) {
+      if (unread) boxes[k].setAttribute("data-unread", "1");
+      else boxes[k].removeAttribute("data-unread");
+    }
+    var summaryDots = document.querySelectorAll('[data-announcement-dot="summary"]');
+    for (var j = 0; j < summaryDots.length; j++) {
+      if (!unread && summaryDots[j].parentNode) summaryDots[j].parentNode.removeChild(summaryDots[j]);
+    }
+  }
+
+  function markAnnouncementRead(id) {
+    if (ANNOUNCEMENT_IDS.indexOf(id) < 0) return;
     try {
       var raw = String(localStorage.getItem(ANNOUNCEMENT_SEEN_KEY) || "");
       var seen = raw.split(",").filter(function (x) { return x; });
-      if (seen.indexOf(ACTIVITY_NOTICE_ID) < 0) seen.push(ACTIVITY_NOTICE_ID);
+      if (seen.indexOf(id) < 0) seen.push(id);
+      localStorage.setItem(ANNOUNCEMENT_SEEN_KEY, seen.join(","));
+    } catch (e) {}
+    var dots = document.querySelectorAll('[data-announcement-dot="' + id + '"]');
+    for (var i = 0; i < dots.length; i++) {
+      if (dots[i].parentNode) dots[i].parentNode.removeChild(dots[i]);
+    }
+    var btns = document.querySelectorAll('[data-announcement-read="' + id + '"]');
+    for (var j = 0; j < btns.length; j++) {
+      if (btns[j].parentNode) btns[j].parentNode.removeChild(btns[j]);
+    }
+    syncSummaryNoticeState();
+  }
+
+  function markAllAnnouncementsRead() {
+    try {
+      var raw = String(localStorage.getItem(ANNOUNCEMENT_SEEN_KEY) || "");
+      var seen = raw.split(",").filter(function (x) { return x; });
+      for (var i = 0; i < ANNOUNCEMENT_IDS.length; i++) {
+        if (seen.indexOf(ANNOUNCEMENT_IDS[i]) < 0) seen.push(ANNOUNCEMENT_IDS[i]);
+      }
       localStorage.setItem(ANNOUNCEMENT_SEEN_KEY, seen.join(","));
     } catch (e) {}
     var dots = document.querySelectorAll("[data-announcement-dot]");
-    for (var i = 0; i < dots.length; i++) {
-      if (dots[i].parentNode) dots[i].parentNode.removeChild(dots[i]);
+    for (var k = 0; k < dots.length; k++) {
+      if (dots[k].parentNode) dots[k].parentNode.removeChild(dots[k]);
     }
     var btns = document.querySelectorAll("[data-announcement-read]");
     for (var j = 0; j < btns.length; j++) {
       if (btns[j].parentNode) btns[j].parentNode.removeChild(btns[j]);
     }
     var boxes = document.querySelectorAll(".sq-notices-top[data-unread]");
-    for (var k = 0; k < boxes.length; k++) boxes[k].removeAttribute("data-unread");
+    for (var b = 0; b < boxes.length; b++) boxes[b].removeAttribute("data-unread");
   }
 
   function wireActivityNoticeRead() {
     document.addEventListener("click", function (ev) {
       var el = ev.target && ev.target.closest ? ev.target : null;
       if (!el) return;
-      if (el.closest("[data-announcement-read]")) {
+      var readBtn = el.closest("[data-announcement-read]");
+      if (readBtn) {
         ev.preventDefault();
-        markActivityNoticeRead();
+        markAnnouncementRead(readBtn.getAttribute("data-announcement-read") || "");
         showToast("已取消公告提醒。");
         return;
       }
@@ -399,25 +440,35 @@
       if (summary) {
         window.setTimeout(function () {
           var box = summary.parentElement;
-          if (box && box.open && activityNoticeUnread()) markActivityNoticeRead();
+          if (box && box.open && anyAnnouncementUnread()) markAllAnnouncementsRead();
         }, 0);
       }
     });
   }
 
   function announcementHTML() {
-    var activityUnread = activityNoticeUnread();
+    var activityUnread = announcementUnread(ACTIVITY_NOTICE_ID);
+    var updateUnread = announcementUnread(UPDATE_NOTICE_ID);
     return '<section class="site-notice" role="note" aria-label="公告">' +
       '<span class="notice-tag">公告</span>' +
       "<p>欢迎来到跨领域，带ta来到你的身边。制作不易，多多包涵。如有问题可加" +
         '<button type="button" class="notice-link" data-contact-open aria-haspopup="dialog">QQ群 467086608</button>' +
         "联系我，只要不找茬都会尽量做好。</p>" +
     "</section>" +
+    '<section class="site-notice update-notice" role="note" aria-label="更新公告">' +
+      '<span class="notice-tag">更新公告' + (updateUnread ? announcementDotHTML(UPDATE_NOTICE_ID) : "") + "</span>" +
+      "<p>上新自动翻译功能！角色回复里，非中文句子后会直接附上「（中文译文）」，原文不变；" +
+        "聊天页右上角可一键「取消语言转换」。" +
+        (updateUnread
+          ? ' <button type="button" class="notice-read-btn" data-announcement-read="' + UPDATE_NOTICE_ID + '">已阅，取消提醒</button>'
+          : "") +
+      "</p>" +
+    "</section>" +
     '<section class="site-notice activity-notice" role="note" aria-label="活动公告">' +
-      '<span class="notice-tag">活动公告' + (activityUnread ? activityNoticeDotHTML() : "") + "</span>" +
+      '<span class="notice-tag">活动公告' + (activityUnread ? announcementDotHTML(ACTIVITY_NOTICE_ID) : "") + "</span>" +
       "<p>破甲组、新角色上线测试，限时活动赠送一次整理人设免单！" +
         (activityUnread
-          ? ' <button type="button" class="notice-read-btn" data-announcement-read>已阅，取消提醒</button>'
+          ? ' <button type="button" class="notice-read-btn" data-announcement-read="' + ACTIVITY_NOTICE_ID + '">已阅，取消提醒</button>'
           : "") +
       "</p>" +
     "</section>";
@@ -646,8 +697,10 @@
       '<div class="side-brand-row">' + sqBrandHTML() +
         '<a class="sq-new-mobile" href="#/new" aria-label="新建角色" title="新建角色">' + sqIcon("plus") + "</a>" +
       "</div>" +
-      '<details class="sq-notices sq-notices-top"' + (activityNoticeUnread() ? ' data-unread="1"' : "") + '>' +
-        '<summary>公告' + activityNoticeDotHTML() + "</summary>" +
+      '<details class="sq-notices sq-notices-top"' + (anyAnnouncementUnread() ? ' data-unread="1"' : "") + '>' +
+        '<summary>公告' + (anyAnnouncementUnread()
+          ? '<span class="notice-new-dot" data-announcement-dot="summary" role="status" aria-label="有新公告"></span>'
+          : "") + "</summary>" +
         '<div class="sq-notices-body">' + announcementHTML() + "</div>" +
       "</details>" +
       '<label class="sq-search">' + sqIcon("search") +
