@@ -12,6 +12,8 @@
   var MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
   var MAX_SOURCE_CHARS = 2097152;
   var booted = false;
+  var TOP_NOTICE_KEY = "ky_top_notice_dismissed";
+  var TOP_NOTICE_ID = "2026-12-25-parse-free";
 
   var state = {
     personas: [],
@@ -352,10 +354,6 @@
       "<p>欢迎来到跨领域，带ta来到你的身边。制作不易，多多包涵。如有问题可加" +
         '<button type="button" class="notice-link" data-contact-open aria-haspopup="dialog">QQ群 467086608</button>' +
         "联系我，只要不找茬都会尽量做好。</p>" +
-    "</section>" +
-    '<section class="site-notice" role="note" aria-label="更新公告">' +
-      '<span class="notice-tag">更新</span>' +
-      "<p>由于更换玩法调整，玩家自建的角色已清空，连同其聊天记录，请重新添卡。给你添麻烦了。</p>" +
     "</section>";
   }
 
@@ -582,7 +580,7 @@
       '<div class="side-brand-row">' + sqBrandHTML() +
         '<a class="sq-new-mobile" href="#/new" aria-label="新建角色" title="新建角色">' + sqIcon("plus") + "</a>" +
       "</div>" +
-      '<details class="sq-notices sq-notices-top"><summary>公告与更新</summary>' +
+      '<details class="sq-notices sq-notices-top"><summary>公告</summary>' +
         '<div class="sq-notices-body">' + announcementHTML() + "</div>" +
       "</details>" +
       '<label class="sq-search">' + sqIcon("search") +
@@ -820,6 +818,9 @@
         "</div>" +
         '<div class="source-actions">' +
           '<button type="button" id="parse-btn" class="btn btn-ink">让 AI 帮我整理 →</button>' +
+          '<span class="free-parse-hint" id="parse-free-hint"' +
+            (state.user && state.user.free_parse_available ? "" : " hidden") +
+            '>限时活动 · 本次整理免单</span>' +
         "</div>" +
       "</main>" +
     "</div>";
@@ -931,8 +932,15 @@
         state.newMeta = {
           parse_model: data.parse_model || "",
           creative_model: data.creative_model || "",
-          creative_error: data.creative_error || ""
+          creative_error: data.creative_error || "",
+          free_parse: !!data.free_parse,
+          saved_cents: Number(data.saved_cents || 0)
         };
+        if (state.user) {
+          state.user.free_parse_available = !!data.free_parse_available;
+          var freeHint = document.getElementById("parse-free-hint");
+          if (freeHint) freeHint.hidden = !state.user.free_parse_available;
+        }
         renderReview();
       }).catch(function (err) {
         showToast(err.message || "整理失败，再试一次。");
@@ -981,6 +989,10 @@
         "</p>";
       if (meta.creative_error && !filled.length) {
         roleNote += '<p class="ai-note ai-warn">创意补全这次没成功，开场白、示例可以回原文补两句，或直接手填。</p>';
+      }
+      if (meta.free_parse) {
+        roleNote += '<p class="ai-note">本次整理已免单' +
+          (meta.saved_cents ? "（免 " + esc(money(meta.saved_cents)) + "）" : "") + "</p>";
       }
     }
     var type = card.type === "story" ? "story" : "companion";
@@ -3664,7 +3676,7 @@
   }
 
   function ledgerRowsHTML(items) {
-      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", image: "生成插画", image_refund: "插画失败退回", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", refund: "计费异常退款", admin_grant: "站长加余额" };
+      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", parse_free: "整理免单", image: "生成插画", image_refund: "插画失败退回", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", refund: "计费异常退款", admin_grant: "站长加余额" };
     if (!items || !items.length) return '<div class="empty">还没有账单。</div>';
     return items.map(function (x) {
       var amt = Number(x.amount_cents || 0);
@@ -4839,9 +4851,33 @@
     location.replace("#/");
   }
 
+  function initTopNotice() {
+    var el = document.getElementById("top-notice");
+    if (!el) return;
+    var dismissed = "";
+    try { dismissed = localStorage.getItem(TOP_NOTICE_KEY) || ""; } catch (e) {}
+    if (dismissed === TOP_NOTICE_ID) { el.hidden = true; return; }
+    el.hidden = false;
+    document.body.classList.add("has-top-notice");
+    var measure = function () {
+      document.body.style.setProperty("--top-notice-h", el.offsetHeight + "px");
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    if (window.ResizeObserver) new ResizeObserver(measure).observe(el);
+    var close = document.getElementById("top-notice-close");
+    if (close) close.addEventListener("click", function () {
+      try { localStorage.setItem(TOP_NOTICE_KEY, TOP_NOTICE_ID); } catch (e) {}
+      el.hidden = true;
+      document.body.classList.remove("has-top-notice");
+      document.body.style.removeProperty("--top-notice-h");
+    });
+  }
+
   function boot() {
     if (booted) return;
     booted = true;
+    initTopNotice();
     gate.hidden = true;
     var contactDialog = document.getElementById("wecom-dialog");
     if (contactDialog) {

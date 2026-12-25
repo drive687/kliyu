@@ -47,11 +47,12 @@
   - 未标记付款 15 分钟失效；点了「我已付款」后 24 小时等站长审核。站长页面 `/admin` 可以「通过 / 拒绝」；通过后余额 = `pay_cents`（含尾数）。
   - 兑换码 `KY…`：站长生成，一次性使用；`/recharge` 可以兑。
 - 计价：`chat_prices.json` 是 2026-12-24 的价目快照（输入/输出，分 / 百万 token；0.12.76 起非破甲 17 个 = 上游成本 ×2.20；破甲组的 GLM 5.3 Flash 无审查版、DeepSeek V4.1 Flash 破甲版 = ×2.40，GLM 5.3 破甲版、Kimi K3.1 Pro 无审查版 = ×2.20），`/api/pricing` 可读。
+- **0.12.89 限时活动**：每个用户一次「让 AI 帮我整理」完整免单（整理 + 自动创意补全）。`users.parse_free_used` 记录是否用过（新老用户默认 0）；首次整理原子占名额，整理失败退回；`KY_FREE_PARSE_ENABLED=0` 可关活动。免单不扣余额，只写一条 `ledger(kind=parse_free, amount_cents=0, ref=free-parse-20261225)`；`/api/me` 的 `user.free_parse_available` 暴露资格。
   前端不再提“和无限同价”，只显示价格表和「按模型用量计费」。公式：
   `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。**聊天按实际 usage 全额结算，不再以预扣封顶**：预扣只是开聊门槛，超出部分照实补扣，余额可能变负，下一轮需充值；超出预扣的记录仍写 `data/chat_cost_overruns.log`。旧版「超出预扣由平台承担」曾导致 445 轮聊天只收回 ¥5.52、上游成本约 ¥7.66～9.00，已在 0.12.58 修正。
 - 管理员首页/充值页/我的：`#/admin`、`#/recharge`、`#/me`、`#/login`；`GET /api/me`, `/api/pricing`, `/api/orders`, `/api/ledger`；`POST /api/orders`, `/api/orders/mark-paid`, `/api/redeem`, `/api/admin/codes`, `/api/admin/order-review`。站长手动加余额：`GET /api/admin/users?q=`, `GET /api/admin/grants`, `POST /api/admin/balance`（0.12.80）。
 - 邮箱验证 / 找回密码：`POST /api/verify`（token 来自邮件）、`/api/resend-verify`、`/api/forgot`、`/api/reset`；页面 `#/verify`、`#/forgot`、`#/reset`。验证前不能新建/聊天/充值（403），验证后送 11 个示例角色。重置 token 30 分钟有效；忘记密码页无论邮箱是否存在都统一返回成功。
-- 新用户赠送：验证邮箱成功后送 **¥0.15**（15 分，`KY_REGISTER_BONUS_CENTS`）；`users` 总人数达到 **800** 后关闭（`KY_REGISTER_BONUS_MAX_USERS=800`，按总人数含未验证算）。记 `users.bonus_cents` 并写一条 `bonus` 账本。照无限的模式，同一 `signup_ip` 只送一次（`signup_ip` 在注册时记）。之后同 IP 的新号仍能验证、拿 9 个示例角色，但不再送钱。
+- 新用户赠送：验证邮箱成功后送 **¥0.20**（20 分，`KY_REGISTER_BONUS_CENTS`）；`users` 总人数达到 **800** 后关闭（`KY_REGISTER_BONUS_MAX_USERS=800`，按总人数含未验证算）。记 `users.bonus_cents` 并写一条 `bonus` 账本。照无限的模式，同一 `signup_ip` 只送一次（`signup_ip` 在注册时记）。之后同 IP 的新号仍能验证、拿 11 个示例角色，但不再送钱。
 - 验证页每 2.5 秒轮询 `/api/me`：手机上点完验证链接，另一个仍开着 `#/verify` 的页面会自动跳到角色列表；另有「我已点过验证，刷新状态」按钮。
 - 邮件走和无限同一套 SMTP（`KY_SMTP_HOST/PORT/USER/PASS` 从无限 env 复制），发件显示「跨领域」、主题带【跨领域】。本地 `KY_SITE_URL` 用本机地址，服务器是 `https://kliyu.cn`。
 - 通用支付回调（非支付宝/微信官方签名）：`POST /api/payments/callback`，header `X-KY-Callback-Token` = `KY_PAY_CALLBACK_TOKEN`，body `{"order_id","amount_cents","transaction_id"}`；金额必须等于 `pay_cents`，通过则自动到账、写入 `pay_ref`、幂等。官方支付宝/微信自动回调还需要官方商户 AppID/商户号、私钥/证书等，当前仍保留站长人工审核。
@@ -97,6 +98,15 @@
 - **修复**：未设 `KY_MEMORY_MODEL` 时，记忆整理默认改用 `glm-5.3-flashx`（领域上游，输入/输出 ¥0.17 / ¥0.63 每百万，和 DeepSeek Flash 几乎同价）；`MEMORY_MAX_TOKENS=2400`；解析失败会用「重新只回 JSON」再试一次；`upstream_text(..., meta=...)` 可回填 finish_reason / reasoning tokens；`data/memory_failures.log` 记失败的长度/token（**不写对话正文**）。
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
+
+## 0.12.89 限时整理人设免单 + 顶部更新公告 + 新用户赠送 ¥0.20
+
+- 0.12.89 限时活动：每个用户一次完整「让 AI 帮我整理」免单（`api_parse` 的整理 + 自动创意补全一起免）。`users` 加 `parse_free_used INTEGER NOT NULL DEFAULT 0`（旧库 `init_db()` 自动 ALTER，新老用户默认都能用一次）。首次整理先原子占名额（UPDATE 0→1），整理失败恢复；免单不扣余额，也不写 parse/creative 扣费，只写一条 `ledger(kind=parse_free, amount_cents=0, ref=free-parse-20261225)`。API 返回 `free_parse:true / charged_cents:0 / saved_cents:... / free_parse_available:false`；`/api/me` 的 `user.free_parse_available` 暴露是否还有资格。`KY_FREE_PARSE_ENABLED=0` 可关活动。
+- 全局顶部更新公告：`index.html` 的 `#top-notice` 直接在页面顶部展开，文字为「破甲组、新角色上线测试，限时活动赠送一次整理人设免单！」；点 X 收起并写 `localStorage.ky_top_notice_dismissed=2026-12-25-parse-free`，刷新、换页都不再出现；手机 390 宽两行、无横向溢出；`--top-notice-h` 让 `.sq-app` 的 100dvh 壳层自动扣掉公告高度。旧侧栏「公告与更新」里过时的清空角色更新公告删掉，summary 改「公告」。
+- 新建角色页新增活动角标 `限时活动 · 本次整理免单`（`free_parse_available` 控制）；整理后的 review 显示「本次整理已免单（免 ¥x.xx）」；账单 label 加 `parse_free=整理免单`。
+- 新用户赠送：`KY_REGISTER_BONUS_CENTS` 15 → **20**（app.py 默认值同步 20），`KY_REGISTER_BONUS_MAX_USERS=800` 不变；20% 加价的售价口径不变。
+- `ky_backfill_bonus_020_01289.py`：给 500 后已拿过 15 分的老用户补 5 分 —— id 从按 id 排序第 500 名（id 502）起、verified=1、bonus_cents=15；每人 bonus_cents 15→20、balance_cents +5、写一条 `ledger(kind=bonus, +5, ref=backfill-bonus-20-20261225)`。默认 dry-run，`--apply` 先 SQLite backup，条件带 bonus_cents=15，重复执行不重复发；500 前拿过 30/50/188/388 分的人不动。
+- BUILD `0.12.89-2026-12-25`；`?v=0.12.89`；SW `kliyu-v46-free-parse`。
 
 ## 0.12.88 本轮花费后显示余额剩余 + 回复框清空 + 新示例角色「游关山」
 
@@ -990,6 +1000,7 @@ python3 app.py
 | `KY_CREATIVE_MODEL` | `deepseek-flash` | 创意补全的模型（0.12.65 起走领域上游） |
 | `KY_PARSE_FALLBACK_MODEL` | `gpt-6.2-sol` | 整理失败后的备用模型 |
 | `KY_CREATIVE_FALLBACK_MODEL` | `gpt-6.2-sol` | 创意补全失败后的备用模型 |
+| `KY_FREE_PARSE_ENABLED` | `1` | 0.12.89 整理人设免单活动开关；设 0 就全部按原价，不改变已用/未用的 `parse_free_used` |
 | `KY_BACKUP_MODEL` | `deepseek-flash` | 备选；上面三个失败时自动兜底 |
 | `KY_DEEPSEEK_KEY` | 无 | 已停用（0.12.65 起 DeepSeek 走领域；env 里仍留着，代码不读） |
 | `KY_DEEPSEEK_BASE` | `https://api.deepseek.com` | 已停用（同上，代码不读） |
@@ -1035,7 +1046,7 @@ python3 health_check.py          # 写日志式：OK 或打印问题（同一 ke
 | GET | `/api/health` | build、模型、上游是否配置 |
 | GET | `/api/models` | 玩家可选的聊天模型清单（来自领域 `/api/pricing`，缓存 5 分钟） |
 | GET | `/api/personas` | 角色列表 |
-| POST | `/api/personas/parse` | 文本 → Claude 整理 + Gemini 补全 → 角色卡草稿（不保存） |
+| POST | `/api/personas/parse` | 文本 → DeepSeek Flash 整理 + 自动创意补全 → 角色卡草稿（不保存）；0.12.89 起首次免单 |
 | POST | `/api/personas` | 创建角色 |
 | GET | `/api/personas/<id>` | 角色 + 消息 |
 | GET | `/api/personas/<id>/messages` | 只取消息 |

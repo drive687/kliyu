@@ -2452,6 +2452,104 @@ body.sq-shell-mode {
   }
 }
 
+
+.free-parse-hint {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 2px;
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+/* 0.12.89 · 顶部更新公告：直接展开，X 收起（localStorage 记住），不挤坏两栏壳的 100dvh */
+.top-notice {
+  position: relative;
+  z-index: 80;
+  background: var(--accent);
+  color: #fff;
+}
+
+.top-notice-inner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 9px 18px;
+  line-height: 1.5;
+}
+
+.top-notice-tag {
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid rgba(255, 255, 255, 0.48);
+  border-radius: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.top-notice-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: #fff;
+  font-size: 12.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.top-notice-close {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: #fff;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.top-notice-close:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+body.has-top-notice .sq-app {
+  height: calc(100vh - var(--top-notice-h, 44px));
+  height: calc(100dvh - var(--top-notice-h, 44px));
+}
+
+@media (max-width: 760px) {
+  .top-notice-inner {
+    gap: 8px;
+    padding: 8px 12px;
+  }
+
+  .top-notice-tag {
+    padding: 1px 5px;
+    font-size: 10px;
+  }
+
+  .top-notice-text {
+    font-size: 11.5px;
+  }
+
+  .top-notice-close {
+    width: 28px;
+    height: 28px;
+    font-size: 20px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
