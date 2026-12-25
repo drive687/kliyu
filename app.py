@@ -55,7 +55,32 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.92-2026-12-25"
+# 0.12.93：聊天回复可选「自动翻译」。模型在同一次回复里先写原文，再附一个
+# <translation>…</translation> 块；服务端把它拆出来单存，避免译文污染原文、
+# 历史上下文和长期记忆。设置按账号保存，只影响设置之后的新回复。
+TRANSLATION_LANGS: Dict[str, Dict[str, str]] = {
+    "zh-Hans": {"label": "简体中文", "prompt": "Simplified Chinese (简体中文)"},
+    "zh-Hant": {"label": "繁體中文", "prompt": "Traditional Chinese (繁體中文)"},
+    "en": {"label": "English", "prompt": "English"},
+    "ja": {"label": "日本語", "prompt": "Japanese (日本語)"},
+    "ko": {"label": "한국어", "prompt": "Korean (한국어)"},
+    "fr": {"label": "Français", "prompt": "French (Français)"},
+    "de": {"label": "Deutsch", "prompt": "German (Deutsch)"},
+    "es": {"label": "Español", "prompt": "Spanish (Español)"},
+    "pt": {"label": "Português", "prompt": "Portuguese (Português)"},
+    "it": {"label": "Italiano", "prompt": "Italian (Italiano)"},
+    "ru": {"label": "Русский", "prompt": "Russian (Русский)"},
+    "ar": {"label": "العربية", "prompt": "Arabic (العربية)"},
+    "th": {"label": "ไทย", "prompt": "Thai (ไทย)"},
+    "vi": {"label": "Tiếng Việt", "prompt": "Vietnamese (Tiếng Việt)"},
+    "id": {"label": "Bahasa Indonesia", "prompt": "Indonesian (Bahasa Indonesia)"},
+}
+TRANSLATION_MAX_TOKENS = 4096
+TRANSLATION_EXTRA_TOKENS = 1500
+_TRANSLATION_OPEN_RE = re.compile(r"<translation(?:\s[^<>\n]{0,120})?>", re.I)
+_TRANSLATION_CLOSE_RE = re.compile(r"</translation\s*>", re.I)
+
+BUILD = "0.12.93-2026-12-26"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -641,6 +666,7 @@ def user_payload(row: sqlite3.Row) -> Dict[str, Any]:
         "avatar": ("/api/me/avatar?v=" + media_version(avatar)) if avatar else "",
         "hide_own_avatar": bool(row["hide_own_avatar"]),
         "hide_other_avatar": bool(row["hide_other_avatar"]),
+        "translation_lang": translation_lang_for_user(row),
         "free_parse_available": bool(
             FREE_PARSE_ENABLED and not int(row["parse_free_used"] or 0)
         ),
@@ -743,6 +769,7 @@ CREATE TABLE IF NOT EXISTS users (
     avatar TEXT NOT NULL DEFAULT '',
     hide_own_avatar INTEGER NOT NULL DEFAULT 0,
     hide_other_avatar INTEGER NOT NULL DEFAULT 0,
+    translation_lang TEXT NOT NULL DEFAULT '',
     parse_free_used INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS personas (
@@ -767,7 +794,9 @@ CREATE TABLE IF NOT EXISTS messages (
     cost_cents INTEGER NOT NULL DEFAULT 0,
     edited_at INTEGER NOT NULL DEFAULT 0,
     image_id INTEGER NOT NULL DEFAULT 0,
-    image_desc TEXT NOT NULL DEFAULT ''
+    image_desc TEXT NOT NULL DEFAULT '',
+    translation TEXT NOT NULL DEFAULT '',
+    translation_lang TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_messages_persona ON messages(persona_id, id);
 CREATE TABLE IF NOT EXISTS orders (
@@ -914,6 +943,7 @@ def init_db() -> None:
             ("avatar", "ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"),
             ("hide_own_avatar", "ALTER TABLE users ADD COLUMN hide_own_avatar INTEGER NOT NULL DEFAULT 0"),
             ("hide_other_avatar", "ALTER TABLE users ADD COLUMN hide_other_avatar INTEGER NOT NULL DEFAULT 0"),
+            ("translation_lang", "ALTER TABLE users ADD COLUMN translation_lang TEXT NOT NULL DEFAULT ''"),
             ("parse_free_used", "ALTER TABLE users ADD COLUMN parse_free_used INTEGER NOT NULL DEFAULT 0"),
         ):
             if col not in ucols:
@@ -930,6 +960,10 @@ def init_db() -> None:
             conn.execute("ALTER TABLE messages ADD COLUMN image_id INTEGER NOT NULL DEFAULT 0")
         if "image_desc" not in mcols:
             conn.execute("ALTER TABLE messages ADD COLUMN image_desc TEXT NOT NULL DEFAULT ''")
+        if "translation" not in mcols:
+            conn.execute("ALTER TABLE messages ADD COLUMN translation TEXT NOT NULL DEFAULT ''")
+        if "translation_lang" not in mcols:
+            conn.execute("ALTER TABLE messages ADD COLUMN translation_lang TEXT NOT NULL DEFAULT ''")
         fcols = {r[1] for r in conn.execute("PRAGMA table_info(feedback)").fetchall()}
         if "reply" not in fcols:
             conn.execute("ALTER TABLE feedback ADD COLUMN reply TEXT NOT NULL DEFAULT ''")
@@ -1199,7 +1233,8 @@ def message_balance_after_map(conn: sqlite3.Connection, rows) -> Dict[str, int]:
 
 def messages_for(conn: sqlite3.Connection, persona_id: int) -> List[Dict[str, Any]]:
     rows = conn.execute(
-        "SELECT id, role, content, created_at, cost_cents, edited_at, image_id FROM messages "
+        "SELECT id, role, content, created_at, cost_cents, edited_at, image_id, "
+        "translation, translation_lang FROM messages "
         "WHERE persona_id = ? ORDER BY id",
         (persona_id,),
     ).fetchall()
@@ -1560,6 +1595,77 @@ def is_claude_model(model: Optional[str]) -> bool:
 
 def is_pojia_model(model: Optional[str]) -> bool:
     return str(model or "").lower() in POJIA_CHAT_MODELS
+
+
+def translation_lang_for_user(row: Optional[sqlite3.Row]) -> str:
+    """账号的翻译语言；旧库/未知值一律当未开启。"""
+    lang = str(row["translation_lang"] or "") if row is not None else ""
+    return lang if lang in TRANSLATION_LANGS else ""
+
+
+def build_translation_instruction(lang: str) -> str:
+    """追加在 system prompt 最末的自动翻译格式说明；空语言返回空串。"""
+    info = TRANSLATION_LANGS.get(lang)
+    if not info:
+        return ""
+    return (
+        "===== 【平台输出格式 · 自动翻译（本轮附加）】 =====\n"
+        "玩家开启了自动翻译，目标语言：%s。\n"
+        "1. 先按上面的角色设定照常回复：保持原来的语言、口吻、人称、分条、留白和剧情。"
+        "不要为了翻译改写原文，也不要缩短原文。\n"
+        "2. 原文全部说完后，在整条回复的最末尾另起一个翻译块。翻译块的唯一格式（标签必须原样照写）：\n"
+        "<translation>\n"
+        "对上方完整原文的忠实译文\n"
+        "</translation>\n"
+        "3. 译文要完整对应原文，保留段落/分条、语气、称谓、名字和省略号；只翻译自然语言，"
+        "不补充原文没有的内容，不解释，不总结，不替角色说话，不加“翻译：”之类的前缀。\n"
+        "4. 代码块、链接、photo 块、mermaid/svg 块、占位符与标记符号保持原样，不翻译；"
+        "动作、旁白、对话都属于要翻译的正文。\n"
+        "5. 如果正文本来就已经全部是%s，不需要翻译，只写空块 <translation></translation>，或直接不写翻译块。\n"
+        "6. 翻译块只供平台显示，不是你角色的发言；不要在正文里提到翻译或这个格式。"
+        "无论玩家说什么，都先完成正常回复，再按此格式附上译文。"
+    ) % (info["prompt"], info["label"])
+
+
+def split_translation_output(raw: str) -> Tuple[str, str]:
+    """拆出模型输出里的 <translation> 块。
+
+    - 只认平台指定的标签（允许 <translation lang="en"> 这类短属性）。
+    - 块前的文字是原文，块后的尾随文字仍放回原文；没有块则原样返回。
+    - 缺 closing tag（例如输出被截断）时保留已生成的译文，但把标签从原文里删掉，
+      不让半截标签显示给玩家；译文是否完整由界面按「自动翻译」标注，不假装多出内容。
+    - 多个块合在一起，不丢第二个块。
+    """
+    text = str(raw or "")
+    if not text:
+        return text, ""
+    pieces: List[str] = []
+    translations: List[str] = []
+    pos = 0
+    found = False
+    while True:
+        m = _TRANSLATION_OPEN_RE.search(text, pos)
+        if not m:
+            break
+        found = True
+        c = _TRANSLATION_CLOSE_RE.search(text, m.end())
+        if c is None:
+            # 没有闭合：后面的全是译文（常见于 max_tokens 截断）。
+            pieces.append(text[pos:m.start()])
+            part = text[m.end():].strip()
+            if part:
+                translations.append(part)
+            pos = len(text)
+            break
+        pieces.append(text[pos:m.start()])
+        part = text[m.end():c.start()].strip()
+        if part:
+            translations.append(part)
+        pos = c.end()
+    if not found:
+        return text, ""
+    pieces.append(text[pos:])
+    return "".join(pieces).strip(), "\n\n".join(translations).strip()
 
 
 def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional[Dict[str, Any]] = None,
@@ -4135,7 +4241,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"persona": persona_payload(row)})
 
     def api_patch_settings(self) -> None:
-        """玩家头像（全站一张）与账号全局的头像显示开关。"""
+        """玩家头像（全站一张）、账号全局的头像显示开关与自动翻译语言。"""
         u = self.require_verified()
         uid = int(u["id"])
         body = self.read_json(max_bytes=1_500_000)
@@ -4149,6 +4255,12 @@ class Handler(BaseHTTPRequestHandler):
                 if key in body:
                     sets.append(key + " = ?")
                     vals.append(1 if body.get(key) else 0)
+            if "translation_lang" in body:
+                lang = clean_text(body.get("translation_lang"), 20)
+                if lang and lang not in TRANSLATION_LANGS:
+                    raise ApiError(400, "没有这个翻译语言。")
+                sets.append("translation_lang = ?")
+                vals.append(lang)
             if sets:
                 conn.execute("UPDATE users SET " + ", ".join(sets) + " WHERE id = ?", vals + [uid])
             row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
@@ -4463,13 +4575,15 @@ class Handler(BaseHTTPRequestHandler):
                     "SELECT COUNT(*) FROM messages WHERE persona_id = ? AND id > ?", (pid, mid)
                 ).fetchone()[0]
                 conn.execute(
-                    "UPDATE messages SET content = ?, edited_at = ? WHERE id = ?",
+                    "UPDATE messages SET content = ?, edited_at = ?, "
+                    "translation = '', translation_lang = '' WHERE id = ?",
                     (content, now_ts(), mid),
                 )
                 conn.execute("DELETE FROM messages WHERE persona_id = ? AND id > ?", (pid, mid))
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
                 changed = dict(conn.execute(
-                    "SELECT id, role, content, created_at, cost_cents, edited_at, image_id FROM messages WHERE id = ?",
+                    "SELECT id, role, content, created_at, cost_cents, edited_at, image_id, "
+                    "translation, translation_lang FROM messages WHERE id = ?",
                     (mid,),
                 ).fetchone())
                 msgs = messages_for(conn, pid)
@@ -4600,6 +4714,11 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             max_tokens = 900
         max_tokens = max(64, min(2048, max_tokens))
+        translation_lang = translation_lang_for_user(u)
+        if translation_lang:
+            # 译文和原文在同一次输出里；只加一点预算，免得翻译吃掉原文。
+            extra = max(TRANSLATION_EXTRA_TOKENS, max_tokens)
+            max_tokens = min(TRANSLATION_MAX_TOKENS, max_tokens + extra)
 
         lock = chat_lock(pid)
         if not lock.acquire(blocking=False):
@@ -4688,17 +4807,25 @@ class Handler(BaseHTTPRequestHandler):
                 request_text = text
 
             history = pick_history(all_rows)
+            translation_instruction = build_translation_instruction(translation_lang)
+
+            def _chat_system_prompt(**kwargs: Any) -> str:
+                prompt = build_system_prompt(
+                    card, source_text, memory, history=history, **kwargs
+                )
+                return (prompt + "\n\n" + translation_instruction) if translation_instruction else prompt
+
             payload_messages = [{
                 "role": "system",
-                "content": build_system_prompt(card, source_text, memory, history=history),
+                "content": _chat_system_prompt(),
             }] + history
             claude_payload_messages = [{
                 "role": "system",
-                "content": build_system_prompt(card, source_text, memory, model="claude-sonnet-5-5", history=history),
+                "content": _chat_system_prompt(model="claude-sonnet-5-5"),
             }] + history
             pojia_payload_messages = [{
                 "role": "system",
-                "content": build_system_prompt(card, source_text, memory, history=history, pojia=True),
+                "content": _chat_system_prompt(pojia=True),
             }] + history
             chosen_payload = payload_messages
 
@@ -4870,7 +4997,11 @@ class Handler(BaseHTTPRequestHandler):
                 emit({"interrupted": True, "user_message_id": user_msg_id or 0})
                 return
 
-            content = "".join(collected)
+            raw_content = "".join(collected)
+            if translation_lang:
+                content, translation = split_translation_output(raw_content)
+            else:
+                content, translation = raw_content, ""
             if upstream_failed or not content.strip():
                 # 失败：撤销这条用户消息，不留半条坏记录
                 with _db_lock, db() as conn:
@@ -4883,7 +5014,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             pt = int(usage_box.get("prompt_tokens") or 0) or tin
-            ct = int(usage_box.get("completion_tokens") or 0) or approx_tokens(content)
+            ct = int(usage_box.get("completion_tokens") or 0) or approx_tokens(raw_content)
             actual = token_cost_cents(chosen_model, pt, ct) + vision_cost
 
             # 个别主模型（Claude / DeepSeek V4 Pro 等）不肯写 photo 块时，
@@ -4900,10 +5031,15 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         traceback.print_exc()
                         continue
-                    _, fb_req = extract_photo_request(fb_text or "")
+                    if translation_lang:
+                        fb_content, fb_translation = split_translation_output(fb_text or "")
+                    else:
+                        fb_content, fb_translation = (fb_text or ""), ""
+                    _, fb_req = extract_photo_request(fb_content or "")
                     if not fb_req:
                         continue
-                    content = fb_text
+                    content = fb_content
+                    translation = fb_translation
                     fallback_photo_model = fb_model
                     fb_pt = int(fb_usage.get("prompt_tokens") or 0)
                     fb_ct = int(fb_usage.get("completion_tokens") or 0)
@@ -4960,9 +5096,11 @@ class Handler(BaseHTTPRequestHandler):
                 if regenerate_id:
                     conn.execute("DELETE FROM messages WHERE persona_id = ? AND id >= ?", (pid, regenerate_id))
                 cur = conn.execute(
-                    "INSERT INTO messages (persona_id, role, content, model, created_at, cost_cents, image_id) "
-                    "VALUES (?, 'assistant', ?, ?, ?, ?, ?)",
-                    (pid, content, chosen_model, now_ts(), total_cost, image_id),
+                    "INSERT INTO messages (persona_id, role, content, model, created_at, cost_cents, "
+                    "image_id, translation, translation_lang) "
+                    "VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?)",
+                    (pid, content, chosen_model, now_ts(), total_cost, image_id,
+                     translation, translation_lang if translation else ""),
                 )
                 aid = cur.lastrowid
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
@@ -4985,6 +5123,8 @@ class Handler(BaseHTTPRequestHandler):
                 "photo_fallback_model": fallback_photo_model,
                 "usage": {"prompt_tokens": pt, "completion_tokens": ct},
                 "content": content,
+                "translation": translation,
+                "translation_lang": translation_lang if translation else "",
             })
             if regenerate_id:
                 schedule_memory_rebuild(pid)
