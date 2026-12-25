@@ -66,7 +66,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.95-2026-12-26"
+BUILD = "0.12.96-2026-12-26"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -3453,11 +3453,23 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "请填写邮箱。")
         if throttle_hit("verify:" + email, 3, 900):
             raise ApiError(429, "刚发过，15 分钟后再试。")
-        token = secrets.token_urlsafe(32)
-        exp = now_ts() + VERIFY_TTL_H * 3600
+        token = ""
         with _db_lock, db() as conn:
-            u = conn.execute("SELECT id, verified FROM users WHERE email = ?", (email,)).fetchone()
+            u = conn.execute(
+                "SELECT id, verified, verify_token, verify_expires FROM users WHERE email = ?",
+                (email,),
+            ).fetchone()
             if u and not u["verified"]:
+                now = now_ts()
+                old_token = str(u["verify_token"] or "").strip()
+                old_exp = int(u["verify_expires"] or 0)
+                if old_token and old_exp > now:
+                    # 0.12.96：重发沿用仍然有效的同一个 token 并续期。
+                    # 用户连点「重新发送」时，刚收到的上一封邮件链接不会立刻变成「无效或已使用」。
+                    token = old_token
+                else:
+                    token = secrets.token_urlsafe(32)
+                exp = now + VERIFY_TTL_H * 3600
                 conn.execute("UPDATE users SET verify_token = ?, verify_expires = ? WHERE id = ?",
                              (token, exp, u["id"]))
             signup_bonus = register_bonus_status(conn)
