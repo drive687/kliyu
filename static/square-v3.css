@@ -353,6 +353,10 @@ body.sq-shell-mode {
   border-radius: var(--sq-radius);
 }
 
+.admin-recharge-preview {
+  border-radius: var(--sq-radius);
+}
+
 .auth-alt a,
 .privacy-link,
 .foot-link,

@@ -66,7 +66,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.101-2026-12-26"
+BUILD = "0.12.102-2026-12-26"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -548,10 +548,11 @@ COOKIE_SECRET = _cookie_secret()
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, code: str = ""):
         super().__init__(message)
         self.status = status
         self.message = message
+        self.code = code
 
 
 def now_ts() -> int:
@@ -920,6 +921,10 @@ CREATE TABLE IF NOT EXISTS feedback (
 );
 CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_feedback_user ON feedback(user_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+);
 """
 
 
@@ -963,10 +968,49 @@ def register_bonus_offer(conn: sqlite3.Connection) -> str:
     return "11 个示例角色"
 
 
+RECHARGE_CLOSED_KEY = "recharge_closed"
+RECHARGE_TIME_KEY = "recharge_reopen_time"
+RECHARGE_TIME_DEFAULT = "10:30"
+RECHARGE_NOTICE_TEMPLATE = "网站暂时为人工审核，想充值的小伙伴请在%s后充值，给老师们添麻烦了，望谅解。"
+
+
+def get_setting(conn: sqlite3.Connection, key: str, default: str = "") -> str:
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return str(row["value"]) if row else default
+    except Exception:
+        return default
+
+
+def set_setting(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, str(value)),
+    )
+
+
+def recharge_switch_state(conn: sqlite3.Connection) -> Dict[str, Any]:
+    """充值系统开关：关闭期间用户不能下单 / 标记付款 / 用兑换码。
+
+    时间可自定义（默认 10:30），提示文案固定，时间原样插进「请在…后充值」里。
+    """
+    closed = get_setting(conn, RECHARGE_CLOSED_KEY, "0").strip().lower() in ("1", "true", "yes", "on")
+    reopen_time = clean_text(get_setting(conn, RECHARGE_TIME_KEY, RECHARGE_TIME_DEFAULT), 40)
+    reopen_time = reopen_time or RECHARGE_TIME_DEFAULT
+    return {
+        "closed": closed,
+        "reopen_time": reopen_time,
+        "notice": RECHARGE_NOTICE_TEMPLATE % reopen_time,
+    }
+
+
 def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with db() as conn:
         conn.executescript(SCHEMA)
+        conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES ('recharge_closed', '0')")
+        conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES ('recharge_reopen_time', '10:30')")
         cols = {r[1] for r in conn.execute("PRAGMA table_info(personas)").fetchall()}
         if "chat_model" not in cols:
             conn.execute(
@@ -3140,6 +3184,13 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(403, "请先验证邮箱：去邮箱点验证链接，或在验证页点重新发送。")
         return u
 
+    def require_recharge_open(self) -> None:
+        """充值系统关着时，挡住用户侧的充值动作（下单 / 标记付款 / 兑换码）。"""
+        with db() as conn:
+            state = recharge_switch_state(conn)
+        if state["closed"]:
+            raise ApiError(403, state["notice"], "recharge_closed")
+
     def client_ip(self) -> str:
         """取客户端 IP。Caddy 会在 X-Forwarded-For 末尾追加真实来源，所以取最后一段。"""
         ip = self.client_address[0]
@@ -3162,7 +3213,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._get()
         except ApiError as e:
-            self.send_json(e.status, {"error": e.message})
+            payload = {"error": e.message}
+            if e.code:
+                payload["code"] = e.code
+            self.send_json(e.status, payload)
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception:
@@ -3175,7 +3229,10 @@ class Handler(BaseHTTPRequestHandler):
             self._post()
         except ApiError as e:
             self._close_if_body_unread()
-            self.send_json(e.status, {"error": e.message})
+            payload = {"error": e.message}
+            if e.code:
+                payload["code"] = e.code
+            self.send_json(e.status, payload)
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception:
@@ -3187,7 +3244,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._delete()
         except ApiError as e:
-            self.send_json(e.status, {"error": e.message})
+            payload = {"error": e.message}
+            if e.code:
+                payload["code"] = e.code
+            self.send_json(e.status, payload)
         except Exception:
             traceback.print_exc()
             self.send_json(500, {"error": "服务器出了点问题。"})
@@ -3198,7 +3258,10 @@ class Handler(BaseHTTPRequestHandler):
             self._patch()
         except ApiError as e:
             self._close_if_body_unread()
-            self.send_json(e.status, {"error": e.message})
+            payload = {"error": e.message}
+            if e.code:
+                payload["code"] = e.code
+            self.send_json(e.status, payload)
         except Exception:
             self._close_if_body_unread()
             traceback.print_exc()
@@ -3274,6 +3337,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_ledger_list()
         if path == "/api/admin/orders":
             return self.api_admin_orders()
+        if path == "/api/admin/recharge":
+            return self.api_admin_recharge_get()
         if path == "/api/admin/codes":
             return self.api_admin_codes_list()
         if path == "/api/feedback":
@@ -3370,6 +3435,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_redeem()
         if path == "/api/admin/order-review":
             return self.api_admin_order_review()
+        if path == "/api/admin/recharge":
+            return self.api_admin_recharge_set()
         if path == "/api/admin/codes":
             return self.api_admin_codes_create()
         if path == "/api/admin/feedback":
@@ -3628,15 +3695,21 @@ class Handler(BaseHTTPRequestHandler):
                               [session_cookie_header(int(fresh["id"]))])
 
     def api_qr_info(self) -> None:
+        with db() as conn:
+            rs = recharge_switch_state(conn)
         return self.send_json(200, {
             "has_alipay": (STATIC_DIR / "payqr.png").is_file(),
             "has_wechat": (STATIC_DIR / "paywx.png").is_file(),
             "has_wx": WECHAT_RECHARGE_ENABLED and (STATIC_DIR / "wechat-reward.jpg").is_file(),
             "min_cents": 100, "max_cents": 500000,
+            "recharge_closed": rs["closed"],
+            "recharge_reopen_time": rs["reopen_time"],
+            "recharge_notice": rs["notice"],
         })
 
     def api_order_create(self) -> None:
         u = self.require_verified()
+        self.require_recharge_open()
         body = self.read_json()
         try:
             amt = int(body.get("amount_cents") or 0)
@@ -3707,6 +3780,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_order_mark_paid(self) -> None:
         u = self.require_user()
+        self.require_recharge_open()
         body = self.read_json()
         oid = str(body.get("id") or "")
         now = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -3724,6 +3798,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_redeem(self) -> None:
         u = self.require_verified()
+        self.require_recharge_open()
         body = self.read_json()
         code = str(body.get("code") or "").strip().upper().replace(" ", "")
         if not code:
@@ -3883,6 +3958,34 @@ class Handler(BaseHTTPRequestHandler):
                     "email": row["email"], "amount_cents": amount, "balance_cents": bal,
                 }
         return self.send_json(200, out)
+
+    def api_admin_recharge_get(self) -> None:
+        u = self.require_user()
+        if not u["is_admin"]:
+            raise ApiError(403, "需要站长权限。")
+        with db() as conn:
+            state = recharge_switch_state(conn)
+        return self.send_json(200, state)
+
+    def api_admin_recharge_set(self) -> None:
+        u = self.require_user()
+        if not u["is_admin"]:
+            raise ApiError(403, "需要站长权限。")
+        body = self.read_json()
+        closed = body.get("closed")
+        if isinstance(closed, str):
+            closed = closed.strip().lower() in ("1", "true", "yes", "on")
+        closed = bool(closed)
+        reopen_time = " ".join(clean_text(body.get("reopen_time"), 60).split())
+        if not reopen_time:
+            raise ApiError(400, "请填写自定义时间（例如 10:30）。")
+        if len(reopen_time) > 40:
+            raise ApiError(400, "时间提示最多 40 个字。")
+        with _db_lock, db() as conn:
+            set_setting(conn, RECHARGE_CLOSED_KEY, "1" if closed else "0")
+            set_setting(conn, RECHARGE_TIME_KEY, reopen_time)
+            state = recharge_switch_state(conn)
+        return self.send_json(200, {"ok": True, **state})
 
     def api_admin_orders(self) -> None:
         u = self.require_user()

@@ -95,6 +95,30 @@
     resolve(!!ok);
   }
 
+  function noticeDialog(message, title) {
+    var dialog = document.getElementById("notice-dialog");
+    if (!dialog) {
+      try { window.alert(String(message || "")); } catch (e) {}
+      return;
+    }
+    var titleEl = document.getElementById("notice-title");
+    var msgEl = document.getElementById("notice-message");
+    if (titleEl) titleEl.textContent = title || "提示";
+    if (msgEl) msgEl.textContent = String(message || "");
+    var ok = document.getElementById("notice-ok");
+    if (ok) ok.onclick = function () { dialog.close(); };
+    dialog.onclick = function (ev) { if (ev.target === dialog) dialog.close(); };
+    if (!dialog.open) {
+      if (typeof dialog.showModal === "function") dialog.showModal();
+      else dialog.setAttribute("open", "");
+    }
+  }
+
+  function rechargeNoticeFor(time) {
+    var t = String(time || "").trim() || "10:30";
+    return "网站暂时为人工审核，想充值的小伙伴请在" + t + "后充值，给老师们添麻烦了，望谅解。";
+  }
+
   function money(cents) {
     return "¥" + (Number(cents || 0) / 100).toFixed(2);
   }
@@ -155,6 +179,7 @@
           var message = (data && data.error) || ("请求失败（" + res.status + "）");
           var err = new Error(message);
           err.status = res.status;
+          err.code = (data && data.code) || "";
           throw err;
         }
         return data;
@@ -3996,17 +4021,30 @@
       var ledger = (res[2] && res[2].items) || [];
       var qr = res[3] || {};
       var prices = res[4] || {};
+      var rechargeClosed = !!qr.recharge_closed;
+      var rechargeNotice = qr.recharge_notice || rechargeNoticeFor(qr.recharge_reopen_time);
       var amount = 3000;
       var channel = "alipay";
       var currentOrder = null;
       var amts = [1000, 3000, 5000, 10000, 30000];
+
+      function handleRechargeClosed(err) {
+        if (err && err.code === "recharge_closed") {
+          rechargeClosed = true;
+          rechargeNotice = err.message || rechargeNotice;
+          noticeDialog(rechargeNotice, "充值提示");
+          return true;
+        }
+        return false;
+      }
 
       app.innerHTML = '<div class="page wallet-page">' + topbarHTML() +
         '<main class="wallet-main">' +
           '<div class="wallet-head"><p class="eyebrow">钱包</p>' +
             '<h1>充一点，接着聊。</h1>' +
             '<p class="lede">按模型用量扣费。跨领域的余额独立，只在跨领域用。</p></div>' +
-          '<p class="wallet-notice" role="note">充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。</p>' +
+          '<p class="wallet-notice' + (rechargeClosed ? " is-closed" : "") + '" role="note">' +
+            esc(rechargeClosed ? rechargeNotice : "充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。") + '</p>' +
           '<section class="wallet-card wallet-balance-card"><span class="eyebrow">当前余额</span>' +
             '<div class="wallet-balance" id="wallet-balance">' + esc(money(state.user.balance_cents)) + "</div>" +
             '<p class="muted">订单号以 KY- 开头；订单和余额都在这里单独记账。</p></section>' +
@@ -4115,6 +4153,7 @@
         syncAmt();
       });
       $("#rc-make").addEventListener("click", function () {
+        if (rechargeClosed) { noticeDialog(rechargeNotice, "充值提示"); return; }
         if (amount < 100 || amount > 500000) { showToast("金额需在 ¥1 – ¥5000 之间。"); return; }
         var btn = this;
         btn.disabled = true;
@@ -4128,10 +4167,11 @@
           }
           refreshOrders();
         }).catch(function (err) {
-          showToast(err.message || "下单失败，再试一次。", 4600);
+          if (!handleRechargeClosed(err)) showToast(err.message || "下单失败，再试一次。", 4600);
         }).then(function () { btn.disabled = false; });
       });
       $("#rc-paid").addEventListener("click", function () {
+        if (rechargeClosed) { noticeDialog(rechargeNotice, "充值提示"); return; }
         if (!currentOrder) { showToast("先生成付款订单。"); return; }
         var btn = this;
         btn.disabled = true;
@@ -4143,11 +4183,12 @@
           $("#rc-msg").textContent = "已标记付款，等站长确认。";
           refreshOrders();
         }).catch(function (err) {
-          showToast(err.message || "标记失败。", 4600);
+          if (!handleRechargeClosed(err)) showToast(err.message || "标记失败。", 4600);
           btn.disabled = false;
         });
       });
       $("#rc-redeem").addEventListener("click", function () {
+        if (rechargeClosed) { noticeDialog(rechargeNotice, "充值提示"); return; }
         var code = ($("#rc-code").value || "").trim().toUpperCase();
         var msg = $("#rc-redeem-msg");
         if (!code) { msg.textContent = "请输入兑换码。"; return; }
@@ -4161,6 +4202,11 @@
           showToast("兑换成功，+" + money(d.amount_cents));
           renderRecharge();
         }).catch(function (err) {
+          if (handleRechargeClosed(err)) {
+            msg.textContent = rechargeNotice;
+            btn.disabled = false;
+            return;
+          }
           msg.textContent = err.message || "兑换失败。";
           btn.disabled = false;
         });
@@ -4176,7 +4222,7 @@
     state.chat = null;
     app.innerHTML = '<div class="loading">……</div>';
     Promise.all([api("/api/admin/orders"), api("/api/admin/codes"), api("/api/admin/feedback"),
-      api("/api/admin/users"), api("/api/admin/grants")]).then(function (res) {
+      api("/api/admin/users"), api("/api/admin/grants"), api("/api/admin/recharge")]).then(function (res) {
       if (seq !== state.renderSeq) return;
       var orders = (res[0] && res[0].items) || [];
       var codes = (res[1] && res[1].items) || [];
@@ -4185,6 +4231,7 @@
       var adminUsers = (res[3] && res[3].items) || [];
       var adminGrants = (res[4] && res[4].items) || [];
       var bonusInfo = res[0] && res[0].signup_bonus;
+      var rechargeState = res[5] || { closed: false, reopen_time: "10:30", notice: "" };
       var orderHtml = !orders.length ? '<div class="empty">还没有充值订单。</div>' :
         orders.map(function (o) {
           var cls = o.status === "approved" ? "ok" :
@@ -4275,6 +4322,24 @@
               (bonusInfo.active ? esc(money(bonusInfo.cents)) + ' 余额' : '已关闭') +
               (bonusInfo.active ? '（达到上限后关闭）' : '') + '</p>' : '') +
           '</div>' +
+          '<section class="wallet-card" id="admin-recharge-switch">' +
+            '<div class="wallet-card-head"><h2>充值系统开关</h2>' +
+              '<span class="ost ' + (rechargeState.closed ? "bad" : "ok") + '">' +
+                (rechargeState.closed ? "已关闭" : "已开启") + "</span></div>" +
+            '<form id="admin-recharge-form">' +
+              '<label class="admin-recharge-check"><input type="checkbox" id="admin-recharge-closed"' +
+                (rechargeState.closed ? " checked" : "") +
+                '> 关闭充值（关闭期间用户不能生成订单、标记付款、使用兑换码）</label>' +
+              '<div class="field"><label for="admin-recharge-time">提示里显示的自定义时间</label>' +
+                '<input id="admin-recharge-time" type="text" maxlength="40" autocomplete="off" placeholder="例如 10:30" value="' +
+                esc(rechargeState.reopen_time || "10:30") + '"></div>' +
+              '<p class="muted small">用户点「生成付款订单」时弹出的提示：</p>' +
+              '<p class="admin-recharge-preview" id="admin-recharge-preview">' +
+                esc(rechargeNoticeFor(rechargeState.reopen_time)) + "</p>" +
+              '<div class="admin-actions"><button type="submit" class="btn btn-ink" id="admin-recharge-save">保存</button></div>' +
+            "</form>" +
+            '<p class="muted small">关闭立即生效，不用重启。关着时：生成订单、点「我已付款」、兑换码都会被拦，并弹出上面的提示；站长审核订单、手动加余额不受影响。</p>' +
+          "</section>" +
           '<section class="wallet-card" id="admin-balance-section">' +
             '<div class="wallet-card-head"><h2>手动加余额</h2>' +
               '<span class="muted small">直接到账 · 写账本</span></div>' +
@@ -4389,6 +4454,32 @@
             return;
           }
           submitFeedbackAction();
+        });
+      });
+      var adminRechargeTimeInput = $("#admin-recharge-time");
+      var adminRechargePreview = $("#admin-recharge-preview");
+      if (adminRechargeTimeInput && adminRechargePreview) {
+        adminRechargeTimeInput.addEventListener("input", function () {
+          adminRechargePreview.textContent = rechargeNoticeFor(adminRechargeTimeInput.value);
+        });
+      }
+      $("#admin-recharge-form").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var closed = !!$("#admin-recharge-closed").checked;
+        var time = ($("#admin-recharge-time").value || "").trim();
+        if (!time) { showToast("请填一个时间，例如 10:30。"); return; }
+        if (time.length > 40) { showToast("时间最多 40 个字。"); return; }
+        var btn = $("#admin-recharge-save");
+        btn.disabled = true;
+        api("/api/admin/recharge", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ closed: closed, reopen_time: time })
+        }).then(function (d) {
+          showToast(d.closed ? "充值系统已关闭。用户点生成订单会看到：" + d.notice : "充值系统已开启。", 5200);
+          renderAdmin();
+        }).catch(function (err) {
+          showToast(err.message || "保存失败。", 4600);
+          btn.disabled = false;
         });
       });
       $("#admin-code-form").addEventListener("submit", function (e) {
