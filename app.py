@@ -66,7 +66,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.98-2026-12-26"
+BUILD = "0.12.99-2026-12-26"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -1402,9 +1402,10 @@ _ANCIENT_CHAT_LAYER_CACHE: Dict[str, Any] = {"key": None, "text": ""}
 # 2026-12-24：用户给的「破甲组指令」只对破甲组 4 个模型生效。
 # 0.12.79 起换成实测更好的「破甲（最有效）」全文（v5.2）；Pro Max v5.1 / v5.0 留档。
 # 0.12.98：v5.3 = v5.2 + 用户 2026-12-26 给的 未命名.rtf 补充（追加在末尾【补充要求】）。
+# 0.12.99：v5.4 = v5.2 + 已自动化解冲突的【补充要求】（去掉 LaTeX 逐字格式 / 选项 / 标题要求和模板残句）。
 # 原样收进 rules，不写进其它模型的 prompt；文件改了下次请求即生效。
-# 正文里有 4 个 {{char}} 占位符，build_system_prompt 会换成当前角色名。
-POJIA_INSTRUCTION_PATH = HERE / "rules" / "破甲组指令-v5.3-破甲最有效+补充.txt"
+# 正文里的 {{char}} 占位符，build_system_prompt 会换成当前角色名。
+POJIA_INSTRUCTION_PATH = HERE / "rules" / "破甲组指令-v5.4-破甲最有效+补充-冲突已处理.txt"
 _POJIA_INSTRUCTION_CACHE: Dict[str, Any] = {"key": None, "text": ""}
 
 
