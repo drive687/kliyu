@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.86-2026-12-25"
+BUILD = "0.12.87-2026-12-25"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -341,13 +341,13 @@ WECHAT_RECHARGE_ENABLED = (
     os.environ.get("KY_WECHAT_RECHARGE_ENABLED") or ""
 ).strip().lower() in ("1", "true", "yes", "on")
 try:
-    REGISTER_BONUS_CENTS = int(os.environ.get("KY_REGISTER_BONUS_CENTS") or "30")
+    REGISTER_BONUS_CENTS = int(os.environ.get("KY_REGISTER_BONUS_CENTS") or "15")
 except ValueError:
-    REGISTER_BONUS_CENTS = 30
+    REGISTER_BONUS_CENTS = 15
 try:
-    REGISTER_BONUS_MAX_USERS = int(os.environ.get("KY_REGISTER_BONUS_MAX_USERS") or "500")
+    REGISTER_BONUS_MAX_USERS = int(os.environ.get("KY_REGISTER_BONUS_MAX_USERS") or "800")
 except ValueError:
-    REGISTER_BONUS_MAX_USERS = 500
+    REGISTER_BONUS_MAX_USERS = 800
 
 _throttle_hits: Dict[str, list] = {}
 _throttle_lock = threading.Lock()

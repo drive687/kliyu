@@ -51,7 +51,7 @@
   `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。**聊天按实际 usage 全额结算，不再以预扣封顶**：预扣只是开聊门槛，超出部分照实补扣，余额可能变负，下一轮需充值；超出预扣的记录仍写 `data/chat_cost_overruns.log`。旧版「超出预扣由平台承担」曾导致 445 轮聊天只收回 ¥5.52、上游成本约 ¥7.66～9.00，已在 0.12.58 修正。
 - 管理员首页/充值页/我的：`#/admin`、`#/recharge`、`#/me`、`#/login`；`GET /api/me`, `/api/pricing`, `/api/orders`, `/api/ledger`；`POST /api/orders`, `/api/orders/mark-paid`, `/api/redeem`, `/api/admin/codes`, `/api/admin/order-review`。站长手动加余额：`GET /api/admin/users?q=`, `GET /api/admin/grants`, `POST /api/admin/balance`（0.12.80）。
 - 邮箱验证 / 找回密码：`POST /api/verify`（token 来自邮件）、`/api/resend-verify`、`/api/forgot`、`/api/reset`；页面 `#/verify`、`#/forgot`、`#/reset`。验证前不能新建/聊天/充值（403），验证后送 9 个示例角色。重置 token 30 分钟有效；忘记密码页无论邮箱是否存在都统一返回成功。
-- 新用户赠送：验证邮箱成功后送 **¥0.30**（30 分，`KY_REGISTER_BONUS_CENTS`）；`users` 总人数达到 **500** 后关闭（`KY_REGISTER_BONUS_MAX_USERS=500`，按总人数含未验证算）。记 `users.bonus_cents` 并写一条 `bonus` 账本。照无限的模式，同一 `signup_ip` 只送一次（`signup_ip` 在注册时记）。之后同 IP 的新号仍能验证、拿 9 个示例角色，但不再送钱。
+- 新用户赠送：验证邮箱成功后送 **¥0.15**（15 分，`KY_REGISTER_BONUS_CENTS`）；`users` 总人数达到 **800** 后关闭（`KY_REGISTER_BONUS_MAX_USERS=800`，按总人数含未验证算）。记 `users.bonus_cents` 并写一条 `bonus` 账本。照无限的模式，同一 `signup_ip` 只送一次（`signup_ip` 在注册时记）。之后同 IP 的新号仍能验证、拿 9 个示例角色，但不再送钱。
 - 验证页每 2.5 秒轮询 `/api/me`：手机上点完验证链接，另一个仍开着 `#/verify` 的页面会自动跳到角色列表；另有「我已点过验证，刷新状态」按钮。
 - 邮件走和无限同一套 SMTP（`KY_SMTP_HOST/PORT/USER/PASS` 从无限 env 复制），发件显示「跨领域」、主题带【跨领域】。本地 `KY_SITE_URL` 用本机地址，服务器是 `https://kliyu.cn`。
 - 通用支付回调（非支付宝/微信官方签名）：`POST /api/payments/callback`，header `X-KY-Callback-Token` = `KY_PAY_CALLBACK_TOKEN`，body `{"order_id","amount_cents","transaction_id"}`；金额必须等于 `pay_cents`，通过则自动到账、写入 `pay_ref`、幂等。官方支付宝/微信自动回调还需要官方商户 AppID/商户号、私钥/证书等，当前仍保留站长人工审核。
@@ -97,6 +97,14 @@
 - **修复**：未设 `KY_MEMORY_MODEL` 时，记忆整理默认改用 `glm-5.3-flashx`（领域上游，输入/输出 ¥0.17 / ¥0.63 每百万，和 DeepSeek Flash 几乎同价）；`MEMORY_MAX_TOKENS=2400`；解析失败会用「重新只回 JSON」再试一次；`upstream_text(..., meta=...)` 可回填 finish_reason / reasoning tokens；`data/memory_failures.log` 记失败的长度/token（**不写对话正文**）。
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
+
+## 0.12.87 新用户赠送 ¥0.15 / 上限 800 + 500 后补发 + 破甲组正式上线
+
+- 新验证用户赠送：`KY_REGISTER_BONUS_CENTS` 30 → **15**、`KY_REGISTER_BONUS_MAX_USERS` 500 → **800**（staging/prod app.env；app.py 默认值同步）。`register_bonus_status/offer` 跟着动态显示 ¥0.15 / 800。
+- 500 人关闭期间的补发：`ky_backfill_bonus_800_01287.py` 对 id 从第 500 名（id 502）起、`verified=1 AND bonus_cents=0` 且没有 `bonus` 账本的用户补 15 分、写 `ledger(kind=bonus, ref=backfill-500cap-20261225)`；同 signup_ip 已赠的跳过；带 `--apply` 才写入，可重复执行（更新条件防重）。未验证的等验证时走新 800 上限自动拿 15。
+- 正式这次由 dev 全量合并（0.12.87）：带上 **破甲组 4 个模型 + KY_POJIA_KEY**、`pojia_configured`、破甲组专用指令、0.12.85 意见收集箱回复、0.12.86 充值订单防重复。正式从 17 模型 → 21 个（17 常规 + 4 破甲组）。
+- 0.12.87 另有 staging/prod app.env 的 15/800 设置。
+- BUILD `0.12.87-2026-12-25`；`?v=0.12.87`；SW `kliyu-v44-bonus-pojia`。
 
 ## 0.12.86 充值订单防重复（同用户 pending 单复用 / 拦截）
 
