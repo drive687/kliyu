@@ -66,7 +66,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.97-2026-12-26"
+BUILD = "0.12.98-2026-12-26"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -1401,9 +1401,10 @@ _ANCIENT_CHAT_LAYER_CACHE: Dict[str, Any] = {"key": None, "text": ""}
 
 # 2026-12-24：用户给的「破甲组指令」只对破甲组 4 个模型生效。
 # 0.12.79 起换成实测更好的「破甲（最有效）」全文（v5.2）；Pro Max v5.1 / v5.0 留档。
+# 0.12.98：v5.3 = v5.2 + 用户 2026-12-26 给的 未命名.rtf 补充（追加在末尾【补充要求】）。
 # 原样收进 rules，不写进其它模型的 prompt；文件改了下次请求即生效。
-# v5.2 正文里有 4 个 {{char}} 占位符，build_system_prompt 会换成当前角色名。
-POJIA_INSTRUCTION_PATH = HERE / "rules" / "破甲组指令-v5.2-破甲最有效.txt"
+# 正文里有 4 个 {{char}} 占位符，build_system_prompt 会换成当前角色名。
+POJIA_INSTRUCTION_PATH = HERE / "rules" / "破甲组指令-v5.3-破甲最有效+补充.txt"
 _POJIA_INSTRUCTION_CACHE: Dict[str, Any] = {"key": None, "text": ""}
 
 
@@ -1764,7 +1765,7 @@ def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional
         if pojia_layer:
             # 破甲组专用指令追加在通用扮演层之后（只对 POJIA_CHAT_MODELS 生效）；
             # 破甲模型失败回退到普通 DeepSeek 时用原 payload，不会带上这段。
-            # v5.2 的 {{char}} 换成当前角色名，别把占位符原样丢给模型。
+            # 正文里的 {{char}} 换成当前角色名，别把占位符原样丢给模型。
             pojia_layer = pojia_layer.replace("{{char}}", str(values.get("name") or "角色"))
             layer = (layer + "\n\n" + pojia_layer) if layer else pojia_layer
     if not layer:
