@@ -16,23 +16,6 @@
   var TOP_NOTICE_ID = "2026-12-25-adult-only";
   var ANNOUNCEMENT_SEEN_KEY = "ky_announcement_seen_v1";
   var ACTIVITY_NOTICE_ID = "2026-12-25-free-parse";
-  var TRANSLATION_LANGS = [
-    { code: "zh-Hans", label: "简体中文", note: "Simplified Chinese" },
-    { code: "zh-Hant", label: "繁體中文", note: "Traditional Chinese" },
-    { code: "en", label: "English", note: "英语" },
-    { code: "ja", label: "日本語", note: "日语" },
-    { code: "ko", label: "한국어", note: "韩语" },
-    { code: "fr", label: "Français", note: "法语" },
-    { code: "de", label: "Deutsch", note: "德语" },
-    { code: "es", label: "Español", note: "西班牙语" },
-    { code: "pt", label: "Português", note: "葡萄牙语" },
-    { code: "it", label: "Italiano", note: "意大利语" },
-    { code: "ru", label: "Русский", note: "俄语" },
-    { code: "ar", label: "العربية", note: "阿拉伯语" },
-    { code: "th", label: "ไทย", note: "泰语" },
-    { code: "vi", label: "Tiếng Việt", note: "越南语" },
-    { code: "id", label: "Bahasa Indonesia", note: "印度尼西亚语" }
-  ];
 
   var state = {
     personas: [],
@@ -74,18 +57,6 @@
     return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
     });
-  }
-
-  function translationLangInfo(code) {
-    for (var i = 0; i < TRANSLATION_LANGS.length; i++) {
-      if (TRANSLATION_LANGS[i].code === code) return TRANSLATION_LANGS[i];
-    }
-    return null;
-  }
-
-  function translationLangLabel(code) {
-    var info = translationLangInfo(code);
-    return info ? info.label : (code || "");
   }
 
   function showToast(message, ms) {
@@ -349,7 +320,8 @@
     chat: '<path d="M4 4.5h16v13H9l-5 3v-16Z"/><path d="M8 9h8m-8 4h5"/>',
     compose: '<path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/>',
     person: '<circle cx="12" cy="7.5" r="3.8"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/>',
-    settings: '<circle cx="12" cy="12" r="3"/><path d="M19 12c0-.4 0-.8-.1-1.2l2-1.5-2-3.4-2.4 1c-.6-.5-1.3-.9-2-1.2L14 3h-4l-.5 2.7c-.7.3-1.4.7-2 1.2l-2.4-1-2 3.4 2 1.5c-.1.4-.1.8-.1 1.2s0 .8.1 1.2l-2 1.5 2 3.4 2.4-1c.6.5 1.3.9 2 1.2L10 21h4l.5-2.7c.7-.3 1.4-.7 2-1.2l2.4 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z"/>'
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19 12c0-.4 0-.8-.1-1.2l2-1.5-2-3.4-2.4 1c-.6-.5-1.3-.9-2-1.2L14 3h-4l-.5 2.7c-.7.3-1.4.7-2 1.2l-2.4-1-2 3.4 2 1.5c-.1.4-.1.8-.1 1.2s0 .8.1 1.2l-2 1.5 2 3.4 2.4-1c.6.5 1.3.9 2 1.2L10 21h4l.5-2.7c.7-.3 1.4-.7 2-1.2l2.4 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z"/>',
+    translate: '<path d="M3.5 19 7.5 7.5 11.5 19M4.8 15.3h5.4M13.5 7h6M16.5 5v3M13.5 10c1.2 4 3.4 6.3 6 8M19.5 10c-1.2 4-3.5 6.3-6 8"/>'
   };
 
   function sqIcon(name, cls) {
@@ -1290,9 +1262,8 @@
         '<div class="sq-header-actions">' +
           '<a class="sq-header-link" href="#/memory/' + persona.id + '" aria-label="共同记录" title="共同记录">' +
             sqIcon("book") + "<span>共同记录</span></a>" +
-          '<button type="button" class="translate-btn" id="translate-btn" aria-haspopup="dialog" aria-label="自动翻译：关闭">' +
-            '<span class="translate-btn-mark" aria-hidden="true">译</span>' +
-            '<span class="translate-btn-name" id="translate-btn-name">自动翻译</span>' +
+          '<button type="button" class="translate-btn is-on" id="translate-btn" role="switch" aria-checked="false" aria-label="取消语言转换" title="取消语言转换：关">' +
+            sqIcon("translate") +
           "</button>" +
           '<button type="button" class="model-btn" id="model-btn" aria-label="切换聊天模型">' +
             '<span class="model-btn-lead">模型</span>' +
@@ -1307,7 +1278,6 @@
         '<button type="button" class="chat-menu-item" role="menuitem" data-contact-open>售后 QQ 群 467086608</button>' +
         '<a class="chat-menu-item" role="menuitem" href="#/feedback">意见收集箱</a>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="model">切换聊天模型</button>' +
-        '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="translate" id="chat-menu-translate">自动翻译 · 关闭</button>' +
         '<a class="chat-menu-item" role="menuitem" href="#/appearance/' + persona.id + '">更改外观</a>' +
         '<a class="chat-menu-item" role="menuitem" href="#/memory/' + persona.id + '">导入旧对话</a>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="image">生成插画 · 按张收费</button>' +
@@ -1361,7 +1331,6 @@
       "</div>" +
       '<dialog class="card-dialog" id="card-dialog" aria-label="角色卡"></dialog>' +
       '<dialog class="card-dialog model-dialog" id="model-dialog" aria-label="选择聊天模型"></dialog>' +
-      '<dialog class="card-dialog translation-dialog" id="translation-dialog" aria-label="自动翻译"></dialog>' +
       '<dialog class="card-dialog edit-dialog" id="edit-dialog" aria-label="编辑消息"></dialog>' +
       '<dialog class="card-dialog export-dialog" id="export-dialog" aria-label="导出文件"></dialog>' +
       '<dialog class="card-dialog image-dialog" id="image-dialog" aria-label="生成插画"></dialog>' +
@@ -1401,8 +1370,9 @@
       who.appendChild(ai);
       body.appendChild(who);
     }
-    var diagramParts = splitDiagramBlocks(m.content || "");
-    var displayText = diagramParts ? diagramParts.text : (m.content || "");
+    var shownContent = messageDisplayText(m);
+    var diagramParts = splitDiagramBlocks(shownContent);
+    var displayText = diagramParts ? diagramParts.text : shownContent;
     var isCompanion = !!(persona && persona.card && persona.card.type === "companion");
     var bubbleTexts = isCompanion ? splitMessageBubbles(displayText) : [displayText];
     if (!bubbleTexts.length) bubbleTexts = [displayText];
@@ -1447,9 +1417,6 @@
       fig.appendChild(imgFoot);
       body.insertBefore(fig, text);
     }
-    if (isA && (m.translation || m.translation_pending)) {
-      appendTranslationPanel(body, m.translation || "", m.translation_lang || "", !!m.translation_pending);
-    }
     if (isA) {
       var costEl = messageCostEl(m.cost_cents, m.balance_after_cents);
       if (costEl) body.appendChild(costEl);
@@ -1468,6 +1435,12 @@
     check.setAttribute("aria-hidden", "true");
     wrap.appendChild(check);
     return wrap;
+  }
+
+  function messageDisplayText(m) {
+    if (!m) return "";
+    return (typeof m.translated_content === "string" && m.translated_content)
+      ? m.translated_content : (m.content || "");
   }
 
   function messageCostEl(cents, balanceAfter) {
@@ -1508,102 +1481,49 @@
     return out.length ? out : [s];
   }
 
-  // 与 app.py 的 split_translation_output 同一个约定：<translation>…</translation>。
-  // 流式读取时 tag 可能被拆在两个 chunk 之间，这里会把未闭合的 tag 尾巴藏起来。
-  // 服务端落库前会再拆一次，所以这里只影响流式中的临时显示。
-  function splitTranslationStream(text) {
-    var raw = String(text || "");
-    var openRe = /<translation(?:\s[^<>\n]{0,120})?>/ig;
-    var closeRe = /<\/translation\s*>/ig;
-    var pieces = [];
-    var bodies = [];
-    var pos = 0;
-    var found = false;
-    var closed = false;
-    while (true) {
-      openRe.lastIndex = pos;
-      var m = openRe.exec(raw);
-      if (!m) {
-        var rest = raw.slice(pos);
-        var tail = partialTranslationOpenStart(rest);
-        if (tail >= 0) {
-          pieces.push(rest.slice(0, tail));
-        } else {
-          pieces.push(rest);
-        }
-        break;
-      }
-      found = true;
-      pieces.push(raw.slice(pos, m.index));
-      closeRe.lastIndex = m.index + m[0].length;
-      var c = closeRe.exec(raw);
-      if (!c) {
-        bodies.push(raw.slice(m.index + m[0].length));
-        pos = raw.length;
-        closed = false;
-        break;
-      }
-      bodies.push(raw.slice(m.index + m[0].length, c.index));
-      pos = c.index + c[0].length;
-      closed = true;
-    }
-    var bodyText = pieces.join("").replace(/\s+$/, "");
-    var translation = bodies.join("\n\n").trim();
-    if (found && !closed) translation = trimPartialTranslationClose(translation);
-    return { content: bodyText, translation: translation, found: found, closed: closed };
-  }
-
-  function partialTranslationOpenStart(text) {
+  // 0.12.94：每句非中文后面的 <zh>中文译文</zh> 在界面上显示成行内
+  // 「（中文译文）」。服务端会存一份纯原文给历史上下文，另存一份展示文本。
+  // 这里同时处理流式 chunk 把 <zh> 标签切开的情况。
+  function trimPartialZhOpenTail(text) {
     var s = String(text || "");
     var low = s.toLowerCase();
-    var idx = low.lastIndexOf("<translation");
-    if (idx >= 0 && low.indexOf(">", idx) < 0) return idx;
+    var idx = low.lastIndexOf("<zh");
+    if (idx >= 0 && low.indexOf(">", idx) < 0 && s.length - idx <= 60) return s.slice(0, idx);
     var lt = low.lastIndexOf("<");
     if (lt >= 0) {
       var frag = low.slice(lt);
-      if (frag && frag.length < "<translation".length && "<translation".indexOf(frag) === 0) return lt;
-    }
-    return -1;
-  }
-
-  function trimPartialTranslationClose(text) {
-    var s = String(text || "");
-    var low = s.toLowerCase();
-    var lt = low.lastIndexOf("<");
-    if (lt >= 0) {
-      var frag = low.slice(lt);
-      if (frag.length < "</translation".length && "</translation".indexOf(frag) === 0) return s.slice(0, lt);
+      if (frag && frag.length < 3 && "<zh".indexOf(frag) === 0) return s.slice(0, lt);
     }
     return s;
   }
 
-  function appendTranslationPanel(body, text, lang, pending) {
-    var value = String(text || "").trim();
-    if (!value && !pending) return;
-    var box = document.createElement("div");
-    box.className = "msg-translation" + (pending ? " is-pending" : "");
-    if (lang) box.setAttribute("lang", lang);
-    var head = document.createElement("div");
-    head.className = "msg-translation-head";
-    var label = document.createElement("span");
-    label.className = "msg-translation-label";
-    label.textContent = (lang ? translationLangLabel(lang) + " · " : "") + "自动翻译";
-    head.appendChild(label);
-    if (pending) {
-      var state = document.createElement("span");
-      state.className = "msg-translation-state";
-      state.textContent = value ? "翻译中…" : "译文生成中…";
-      head.appendChild(state);
+  function trimPartialZhClose(text) {
+    var s = String(text || "");
+    var low = s.toLowerCase();
+    var idx = low.lastIndexOf("</zh");
+    if (idx >= 0 && !low.slice(idx).includes(">") && /^<\/zh\s*$/.test(low.slice(idx))) return s.slice(0, idx);
+    var lt = low.lastIndexOf("<");
+    if (lt >= 0) {
+      var frag = low.slice(lt);
+      if (frag && frag.length < 4 && "</zh".indexOf(frag) === 0) return s.slice(0, lt);
     }
-    box.appendChild(head);
-    if (value) {
-      var content = document.createElement("div");
-      content.className = "msg-translation-text";
-      content.setAttribute("dir", "auto");
-      content.textContent = value;
-      box.appendChild(content);
+    return s;
+  }
+
+  function formatInlineZh(text) {
+    var raw = trimPartialZhOpenTail(String(text || ""));
+    var re = /<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:<\/zh\s*>|$)/ig;
+    var out = "";
+    var pos = 0;
+    var m;
+    while ((m = re.exec(raw)) !== null) {
+      out += raw.slice(pos, m.index);
+      var translation = trimPartialZhClose(m[1]).trim();
+      if (translation) out += "（" + translation + "）";
+      pos = m.index + m[0].length;
     }
-    body.appendChild(box);
+    out += raw.slice(pos);
+    return out;
   }
 
   function hasDiagramBlock(content) {
@@ -2147,7 +2067,7 @@
     if (!chat || !list.length) return;
     var lines = ["跨领域 · " + chat.persona.name, ""];
     list.forEach(function (m) {
-      lines.push((m.role === "user" ? "我" : chat.persona.name) + "：" + (m.content || ""));
+      lines.push((m.role === "user" ? "我" : chat.persona.name) + "：" + messageDisplayText(m));
       lines.push("");
     });
     var blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
@@ -2541,104 +2461,47 @@
     if (btn) btn.setAttribute("aria-label", "切换聊天模型（当前：" + label + "）");
   }
 
-  function currentTranslationLang() {
-    return (state.user && state.user.translation_lang) || "";
+  function languageConversionDisabled() {
+    return !!(state.user && state.user.language_conversion_disabled);
   }
 
   function updateTranslateButton() {
-    var lang = currentTranslationLang();
-    var label = translationLangLabel(lang);
     var btn = $("#translate-btn");
-    if (btn) {
-      btn.classList.toggle("is-on", !!lang);
-      btn.setAttribute("aria-label", lang ? "自动翻译：已开启（" + label + "）" : "自动翻译：关闭");
-      btn.title = lang ? "自动翻译 · " + label : "自动翻译 · 关闭";
-    }
-    var name = $("#translate-btn-name");
-    if (name) name.textContent = lang ? label : "自动翻译";
-    var menu = $("#chat-menu-translate");
-    if (menu) menu.textContent = "自动翻译 · " + (lang ? label : "关闭");
+    if (!btn) return;
+    var disabled = languageConversionDisabled();
+    btn.classList.toggle("is-on", !disabled);
+    btn.classList.toggle("is-cancelled", disabled);
+    btn.setAttribute("aria-checked", disabled ? "true" : "false");
+    btn.title = disabled
+      ? "取消语言转换：开。模型只输出原生语言。"
+      : "取消语言转换：关。非中文句子后会自动附中文。";
   }
 
-  function translationSheetHTML() {
-    var current = currentTranslationLang();
-    var off = '<button type="button" class="model-row translation-row' + (!current ? " is-current" : "") +
-      '" data-translation-lang="" aria-pressed="' + (!current ? "true" : "false") + '">' +
-      '<span class="model-row-top"><strong>关闭自动翻译</strong><span class="tag">新回复只看原文</span>' +
-        (!current ? '<span class="model-current">使用中</span>' : "") +
-      "</span>" +
-      '<span class="model-row-note">之后的新回复不附译文；已经生成的译文不会删除。</span>' +
-    "</button>";
-    var rows = TRANSLATION_LANGS.map(function (item) {
-      var active = item.code === current;
-      return '<button type="button" class="model-row translation-row' + (active ? " is-current" : "") +
-        '" data-translation-lang="' + esc(item.code) + '" aria-pressed="' + (active ? "true" : "false") + '">' +
-        '<span class="model-row-top"><strong>' + esc(item.label) + "</strong>" +
-          '<span class="tag">' + esc(item.note) + "</span>" +
-          (active ? '<span class="model-current">使用中</span>' : "") +
-        "</span>" +
-      "</button>";
-    }).join("");
-    return '<div class="card-sheet model-sheet translation-sheet">' +
-      '<div class="sheet-head">' +
-        '<div><p class="eyebrow">自动翻译</p><h2 class="sheet-name">给 TA 的回复配一份译文</h2></div>' +
-        '<button type="button" class="sheet-close" id="translation-sheet-close" aria-label="关闭">×</button>' +
-      "</div>" +
-      '<p class="model-sheet-note">开启后，TA 每条新回复会保留原文，并在下面附上所选语言的译文；' +
-        "原文已经是该语言时不重复。只影响之后的新回复，已有的译文不会删除。" +
-        "翻译和回复一起生成，会按 token 计入本轮花费。" +
-      "</p>" +
-      '<div class="model-list">' + off + rows + "</div>" +
-    "</div>";
-  }
-
-  function saveTranslationLang(lang) {
+  function setLanguageConversionDisabled(disabled) {
     return api("/api/me/settings", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ translation_lang: lang })
+      body: JSON.stringify({ language_conversion_disabled: !!disabled })
     }).then(function (d) {
       state.user = d.user || state.user;
+      updateTranslateButton();
       return d;
     });
   }
 
-  function chooseTranslationLanguage(lang) {
-    var dialog = $("#translation-dialog");
-    var current = currentTranslationLang();
-    if (dialog && dialog.getAttribute("aria-busy") === "true") return;
-    if (lang && !translationLangInfo(lang)) return;
-    if (lang === current) {
-      if (dialog) dialog.close();
-      return;
-    }
-    if (dialog) dialog.setAttribute("aria-busy", "true");
-    saveTranslationLang(lang).then(function () {
-      if (dialog && dialog.open) dialog.close();
-      updateTranslateButton();
-      showToast(lang ? "已开启自动翻译：" + translationLangLabel(lang) + "。只对新回复生效。"
-        : "已关闭自动翻译。", 4200);
+  function toggleLanguageConversion() {
+    var btn = $("#translate-btn");
+    if (btn && btn.disabled) return;
+    var next = !languageConversionDisabled();
+    if (btn) btn.disabled = true;
+    setLanguageConversionDisabled(next).then(function () {
+      showToast(next ? "已取消语言转换：模型只输出原生语言。"
+        : "已恢复自动翻译：非中文句子后附中文。", 4200);
     }).catch(function (err) {
-      if (dialog) dialog.removeAttribute("aria-busy");
       showToast((err && err.message) || "没改成，再试一次。", 4600);
+    }).then(function () {
+      if (btn) btn.disabled = false;
     });
-  }
-
-  function openTranslationDialog() {
-    var dialog = $("#translation-dialog");
-    if (!dialog) return;
-    dialog.removeAttribute("aria-busy");
-    dialog.innerHTML = translationSheetHTML();
-    $("#translation-sheet-close").addEventListener("click", function () { dialog.close(); });
-    var rows = dialog.querySelectorAll("[data-translation-lang]");
-    Array.prototype.forEach.call(rows, function (row) {
-      row.addEventListener("click", function () {
-        chooseTranslationLanguage(row.getAttribute("data-translation-lang") || "");
-      });
-    });
-    dialog.onclick = function (ev) { if (ev.target === dialog) dialog.close(); };
-    if (typeof dialog.showModal === "function") dialog.showModal();
-    else dialog.setAttribute("open", "");
   }
 
   function modelSheetHTML(current) {
@@ -2906,7 +2769,7 @@
         closeMessagePopover();
         if (act === "edit") openEditMessage(m);
         else if (act === "copy") {
-          copyText(m.content || "").then(function () { showToast("已复制。"); })
+          copyText(messageDisplayText(m)).then(function () { showToast("已复制。"); })
             .catch(function () { showToast("复制失败，长按文字也能复制。"); });
         } else if (act === "regenerate") {
           regenerateMessage(m);
@@ -3054,8 +2917,7 @@
           id: doneEvent.message_id,
           role: "assistant",
           content: assistantContent,
-          translation: typeof doneEvent.translation === "string" ? doneEvent.translation : "",
-          translation_lang: typeof doneEvent.translation_lang === "string" ? doneEvent.translation_lang : "",
+          translated_content: typeof doneEvent.translated_content === "string" ? doneEvent.translated_content : "",
           cost_cents: typeof doneEvent.cost === "number" ? doneEvent.cost : 0,
           balance_after_cents: typeof doneEvent.balance_cents === "number" ? doneEvent.balance_cents : null,
           edited_at: 0,
@@ -3135,7 +2997,7 @@
     var form = $("#composer");
     if (!ta || !form) return;
     var translateBtn = $("#translate-btn");
-    if (translateBtn) translateBtn.addEventListener("click", openTranslationDialog);
+    if (translateBtn) translateBtn.addEventListener("click", toggleLanguageConversion);
     autoGrow(ta);
     ta.addEventListener("input", function () { autoGrow(ta); });
     ta.addEventListener("keydown", function (event) {
@@ -3339,7 +3201,6 @@
         if (item.tagName === "A") return;
         var action = item.getAttribute("data-chat-menu");
         if (action === "model") openModelDialog();
-        if (action === "translate") openTranslationDialog();
         if (action === "image") openImageDialog();
         if (action === "card") openCardDialog();
         else if (action === "select") startSelection();
@@ -3363,7 +3224,7 @@
     if (multiCopy) multiCopy.addEventListener("click", function () {
       var list = selectedMessages();
       if (!list.length) return;
-      copyText(list.map(function (m) { return m.content || ""; }).join("\n\n")).then(function () {
+      copyText(list.map(function (m) { return messageDisplayText(m); }).join("\n\n")).then(function () {
         showToast("已复制 " + list.length + " 条。");
       }).catch(function () { showToast("复制失败，再试一次。"); });
     });
@@ -3511,9 +3372,8 @@
 
     var failed = false;
     var assistantContent = "";
-    var requestTranslationLang = currentTranslationLang();
-    var assistantTranslation = "";
-    var assistantTranslationLang = "";
+    var requestAutoTranslate = !languageConversionDisabled();
+    var assistantDisplayFinal = "";
     var failure = null;
     var doneEvent = null;
     var interrupted = false;
@@ -3527,22 +3387,17 @@
       liveStopped = true;
       if (liveTimer) { clearTimeout(liveTimer); liveTimer = 0; }
     };
-    var liveView = function () {
-      if (!requestTranslationLang) {
-        return { content: assistantContent, translation: "", found: false, closed: false };
-      }
-      return splitTranslationStream(assistantContent);
+    var liveDisplayText = function () {
+      if (assistantDisplayFinal) return assistantDisplayFinal;
+      return requestAutoTranslate ? formatInlineZh(assistantContent) : assistantContent;
     };
     var drawLiveAssistant = function () {
       if (liveStopped || state.chat !== chat || !assistantContent) return;
-      var view = liveView();
+      var displayText = liveDisplayText();
       var liveOld = thread.querySelector(".msg-live");
       var liveNew = messageEl({
         role: "assistant",
-        content: view.content.slice(0, liveShown),
-        translation: view.translation,
-        translation_lang: requestTranslationLang,
-        translation_pending: !!(requestTranslationLang && view.found && !view.closed)
+        content: displayText.slice(0, liveShown)
       }, chat.persona);
       liveNew.classList.add("msg-live");
       if (liveOld && liveOld.parentNode) liveOld.parentNode.replaceChild(liveNew, liveOld);
@@ -3552,14 +3407,12 @@
     var tickLiveAssistant = function () {
       liveTimer = 0;
       if (liveStopped || state.chat !== chat) return;
-      var view = liveView();
-      var visibleLen = view.content.length;
+      var visibleLen = liveDisplayText().length;
       if (liveShown < visibleLen) {
         var step = Math.max(1, Math.ceil(visibleLen / 70));
         liveShown = Math.min(visibleLen, liveShown + step);
         drawLiveAssistant();
       } else if (assistantContent) {
-        // 译文流进来时正文长度不变，也要重画下面的译文面板。
         drawLiveAssistant();
       }
       if (liveShown < visibleLen) {
@@ -3638,11 +3491,11 @@
             if (failure) throw new Error(failure);
             if (!assistantContent.trim()) throw new Error("TA 没有回答，再试一次。");
             if (doneEvent && typeof doneEvent.content === "string") assistantContent = doneEvent.content;
-            if (doneEvent && typeof doneEvent.translation === "string") assistantTranslation = doneEvent.translation;
-            if (doneEvent && typeof doneEvent.translation_lang === "string") {
-              assistantTranslationLang = doneEvent.translation_lang;
+            if (doneEvent && typeof doneEvent.translated_content === "string") {
+              assistantDisplayFinal = doneEvent.translated_content;
             }
-            if (liveShown > assistantContent.length) liveShown = assistantContent.length;
+            if (!assistantDisplayFinal) assistantDisplayFinal = assistantContent;
+            if (liveShown > assistantDisplayFinal.length) liveShown = assistantDisplayFinal.length;
 
             var applyFinalReply = function () {
               if (state.chat === chat) {
@@ -3657,8 +3510,7 @@
                   id: doneEvent && doneEvent.message_id ? doneEvent.message_id : undefined,
                   role: "assistant",
                   content: assistantContent,
-                  translation: assistantTranslation,
-                  translation_lang: assistantTranslationLang,
+                  translated_content: assistantDisplayFinal !== assistantContent ? assistantDisplayFinal : "",
                   cost_cents: doneEvent && typeof doneEvent.cost === "number" ? doneEvent.cost : 0,
                   balance_after_cents: doneEvent && typeof doneEvent.balance_cents === "number" ? doneEvent.balance_cents : null,
                   edited_at: 0,
@@ -3685,7 +3537,7 @@
               }
             };
             liveDone = true;
-            if (liveShown >= assistantContent.length) {
+            if (liveShown >= assistantDisplayFinal.length) {
               stopLiveAssistant();
               applyFinalReply();
               return;
@@ -4702,12 +4554,6 @@
     ++state.renderSeq;
     state.chat = null;
     var u = state.user || {};
-    var translationOptions = '<option value="">关闭（新回复不再附译文）</option>' +
-      TRANSLATION_LANGS.map(function (item) {
-        return '<option value="' + esc(item.code) + '"' +
-          (item.code === currentTranslationLang() ? " selected" : "") + ">" +
-          esc(item.label) + "</option>";
-      }).join("");
     app.innerHTML = '<div class="page auth-page">' + topbarHTML() +
       '<main class="auth-main"><section class="auth-card settings-card">' +
         '<p class="eyebrow">账号设置</p>' +
@@ -4735,12 +4581,10 @@
         "</section>" +
         '<section class="settings-block">' +
           "<h2>自动翻译</h2>" +
-          '<div class="settings-translate-row">' +
-            '<label for="pref-translation">在 AI 回复下附译文</label>' +
-            '<select id="pref-translation">' + translationOptions + "</select>" +
-          "</div>" +
-          '<p class="muted small">开启后，TA 每条新回复会保留原文，并在下面附上所选语言的译文；' +
-            "只影响之后的新回复，原文和已有译文都不会改或删。翻译和回复一起生成，按 token 计入本轮花费。" +
+          '<label class="toggle-line"><input type="checkbox" id="pref-cancel-translation"' +
+            (u.language_conversion_disabled ? " checked" : "") + "> <span>取消语言转换</span></label>" +
+          '<p class="muted small">关闭时，模型遇到非中文句子会在原句后自动附上「（中文译文）」；' +
+            "开启后只用原生语言回复，不加译文。只影响之后的新回复；翻译和回复一起生成，按 token 计入本轮花费。" +
           "</p>" +
         "</section>" +
         '<p class="auth-alt"><a href="#/privacy">隐私说明</a> · <a href="#/me">← 回我的</a></p>' +
@@ -4797,18 +4641,18 @@
     }
     bindToggle("#pref-hide-own", "hide_own_avatar");
     bindToggle("#pref-hide-other", "hide_other_avatar");
-    var translationSel = $("#pref-translation");
-    if (translationSel) translationSel.addEventListener("change", function () {
-      var lang = translationSel.value;
-      translationSel.disabled = true;
-      saveTranslationLang(lang).then(function () {
-        showToast(lang ? "已开启自动翻译：" + translationLangLabel(lang) + "。只对新回复生效。"
-          : "已关闭自动翻译。", 4200);
+    var cancelTranslation = $("#pref-cancel-translation");
+    if (cancelTranslation) cancelTranslation.addEventListener("change", function () {
+      var disabled = cancelTranslation.checked;
+      cancelTranslation.disabled = true;
+      setLanguageConversionDisabled(disabled).then(function () {
+        showToast(disabled ? "已开启取消语言转换：模型只输出原生语言。"
+          : "已恢复自动翻译：非中文句子后附中文。", 4200);
       }).catch(function (err) {
-        translationSel.value = currentTranslationLang();
+        cancelTranslation.checked = !disabled;
         showToast((err && err.message) || "没改成，再试一次。", 4600);
       }).then(function () {
-        translationSel.disabled = false;
+        cancelTranslation.disabled = false;
       });
     });
   }
