@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.87-2026-12-25"
+BUILD = "0.12.88-2026-12-25"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -865,10 +865,10 @@ def register_bonus_offer(conn: sqlite3.Connection) -> str:
     info = register_bonus_status(conn)
     if info["active"]:
         if info["max_users"] <= 0:
-            return "¥%.2f 余额和 10 个示例角色" % (info["cents"] / 100.0)
-        return "¥%.2f 余额和 10 个示例角色（注册用户达到 %d 人后停止赠送）" % (
+            return "¥%.2f 余额和 11 个示例角色" % (info["cents"] / 100.0)
+        return "¥%.2f 余额和 11 个示例角色（注册用户达到 %d 人后停止赠送）" % (
             info["cents"] / 100.0, info["max_users"])
-    return "10 个示例角色"
+    return "11 个示例角色"
 
 
 def init_db() -> None:
@@ -1166,13 +1166,37 @@ def get_message(conn: sqlite3.Connection, mid: int, owner_id: int) -> sqlite3.Ro
     return row
 
 
+def message_balance_after_map(conn: sqlite3.Connection, rows) -> Dict[str, int]:
+    """按 message id 找这条回复扣完后的余额。
+
+    聊天结算写 ledger(kind='chat', ref=str(message_id))，有角色发图时同一 ref 还会
+    再写一条 kind='image'。同一个 ref 按 id 取最后一条，就是该回复全部扣完后的余额。
+    旧消息没有账本映射的话不返回（前端只显示“本轮花费”）。
+    """
+    refs = [str(int(r["id"])) for r in rows if int(r["cost_cents"] or 0) > 0]
+    if not refs:
+        return {}
+    out: Dict[str, int] = {}
+    for i in range(0, len(refs), 400):
+        chunk = refs[i:i + 400]
+        q = ("SELECT ref, balance_cents FROM ledger WHERE ref IN (%s) "
+             "AND kind IN ('chat', 'image') ORDER BY id" % ",".join("?" for _ in chunk))
+        for r in conn.execute(q, chunk).fetchall():
+            out[str(r["ref"])] = int(r["balance_cents"])
+    return out
+
+
 def messages_for(conn: sqlite3.Connection, persona_id: int) -> List[Dict[str, Any]]:
     rows = conn.execute(
         "SELECT id, role, content, created_at, cost_cents, edited_at, image_id FROM messages "
         "WHERE persona_id = ? ORDER BY id",
         (persona_id,),
     ).fetchall()
-    return [dict(x) for x in rows]
+    out = [dict(x) for x in rows]
+    bals = message_balance_after_map(conn, rows)
+    for x in out:
+        x["balance_after_cents"] = bals.get(str(x["id"]))
+    return out
 
 
 def list_personas(conn: sqlite3.Connection, owner_id: int) -> List[Dict[str, Any]]:
@@ -1212,7 +1236,7 @@ def list_personas(conn: sqlite3.Connection, owner_id: int) -> List[Dict[str, Any
 
 
 def seed_demo_personas(conn: sqlite3.Connection, owner_id: int, force: bool = False) -> int:
-    """验证邮箱后，给新玩家复制 10 个 Gemini 示例角色（只复制角色卡，不复制别人的对话）。"""
+    """验证邮箱后，给新玩家复制 11 个 Gemini 示例角色（只复制角色卡，不复制别人的对话）。"""
     if not force and conn.execute("SELECT 1 FROM personas WHERE owner_id = ? LIMIT 1", (owner_id,)).fetchone():
         return 0
     made = 0
@@ -3077,26 +3101,11 @@ class Handler(BaseHTTPRequestHandler):
             u = self.require_user()
             with db() as conn:
                 row = get_persona(conn, pid, int(u["id"]))
-                msgs = conn.execute(
-                    "SELECT id, role, content, created_at, cost_cents, edited_at, image_id FROM messages WHERE persona_id = ? ORDER BY id",
-                    (pid,),
-                ).fetchall()
                 return self.send_json(
                     200,
                     {
                         "persona": persona_payload(row),
-                        "messages": [
-                            {
-                                "id": x["id"],
-                                "role": x["role"],
-                                "content": x["content"],
-                                "created_at": x["created_at"],
-                                "cost_cents": x["cost_cents"],
-                                "edited_at": x["edited_at"],
-                                "image_id": x["image_id"],
-                            }
-                            for x in msgs
-                        ],
+                        "messages": messages_for(conn, pid),
                     },
                 )
         m = re.fullmatch(r"/api/personas/(\d+)/messages", path)
@@ -3105,11 +3114,7 @@ class Handler(BaseHTTPRequestHandler):
             u = self.require_user()
             with db() as conn:
                 get_persona(conn, pid, int(u["id"]))
-                msgs = conn.execute(
-                    "SELECT id, role, content, created_at, cost_cents, edited_at, image_id FROM messages WHERE persona_id = ? ORDER BY id",
-                    (pid,),
-                ).fetchall()
-                return self.send_json(200, {"messages": [dict(x) for x in msgs]})
+                return self.send_json(200, {"messages": messages_for(conn, pid)})
         m = re.fullmatch(r"/api/personas/(\d+)/memory", path)
         if m:
             pid = int(m.group(1))
