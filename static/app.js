@@ -1335,7 +1335,7 @@
       body.insertBefore(fig, text);
     }
     if (isA) {
-      var costEl = messageCostEl(m.cost_cents);
+      var costEl = messageCostEl(m.cost_cents, m.balance_after_cents);
       if (costEl) body.appendChild(costEl);
       var fileCard = documentFileCardEl(m);
       if (fileCard) body.appendChild(fileCard);
@@ -1354,11 +1354,12 @@
     return wrap;
   }
 
-  function messageCostEl(cents) {
+  function messageCostEl(cents, balanceAfter) {
     if (typeof cents !== "number" || cents <= 0) return null;
     var el = document.createElement("div");
     el.className = "msg-cost";
-    el.textContent = "本轮花费 " + money(cents);
+    el.textContent = "本轮花费 " + money(cents) +
+      (typeof balanceAfter === "number" ? " · 余额剩余 " + money(balanceAfter) : "");
     return el;
   }
 
@@ -2739,6 +2740,7 @@
           role: "assistant",
           content: assistantContent,
           cost_cents: typeof doneEvent.cost === "number" ? doneEvent.cost : 0,
+          balance_after_cents: typeof doneEvent.balance_cents === "number" ? doneEvent.balance_cents : null,
           edited_at: 0,
           image_id: doneEvent.image_id || 0
         });
@@ -3310,6 +3312,7 @@
                   role: "assistant",
                   content: assistantContent,
                   cost_cents: doneEvent && typeof doneEvent.cost === "number" ? doneEvent.cost : 0,
+                  balance_after_cents: doneEvent && typeof doneEvent.balance_cents === "number" ? doneEvent.balance_cents : null,
                   edited_at: 0,
                   image_id: doneEvent && doneEvent.image_id ? doneEvent.image_id : 0
                 });
@@ -3424,12 +3427,12 @@
         ? "；注册用户达到 " + b.max_users + " 人后停止赠送"
         : "";
       return kind === "verify"
-        ? "验证后会送你 " + money(b.cents) + " 余额和 10 个示例角色" + cap + "。"
-        : "新用户验证邮箱后送 " + money(b.cents) + " 余额和 10 个示例角色" + cap + "。";
+        ? "验证后会送你 " + money(b.cents) + " 余额和 11 个示例角色" + cap + "。"
+        : "新用户验证邮箱后送 " + money(b.cents) + " 余额和 11 个示例角色" + cap + "。";
     }
     return kind === "verify"
-      ? "验证后会送你 10 个示例角色。"
-      : "新用户验证邮箱后送 10 个示例角色。";
+      ? "验证后会送你 11 个示例角色。"
+      : "新用户验证邮箱后送 11 个示例角色。";
   }
 
   function renderLogin(mode) {
@@ -3968,7 +3971,7 @@
             (replied ? '<div class="feedback-reply admin-feedback-reply"><p class="feedback-reply-label">站长回复 · ' +
               esc(timeText(f.reply_at)) + '</p><p class="feedback-reply-body">' + esc(reply) + "</p></div>" : "") +
             '<div class="field admin-feedback-reply-field"><textarea data-feedback-reply-input="' + esc(f.id) +
-              '" rows="2" maxlength="2000" placeholder="回复玩家（玩家本人会在意见箱看到）">' + esc(reply) + "</textarea></div>" +
+              '" rows="2" maxlength="2000" placeholder="回复玩家（发送后会清空，玩家本人可见）"></textarea></div>' +
             '<div class="admin-actions">' +
               (isUnread ? '<button type="button" class="btn btn-ink btn-small" data-feedback="read" data-feedback-id="' + esc(f.id) + '">标为已读</button>' : "") +
               '<button type="button" class="btn btn-ink btn-small" data-feedback="reply" data-feedback-id="' + esc(f.id) + '">' + (replied ? "修改回复" : "回复") + "</button>" +
