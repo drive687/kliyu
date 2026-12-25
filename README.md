@@ -46,7 +46,7 @@
   - 金额 ¥1–¥5000；`pay_cents` 自动加 1–99 分尾数区分订单，不是手续费，全额到账。
   - 未标记付款 15 分钟失效；点了「我已付款」后 24 小时等站长审核。站长页面 `/admin` 可以「通过 / 拒绝」；通过后余额 = `pay_cents`（含尾数）。
   - 兑换码 `KY…`：站长生成，一次性使用；`/recharge` 可以兑。
-- 计价：`chat_prices.json` 是 2026-12-24 的价目快照（输入/输出，分 / 百万 token；0.12.76 起非破甲 17 个 = 上游成本 ×2.20；破甲组的 GLM 5.3 Flash 无审查版、DeepSeek V4.1 Flash 破甲版 = ×2.40，GLM 5.3 破甲版、Kimi K3.1 Pro 无审查版 = ×2.20），`/api/pricing` 可读。
+- 计价：`chat_prices.json` 是 2026-12-26 的价目快照（输入/输出，分 / 百万 token；0.12.100 起非破甲 17 个 = 上游成本 ×2.20；破甲组便宜档 3 个——GLM 5.3 Flash 无审查版、DeepSeek V4.1 Flash 破甲版、DeepSeek V4.1 Flash 1214 破甲版 = ×2.40，GLM 5.3 破甲版 = ×2.20；Kimi K3.1 Pro 无审查版因上游下架已禁用），`/api/pricing` 可读。
 - **0.12.89 限时活动**：每个用户一次「让 AI 帮我整理」完整免单（整理 + 自动创意补全）。`users.parse_free_used` 记录是否用过（新老用户默认 0）；首次整理原子占名额，整理失败退回；`KY_FREE_PARSE_ENABLED=0` 可关活动。免单不扣余额，只写一条 `ledger(kind=parse_free, amount_cents=0, ref=free-parse-20261225)`；`/api/me` 的 `user.free_parse_available` 暴露资格。
   前端不再提“和无限同价”，只显示价格表和「按模型用量计费」。公式：
   `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。**聊天按实际 usage 全额结算，不再以预扣封顶**：预扣只是开聊门槛，超出部分照实补扣，余额可能变负，下一轮需充值；超出预扣的记录仍写 `data/chat_cost_overruns.log`。旧版「超出预扣由平台承担」曾导致 445 轮聊天只收回 ¥5.52、上游成本约 ¥7.66～9.00，已在 0.12.58 修正。
@@ -99,6 +99,15 @@
 - **修复**：未设 `KY_MEMORY_MODEL` 时，记忆整理默认改用 `glm-5.3-flashx`（领域上游，输入/输出 ¥0.17 / ¥0.63 每百万，和 DeepSeek Flash 几乎同价）；`MEMORY_MAX_TOKENS=2400`；解析失败会用「重新只回 JSON」再试一次；`upstream_text(..., meta=...)` 可回填 finish_reason / reasoning tokens；`data/memory_failures.log` 记失败的长度/token（**不写对话正文**）。
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
+
+## 0.12.100 上游 12-26 调价同步；破甲组换新（仅 staging）
+
+- 2026-12-26 03:30 拉取领域 `/api/pricing`：44 条全品类、22 条文本；`/api/service-status` 44 个全 healthy。按 0.12.76 口径（非破甲 ×2.20；破甲便宜档 ×2.40，GLM 5.3 破甲 ×2.20）重算。
+- 常规涨价 7 个：`deepseek-flash` 33/132→**49/194**、`gpt-6-astra` 330/1650→**396/1980**、`minimax-m4` 262/1010→**403/1556**、`kimi-k3.1-pro` 275/1375→**410/2137**、`glm-5.3-flashx` 38/139→**49/181**、`glm-5.3` 71/220→**608/1906**、`gemini-4-argon` 546/2728→**627/3135**。其余 10 个常规（含 qwen3.7-plus）价没动；千问仍按不鸣旧口径，无价格接口可复核。
+- 破甲现有两个涨：`deepseek-v4.1-flash-abliterated` 504/1704→**552/1880**、`glm-5.3-flash-uncensored` 480/1440→**598/2170**；`glm-5.3-abliterated` 保持 2464/8360。
+- `kimi-k3.1-pro-uncensored`：上游 `/api/pricing` 与 `/v1/models` 都已没有，直调 503「model_maintenance，上游暂时无商家，未扣费」。加入 `DISABLED_CHAT_MODELS`、从价格和展示快照中移除；正式库有 3 个角色选着它，但历史里没有它产生的消息，之后回默认聊天模型。
+- 新增 `deepseek-v4.1-flash-1214-abliterated`（DeepSeek V4.1 Flash 1214 破甲版，1M 上下文）：领域粉丝价 2.80/11.18 元，按便宜档 ×2.40 = **672 / 2684** 分；用户已给破甲组 key 放行，`/v1/models` 现在 4 个，并加入 `POJIA_CHAT_MODELS` 与展示元数据。
+- BUILD 0.12.100-2026-12-26 / ?v=0.12.100；SW `kliyu-v54-upstream-price-1226`。**只发 staging，正式仍是 0.12.97，未动。**
 
 ## 0.12.99 破甲组指令 v5.4：补充要求与 v5.2 的冲突已自动化解
 

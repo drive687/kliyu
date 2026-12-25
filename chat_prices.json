@@ -1,5 +1,5 @@
 {
-  "source": "2026-12-24 0.12.76: 21 models. Non-破甲 17 at upstream fan price x2.20; 破甲组: deepseek-v4.1-flash-abliterated and glm-5.3-flash-uncensored at x2.40; glm-5.3-abliterated and kimi-k3.1-pro-uncensored at x2.20. All ceil to cent. qwen3.7-plus BY-default; deepseek-flash request alias=deepseek-v4.1-flash-1017",
+  "source": "2026-12-26 0.12.100: 21 models. Non-破甲 17 at upstream fan price x2.20; 破甲 cheap tier at x2.40 (deepseek-v4.1-flash-abliterated, glm-5.3-flash-uncensored, deepseek-v4.1-flash-1214-abliterated); glm-5.3-abliterated at x2.20. All ceil to cent. qwen3.7-plus BY-default; deepseek-flash request alias=deepseek-v4.1-flash-1017; kimi-k3.1-pro-uncensored removed (no upstream channel)",
   "unit": "cents per 1,000,000 tokens",
   "chat": {
     "claude-sonnet-5-5": {
@@ -7,16 +7,16 @@
       "out": 495
     },
     "deepseek-flash": {
-      "in": 33,
-      "out": 132
+      "in": 49,
+      "out": 194
     },
     "deepseek-v4-pro": {
       "in": 2823,
       "out": 8469
     },
     "gemini-4-argon": {
-      "in": 546,
-      "out": 2728
+      "in": 627,
+      "out": 3135
     },
     "gemini-4-carbon": {
       "in": 1848,
@@ -35,8 +35,8 @@
       "out": 2376
     },
     "gpt-6-astra": {
-      "in": 330,
-      "out": 1650
+      "in": 396,
+      "out": 1980
     },
     "gpt-6.2-sol": {
       "in": 212,
@@ -51,40 +51,40 @@
       "out": 594
     },
     "minimax-m4": {
-      "in": 262,
-      "out": 1010
+      "in": 403,
+      "out": 1556
     },
     "glm-5.3": {
-      "in": 71,
-      "out": 220
+      "in": 608,
+      "out": 1906
     },
     "glm-5.3-flashx": {
-      "in": 38,
-      "out": 139
+      "in": 49,
+      "out": 181
     },
     "kimi-k3.1-pro": {
-      "in": 275,
-      "out": 1375
+      "in": 410,
+      "out": 2137
     },
     "qwen3.7-plus": {
       "in": 445,
       "out": 1769
     },
     "deepseek-v4.1-flash-abliterated": {
-      "in": 504,
-      "out": 1704
+      "in": 552,
+      "out": 1880
     },
     "glm-5.3-abliterated": {
       "in": 2464,
       "out": 8360
     },
     "glm-5.3-flash-uncensored": {
-      "in": 480,
-      "out": 1440
+      "in": 598,
+      "out": 2170
     },
-    "kimi-k3.1-pro-uncensored": {
-      "in": 4620,
-      "out": 22880
+    "deepseek-v4.1-flash-1214-abliterated": {
+      "in": 672,
+      "out": 2684
     }
   }
 }

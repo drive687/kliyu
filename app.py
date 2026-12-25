@@ -66,7 +66,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.99-2026-12-26"
+BUILD = "0.12.100-2026-12-26"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -83,9 +83,9 @@ POJIA_BASE = (os.environ.get("KY_POJIA_BASE") or UPSTREAM_BASE).rstrip("/")
 POJIA_KEY = os.environ.get("KY_POJIA_KEY") or ""
 POJIA_CHAT_MODELS = {
     "deepseek-v4.1-flash-abliterated",
+    "deepseek-v4.1-flash-1214-abliterated",
     "glm-5.3-abliterated",
     "glm-5.3-flash-uncensored",
-    "kimi-k3.1-pro-uncensored",
 }
 # 跨领域 token 没被放行 deepseek-flash；领域同价的 V4.1 Flash 快照
 # deepseek-v4.1-flash-1017 已放行并实测可用。站内 ID、展示和计费不变。
@@ -117,7 +117,9 @@ CHAT_MODEL = (
 # 2026-12-20: Claude Opus 5.5 的上游 usage 把 prompt cache 读/写放大成 30 万+ prompt_tokens，
 # 单轮结算异常，先下架。2026-12-22 用户确认不再使用：价格表和目录快照已删；
 # 这里保留过滤，挡住领域 /api/pricing 里仍会返回的同名项。
-DISABLED_CHAT_MODELS = {"claude-opus-5-5"}
+# 2026-12-26: kimi-k3.1-pro-uncensored 上游下架（503 / 无商家），同 Opus 走 disabled，
+# 旧角色下次 effective_chat_model() 回默认聊天模型。
+DISABLED_CHAT_MODELS = {"claude-opus-5-5", "kimi-k3.1-pro-uncensored"}
 
 
 def chain_for(primary: str) -> List[str]:
@@ -402,9 +404,10 @@ def send_mail(to: str, subject: str, body: str) -> bool:
 
 
 def load_chat_prices() -> Dict[str, Dict[str, float]]:
-    """价格快照（分 / 百万 token）。2026-12-24 0.12.76 起：非破甲 17 个
-    上游成本 ×2.20；破甲组里便宜的两个（glm-5.3-flash-uncensored、
-    deepseek-v4.1-flash-abliterated）×2.40，贵的两个 ×2.20。均向上取整到分。"""
+    """价格快照（分 / 百万 token）。2026-12-26 0.12.100 起：非破甲 17 个
+    上游成本 ×2.20；破甲组便宜档（glm-5.3-flash-uncensored、
+    deepseek-v4.1-flash-abliterated、deepseek-v4.1-flash-1214-abliterated）×2.40，
+    glm-5.3-abliterated ×2.20。均向上取整到分。"""
     try:
         d = json.loads(CHAT_PRICES_FILE.read_text(encoding="utf-8"))
         src = d.get("chat") if isinstance(d, dict) else None
