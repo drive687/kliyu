@@ -55,7 +55,7 @@ DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 
-BUILD = "0.12.88-2026-12-25"
+BUILD = "0.12.89-2026-12-25"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -341,13 +341,19 @@ WECHAT_RECHARGE_ENABLED = (
     os.environ.get("KY_WECHAT_RECHARGE_ENABLED") or ""
 ).strip().lower() in ("1", "true", "yes", "on")
 try:
-    REGISTER_BONUS_CENTS = int(os.environ.get("KY_REGISTER_BONUS_CENTS") or "15")
+    REGISTER_BONUS_CENTS = int(os.environ.get("KY_REGISTER_BONUS_CENTS") or "20")
 except ValueError:
-    REGISTER_BONUS_CENTS = 15
+    REGISTER_BONUS_CENTS = 20
 try:
     REGISTER_BONUS_MAX_USERS = int(os.environ.get("KY_REGISTER_BONUS_MAX_USERS") or "800")
 except ValueError:
     REGISTER_BONUS_MAX_USERS = 800
+
+# 0.12.89：限时活动「整理人设免单」一次。users.parse_free_used 记录是否用过；
+# 关活动时把 KY_FREE_PARSE_ENABLED 设为 0（新老用户已领的也不再生效）。
+FREE_PARSE_ENABLED = (os.environ.get("KY_FREE_PARSE_ENABLED") or "1").strip().lower() not in (
+    "0", "false", "no", "off",
+)
 
 _throttle_hits: Dict[str, list] = {}
 _throttle_lock = threading.Lock()
@@ -635,6 +641,9 @@ def user_payload(row: sqlite3.Row) -> Dict[str, Any]:
         "avatar": ("/api/me/avatar?v=" + media_version(avatar)) if avatar else "",
         "hide_own_avatar": bool(row["hide_own_avatar"]),
         "hide_other_avatar": bool(row["hide_other_avatar"]),
+        "free_parse_available": bool(
+            FREE_PARSE_ENABLED and not int(row["parse_free_used"] or 0)
+        ),
     }
 
 
@@ -733,7 +742,8 @@ CREATE TABLE IF NOT EXISTS users (
     bonus_cents INTEGER NOT NULL DEFAULT 0,
     avatar TEXT NOT NULL DEFAULT '',
     hide_own_avatar INTEGER NOT NULL DEFAULT 0,
-    hide_other_avatar INTEGER NOT NULL DEFAULT 0
+    hide_other_avatar INTEGER NOT NULL DEFAULT 0,
+    parse_free_used INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS personas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -904,6 +914,7 @@ def init_db() -> None:
             ("avatar", "ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''"),
             ("hide_own_avatar", "ALTER TABLE users ADD COLUMN hide_own_avatar INTEGER NOT NULL DEFAULT 0"),
             ("hide_other_avatar", "ALTER TABLE users ADD COLUMN hide_other_avatar INTEGER NOT NULL DEFAULT 0"),
+            ("parse_free_used", "ALTER TABLE users ADD COLUMN parse_free_used INTEGER NOT NULL DEFAULT 0"),
         ):
             if col not in ucols:
                 conn.execute(ddl)
@@ -3032,6 +3043,7 @@ class Handler(BaseHTTPRequestHandler):
                     "upstream_configured": bool(UPSTREAM_KEY),
                     "buming_configured": bool(BUMING_KEY),
                     "pojia_configured": bool(POJIA_KEY),
+                    "free_parse_enabled": bool(FREE_PARSE_ENABLED),
                 },
             )
         if path == "/api/me":
@@ -3933,30 +3945,48 @@ class Handler(BaseHTTPRequestHandler):
             approx_tokens(CARD_PARSE_PROMPT) + approx_tokens(text) + 100,
             PARSE_MAX_TOKENS,
         )
-        if int(u["balance_cents"] or 0) < parse_est:
-            raise ApiError(402, "余额不足：整理预计需 ¥%.2f，当前余额 ¥%.2f。请先去充值。" % (
-                parse_est / 100, int(u["balance_cents"] or 0) / 100))
+
+        # 0.12.89 限时活动：每个用户一次「整理人设」免单（整理 + 创意补全一起免）。
+        # 先原子占住名额（parse_free_used 0→1），防止并发两次都免单；整理失败才退回名额。
+        free_parse = False
         with _db_lock, db() as conn:
-            cur = conn.execute(
-                "UPDATE users SET balance_cents = balance_cents - ? WHERE id = ? AND balance_cents >= ?",
-                (parse_est, uid, parse_est),
-            )
-            if cur.rowcount != 1:
-                raise ApiError(402, "余额不足，请先去充值。")
-            bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+            if FREE_PARSE_ENABLED:
+                cur = conn.execute(
+                    "UPDATE users SET parse_free_used = 1 WHERE id = ? AND parse_free_used = 0",
+                    (uid,),
+                )
+                free_parse = cur.rowcount == 1
+            if not free_parse:
+                cur = conn.execute(
+                    "UPDATE users SET balance_cents = balance_cents - ? "
+                    "WHERE id = ? AND balance_cents >= ?",
+                    (parse_est, uid, parse_est),
+                )
+                if cur.rowcount != 1:
+                    raise ApiError(402, "余额不足：整理预计需 ¥%.2f，当前余额 ¥%.2f。请先去充值。" % (
+                        parse_est / 100, int(u["balance_cents"] or 0) / 100))
+            bal = int(conn.execute(
+                "SELECT balance_cents FROM users WHERE id = ?", (uid,)
+            ).fetchone()[0])
 
         p_usage: Dict[str, int] = {}
         try:
             card, parse_used = parse_persona_with_chain(text, p_usage)
         except UpstreamError as e:
             with _db_lock, db() as conn:
-                conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
-                             (parse_est, uid))
+                if free_parse:
+                    conn.execute("UPDATE users SET parse_free_used = 0 WHERE id = ?", (uid,))
+                else:
+                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                                 (parse_est, uid))
             raise ApiError(502, e.args[0] if e.args else "整理失败，请再试一次。")
         except Exception:
             with _db_lock, db() as conn:
-                conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
-                             (parse_est, uid))
+                if free_parse:
+                    conn.execute("UPDATE users SET parse_free_used = 0 WHERE id = ?", (uid,))
+                else:
+                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                                 (parse_est, uid))
             raise
 
         p_pt = int(p_usage.get("prompt_tokens") or 0)
@@ -3964,17 +3994,24 @@ class Handler(BaseHTTPRequestHandler):
             p_pt = approx_tokens(CARD_PARSE_PROMPT) + approx_tokens(text) + 100
         p_ct = int(p_usage.get("completion_tokens") or 0) or max(1, approx_tokens(json.dumps(card, ensure_ascii=False)))
         p_actual = token_cost_cents(parse_used, p_pt, p_ct)
-        with _db_lock, db() as conn:
-            conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
-                         (parse_est - p_actual, uid))
-            bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
-            add_ledger(conn, uid, "parse", -p_actual, bal, "角色整理 · %s" % parse_used, "")
+        if free_parse:
+            with _db_lock, db() as conn:
+                bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                add_ledger(conn, uid, "parse_free", 0, bal,
+                           "角色整理免单 · %s" % parse_used, "free-parse-20261225")
+        else:
+            with _db_lock, db() as conn:
+                conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                             (parse_est - p_actual, uid))
+                bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                add_ledger(conn, uid, "parse", -p_actual, bal, "角色整理 · %s" % parse_used, "")
 
         missing = [k for k in ("tagline", "greeting", "scenario") if not clean_text(card.get(k))]
         if not card.get("examples"):
             missing.append("examples")
         c_actual = 0
         c_hold = 0
+        creative_ok = False
         if missing:
             c_hold = token_cost_cents(
                 CREATIVE_MODEL,
@@ -3982,7 +4019,10 @@ class Handler(BaseHTTPRequestHandler):
                 + approx_tokens(text) + 200,
                 1300,
             )
-            if bal >= c_hold:
+            if free_parse:
+                # 免单包含创意补全；不做余额预扣，余额为 0 也照常调用。
+                creative_ok = True
+            elif bal >= c_hold:
                 with _db_lock, db() as conn:
                     cur = conn.execute(
                         "UPDATE users SET balance_cents = balance_cents - ? WHERE id = ? AND balance_cents >= ?",
@@ -3990,18 +4030,20 @@ class Handler(BaseHTTPRequestHandler):
                     )
                     if cur.rowcount == 1:
                         bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                        creative_ok = True
                     else:
                         c_hold = 0
             else:
                 c_hold = 0
-        if c_hold:
+        if creative_ok:
             c_usage: Dict[str, int] = {}
             try:
                 card, filled, creative_used, creative_error = creative_fill(card, text, c_usage)
             except Exception:
-                with _db_lock, db() as conn:
-                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
-                                 (c_hold, uid))
+                if not free_parse:
+                    with _db_lock, db() as conn:
+                        conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                                     (c_hold, uid))
                 raise
             if creative_used:
                 c_pt = int(c_usage.get("prompt_tokens") or 0) or max(
@@ -4009,17 +4051,19 @@ class Handler(BaseHTTPRequestHandler):
                 c_ct = int(c_usage.get("completion_tokens") or 0) or max(
                     1, approx_tokens(json.dumps(card, ensure_ascii=False)))
                 c_actual = token_cost_cents(creative_used, c_pt, c_ct)
-                with _db_lock, db() as conn:
-                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
-                                 (c_hold - c_actual, uid))
-                    bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
-                    add_ledger(conn, uid, "creative", -c_actual, bal,
-                               "角色创意补全 · %s" % creative_used, "")
+                if not free_parse:
+                    with _db_lock, db() as conn:
+                        conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                                     (c_hold - c_actual, uid))
+                        bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                        add_ledger(conn, uid, "creative", -c_actual, bal,
+                                   "角色创意补全 · %s" % creative_used, "")
             else:
-                with _db_lock, db() as conn:
-                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
-                                 (c_hold, uid))
-                    bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                if not free_parse:
+                    with _db_lock, db() as conn:
+                        conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                                     (c_hold, uid))
+                        bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
         elif missing:
             filled, creative_used, creative_error = [], None, "余额不足，未做创意补全。"
         else:
@@ -4033,7 +4077,10 @@ class Handler(BaseHTTPRequestHandler):
                 "creative_model": creative_used,
                 "creative_error": creative_error,
                 "balance_cents": bal,
-                "charged_cents": p_actual + c_actual,
+                "charged_cents": 0 if free_parse else p_actual + c_actual,
+                "saved_cents": p_actual + c_actual if free_parse else 0,
+                "free_parse": free_parse,
+                "free_parse_available": False,
             },
         )
 

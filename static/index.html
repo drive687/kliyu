@@ -56,10 +56,17 @@
     warmRoute();
   })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=0.12.88">
-  <link rel="stylesheet" href="/static/square-v3.css?v=0.12.88">
+  <link rel="stylesheet" href="/static/styles.css?v=0.12.89">
+  <link rel="stylesheet" href="/static/square-v3.css?v=0.12.89">
 </head>
 <body>
+  <div id="top-notice" class="top-notice" role="note" aria-label="更新公告" hidden>
+    <div class="top-notice-inner">
+      <span class="top-notice-tag">更新公告</span>
+      <p class="top-notice-text">破甲组、新角色上线测试，限时活动赠送一次整理人设免单！</p>
+      <button type="button" class="top-notice-close" id="top-notice-close" aria-label="收起更新公告">×</button>
+    </div>
+  </div>
   <div id="app"><div class="loading">……</div></div>
 
   <dialog id="wecom-dialog" class="card-dialog wecom-dialog" aria-labelledby="wecom-title">
@@ -134,7 +141,7 @@
     <div class="loading">跨领域需要启用 JavaScript 才能使用。</div>
   </noscript>
 
-  <script src="/static/app.js?v=0.12.88"></script>
+  <script src="/static/app.js?v=0.12.89"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", function () {
