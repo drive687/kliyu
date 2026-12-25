@@ -104,7 +104,7 @@
 - 0.12.89 限时活动：每个用户一次完整「让 AI 帮我整理」免单（`api_parse` 的整理 + 自动创意补全一起免）。`users` 加 `parse_free_used INTEGER NOT NULL DEFAULT 0`（旧库 `init_db()` 自动 ALTER，新老用户默认都能用一次）。首次整理先原子占名额（UPDATE 0→1），整理失败恢复；免单不扣余额，也不写 parse/creative 扣费，只写一条 `ledger(kind=parse_free, amount_cents=0, ref=free-parse-20261225)`。API 返回 `free_parse:true / charged_cents:0 / saved_cents:... / free_parse_available:false`；`/api/me` 的 `user.free_parse_available` 暴露是否还有资格。`KY_FREE_PARSE_ENABLED=0` 可关活动。
 - 全局顶部更新公告：`index.html` 的 `#top-notice` 直接在页面顶部展开，文字为「破甲组、新角色上线测试，限时活动赠送一次整理人设免单！」；点 X 收起并写 `localStorage.ky_top_notice_dismissed=2026-12-25-parse-free`，刷新、换页都不再出现；手机 390 宽两行、无横向溢出；`--top-notice-h` 让 `.sq-app` 的 100dvh 壳层自动扣掉公告高度。旧侧栏「公告与更新」里过时的清空角色更新公告删掉，summary 改「公告」。
 - 新建角色页新增活动角标 `限时活动 · 本次整理免单`（`free_parse_available` 控制）；整理后的 review 显示「本次整理已免单（免 ¥x.xx）」；账单 label 加 `parse_free=整理免单`。
-- 新用户赠送：`KY_REGISTER_BONUS_CENTS` 15 → **20**（app.py 默认值同步 20），`KY_REGISTER_BONUS_MAX_USERS=800` 不变；20% 加价的售价口径不变。
+- 新用户赠送：`KY_REGISTER_BONUS_CENTS` 15 → **20**（app.py 默认值同步 20），`KY_REGISTER_BONUS_MAX_USERS=800` 不变；按量计费的售价口径（非破甲 2.20×）不变。
 - `ky_backfill_bonus_020_01289.py`：给 500 后已拿过 15 分的老用户补 5 分 —— id 从按 id 排序第 500 名（id 502）起、verified=1、bonus_cents=15；每人 bonus_cents 15→20、balance_cents +5、写一条 `ledger(kind=bonus, +5, ref=backfill-bonus-20-20261225)`。默认 dry-run，`--apply` 先 SQLite backup，条件带 bonus_cents=15，重复执行不重复发；500 前拿过 30/50/188/388 分的人不动。
 - BUILD `0.12.89-2026-12-25`；`?v=0.12.89`；SW `kliyu-v46-free-parse`。
 
