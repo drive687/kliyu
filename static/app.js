@@ -13,7 +13,7 @@
   var MAX_SOURCE_CHARS = 2097152;
   var booted = false;
   var TOP_NOTICE_KEY = "ky_top_notice_dismissed";
-  var TOP_NOTICE_ID = "2026-12-25-parse-free";
+  var TOP_NOTICE_ID = "2026-12-25-adult-only";
 
   var state = {
     personas: [],
@@ -1234,7 +1234,7 @@
                 sqIcon("text") + "<span>文本</span></button>" +
             "</div>" +
             '<div class="send-area">' +
-              '<span class="keyboard-hint">Enter 发送 · Shift + Enter 换行</span>' +
+              '<span class="keyboard-hint">Enter 换行 · Ctrl/⌘ + Enter 发送</span>' +
               '<button class="send" id="send-btn" type="submit" aria-label="发送">' +
                 '<span class="sq-send-label">发送</span>' +
                 '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4M5 9l5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
@@ -2832,7 +2832,7 @@
     autoGrow(ta);
     ta.addEventListener("input", function () { autoGrow(ta); });
     ta.addEventListener("keydown", function (event) {
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault();
         queueOutgoing();
       }
@@ -2877,7 +2877,7 @@
           if (state.chat !== chat) return;
           chat.attachment = { image_id: Number(res.d.image_id || 0), preview: res.dataUrl };
           paintComposerAttachment(chat);
-          showToast("图片已附上，点发送或按 Enter 发给 TA。", 3800);
+          showToast("图片已附上，点发送或按 Ctrl/⌘ + Enter 发给 TA。", 3800);
           if (ta && document.body.contains(ta)) ta.focus();
         }).catch(function (err) {
           chat.attachmentBusy = false;
@@ -3676,7 +3676,7 @@
   }
 
   function ledgerRowsHTML(items) {
-      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", parse_free: "整理免单", image: "生成插画", image_refund: "插画失败退回", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", refund: "计费异常退款", admin_grant: "站长加余额" };
+      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", parse_free: "整理免单", image: "生成插画", image_refund: "插画失败退回", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", refund: "计费异常退款", admin_grant: "站长加余额", penalty: "违规扣款" };
     if (!items || !items.length) return '<div class="empty">还没有账单。</div>';
     return items.map(function (x) {
       var amt = Number(x.amount_cents || 0);
