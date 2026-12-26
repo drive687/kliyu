@@ -102,6 +102,15 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.104 识图模型临时换 glm-5.3-flashx（不鸣AI 402 余额不足）
+
+- 2026-12-26 13:16 用户反馈上传图片「图片识别失败：上游 402：余额不足」。
+- 查：`IMAGE_DESCRIBE_MODEL` 默认是 `qwen3.7-plus`（不鸣AI，`KY_BUMING_KEY`）。直接拿它发「只回复 OK」也返回 `UpstreamError 上游 402：余额不足`；不鸣 `/v1/skills/balance` → `balance: 0.01 算力`（`api_key_quota.used: 0.29`、`limit: 0`），`/v1/skills/usage?days=30` → 47 次 / 成功 31 / 失败 16。**同一个 key 的 qwen3.7-plus 聊天选项也受影响**（目前全站只有 1 个角色选它；聊天打不开会自动回退 DeepSeek Flash）。
+- 处理：`IMAGE_DESCRIBE_MODEL` 默认改成 `glm-5.3-flashx`（主上游 / `ZL_KEY`），不再用不鸣 key。同一张 756×413 截图实测：`glm-5.3-flashx` 返回 370 字正常描述，prompt 506 / completion 231 tokens；`mimo-v2.6-pro` 和 `kimi-k3.1-pro` 也能看图，但更贵，没选。`glm-5.3-flashx` 上游说明就是「极速多模态文本模型，1M 上下文」，上游价 0.22 / 0.82 元每百万（站内 49 / 181 分）。
+- `token_cost_cents(IMAGE_DESCRIBE_MODEL, ...)` 的扣费与成本记录跟着常量走，无需另改；只有新上传且 `image_desc` 空白的图片会重新识图，已识别的不重跑。
+- 充值后换回：设 `KY_IMAGE_DESCRIBE_MODEL=qwen3.7-plus`（app.env，重启生效）或把默认值改回。不鸣 `/v1/skills/recharge/options` 可扫码充值，5 / 10 / 20 / 50 / 100… 元档。
+- BUILD `0.12.104-2026-12-26`；只改后端这个默认模型，`?v=` / SW 不变（没改前端静态资源）。
+
 ## 0.12.103 充值开关复查：修掉「关闭后再打开，用户页面仍被本地拦截」
 
 - 复查 0.12.102 时发现：关闭时前端会把 `rechargeClosed` 记成 true，而点「生成付款订单」/「我已付款」/「兑换」前先看这个本地状态。站长重新开启后，用户不刷新页面仍会被本地短路、不请求服务器 → 付不了款。这是「关了再开」的 bug。
@@ -494,8 +503,8 @@
 
 - 输入区中间按钮（`#composer-image-btn`）不再是生成插画入口：现在点开选图片（JPG/PNG/WebP/GIF），客户端压到 1400px，上传成功后输入区出现带缩略图的附件条，可加一句文字 / 直接按发送或 Enter 一起发给角色；可点 × 移除。
 - 新增 `POST /api/personas/<pid>/upload-image`：校验收到的图片 → PIL 转为 ≤1600px WebP → 存 `generated_images`（`model='user-upload'`，此时 `prompt` 为空）。
-- 发送时 `POST /api/personas/<pid>/chat` 可带 `image_id`：服务端用 `qwen3.7-plus` 多模态识图，结果存 `messages.image_desc`（新增列，`init_db()` 自动迁移）；拼到给任意聊天模型的 history 里（「玩家上传了一张图片，图片内容：…」），所以不是多模态的聊天模型也能回应图片。
-- 识图调用按 `qwen3.7-plus` 实际 token usage 收费，计入本轮 `chat` 费用（ledger detail 加「含图片识别」），`done` 事件带 `vision_cost`；重新生成不会再调一次识图。
+- 发送时 `POST /api/personas/<pid>/chat` 可带 `image_id`：服务端用多模态识图（0.12.62 起是 `qwen3.7-plus`；0.12.104 起因不鸣AI 欠费临时改默认 `glm-5.3-flashx`），结果存 `messages.image_desc`（新增列，`init_db()` 自动迁移）；拼到给任意聊天模型的 history 里（「玩家上传了一张图片，图片内容：…」），所以不是多模态的聊天模型也能回应图片。
+- 识图调用按识图模型实际 token usage 收费，计入本轮 `chat` 费用（ledger detail 加「含图片识别」），`done` 事件带 `vision_cost`；重新生成不会再调一次识图。
 - 记忆整理 (`_memory_transcript`) 也把图片描述带上；消息气泡显示「你发给角色的图片」和图片下载。
 - 更多菜单里的「生成插画 · 按张收费」仍然保留（旧的生成流程没删）；只有输入区中间按钮改成了上传。
 - BUILD 0.12.62 / `?v=0.12.62`；SW `kliyu-v19-image-upload`。

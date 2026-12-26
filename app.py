@@ -66,7 +66,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.103-2026-12-26"
+BUILD = "0.12.104-2026-12-26"
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -327,7 +327,10 @@ MEMORY_UPDATE_EVERY = 8
 IMAGE_MODEL = "gpt-image-2.5"
 IMAGE_PRICES_CENTS = {"1K": 43}
 IMAGE_SIZES = {"1K": "1024x1024"}
-IMAGE_DESCRIBE_MODEL = os.environ.get("KY_IMAGE_DESCRIBE_MODEL") or "qwen3.7-plus"
+# 2026-12-26：不鸣AI 的 qwen3.7-plus 欠费（余额 0.01 算力，上游 402：余额不足），
+# 图片转述临时改用主上游的 glm-5.3-flashx（实测同图能看图，0.49 / 1.81 元每百万 token）。
+# 充值后想换回：设 KY_IMAGE_DESCRIBE_MODEL=qwen3.7-plus，或把这里的默认值改回去。
+IMAGE_DESCRIBE_MODEL = os.environ.get("KY_IMAGE_DESCRIBE_MODEL") or "glm-5.3-flashx"
 MAX_CHAT_IMAGE_BYTES = 6 * 1024 * 1024
 MAX_CHAT_IMAGE_REQUEST_BYTES = 8_000_000
 MAX_IMPORT_FILE_BYTES = 24 * 1024 * 1024
