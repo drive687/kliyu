@@ -102,7 +102,7 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
-## 0.12.105 更新弹窗一直弹 + 整理人设返回「未命名角色 / 全空」· 待审，未上线
+## 0.12.105 更新弹窗一直弹 + 整理人设返回「未命名角色 / 全空」· 已上线
 
 - 2026-12-26 用户反馈两件事：① 更新弹窗一直弹、按「立即刷新」也消不掉（0.12.97 的 02:26 前后、0.12.104 的 13:24 之后各出现一次）；② 新建角色点「让 AI 帮我整理」后，名字是「未命名角色」，年龄 / 性别 / 关系 / 性格 / 口吻 / 背景 / 当前场景都空着，只有「一句话 / 开场白 / 示例对话」被补全。
 - **更新弹窗根因：拿 BUILD 和前端资产版本比。** `app.js` 的 `loadedAppVersion` 是 script `src` 的 `?v=`；`checkForUpdate()` 却用 `/api/health` 的 `build` 去掉日期后的值来比。0.12.104 只改了 `app.py`（识图模型默认值）和 README，`?v=` 还是 0.12.103；0.12.97 也只改了 prompt/rules，`?v=` 还是 0.12.96。`0.12.103 !== 0.12.104`、`0.12.96 !== 0.12.97` 永远成立 → 进入页面 800ms 就弹；点「立即刷新」重新载入的还是同一份旧 index，回来继续弹。X / 稍后只是把该 build 写进 `localStorage.ky_update_dismissed_build`（同 build 在本浏览器内有效），但「立即刷新」不写；下一次 BUILD 变了又出现。Playwright 复现：0.12.105 本地页面 `build=0.12.999-backend-only-test`、`frontend_version=0.12.105`、`?v=0.12.105`，旧逻辑会弹，新逻辑不弹。
@@ -113,7 +113,7 @@
   2. JSON 被截断时，`extract_json_object` 会继续往后找能 `raw_decode` 的 `{...}`，把 `examples` 里的 `{"user":"...","assistant":"..."}` 当成整张角色卡。`normalize_card` 于是给出 `name=未命名角色, type=companion`，其余全空且 *不报错、照常收费*；接着 `creative_fill` 只补「一句话 / 开场白 / 示例对话」——和用户截图完全一致（本地把真实形状的 JSON 截在 examples 中段，旧函数确实返回这个片段）。
 - **整理人设修法：** ① 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 `deepseek-flash` 改为 `glm-5.3-flashx`（和 0.12.69 记忆整理同一个模型；站内 49/181 分 vs deepseek-flash 49/194，更便宜；链 `glm-5.3-flashx → gpt-6.2-sol → deepseek-flash`，可用 `KY_PARSE_MODEL` / `KY_CREATIVE_MODEL` 覆盖）。② 新增 `looks_like_card_json()`：必须同时含 ≥3 个角色卡字段且含 name/type/personality/voice/background 之一，`examples[0]` / lorebook 条目这种片段不再算整卡；新增 `card_has_parse_details()`：整张卡全空也不算整理成功。命中这两类都当失败 → 同模型带明确提示重试一次 → 再按链换模型；最终还不行就 502（免单名额会退回）。③ `parse_once_with_model` 的 `upstream_text(..., meta=...)` 现在会回填 `finish_reason / completion_tokens / reasoning_tokens / reasoning_chars` 到 `parse_failures.log`（仍只存长度 + 前后 500 字，不存整段原文）。
 - 本地验证：`_test/test_012105_parse_guard.py` PASS（18 项：旧漏洞复现 / 片段拒绝 / 重试成功 / 全空卡拒绝 / 模型默认 / health 两版本解耦 / health_check 读值）；`_test/browser/check-012105-update-popup.mjs` PASS（13 项：backend-only 不弹、新前端版本才弹、X 关闭并记住、刷新后保持关、SW 旧壳被清掉后「立即刷新」拿到真页面）。既有 `test_01289_free_parse.py`（含迁移/补发）与 `test_01294_inline_translate.py` PASS；`test_01293_auto_translate.py` 是 0.12.94 改掉 `translation_lang` 之前的旧断言，0.12.94 起就没过，和本次无关。真实上游用 0.12.105 代码对 user 817 的 2773 字原文跑：`glm-5.3-flashx` 16.3 秒给出 `秦梧/24/story` 的完整卡（性格 5 条、示例 3 组），创意补全同模型成功。
-- **状态：本地 dev 已提交（BUILD `0.12.105-2026-12-26`，`?v=0.12.105`×3，SW `kliyu-v58-update-version-parse-fix`），没有 push / deploy，没动线上与 staging。** 回滚：在这个本地提交上 `git revert HEAD`。
+- **已上线（2026-12-26 14:15–14:17）**：staging 14:15:15、正式 14:16:06，两边都是 `a3a5564`（main/dev 同 commit），服务 active，`health_check.py --json → []`。正式 `/api/health` → `build 0.12.105-2026-12-26`、`frontend_version 0.12.105`、`parse_model / creative_model = glm-5.3-flashx`；首页 3 处 `?v=0.12.105`、SW `kliyu-v58-update-version-parse-fix`；Playwright 正式/测试登录页均无更新弹窗。回滚：`git revert a3a5564` 后按 staging → prod 部署。
 
 ## 0.12.104 识图模型临时换 glm-5.3-flashx（不鸣AI 402 余额不足）
 
