@@ -110,7 +110,8 @@
 - 预计 `/api/models` 22 个（18 常规 + 4 破甲；带 BUMING key 时），新模型 turns 500 / 250（¥10 短/长）；`MODEL_MAX_TOKENS_FLOOR` 之前已写好 3.8 → 4096，`api_chat` 的 4096 下限直接生效。
 - 数据-only 发布：BUILD `0.12.108-2026-12-26`；`?v=0.12.107` 和 SW `kliyu-v59-per-call-argon` 都不动（前端代码没改，不弹更新）。
 - 验证：`_test/test_012108_flash38.py` PASS（238/1180、1M in+out=1418 分、turns 500/250、metadata 位置/名称/角标、用 23:39 放行后的快照喂 `get_chat_models()` → 21 个（本地无 BUMING key）含 3.8、无 price_change、`is_known_chat_model` true）；`test_012107_per_call.py` 里「21 个 / 3.8 未定价」的旧断言改成 22 个 / 238·1180 后 PASS；既有 012105 / 012106 / 01289 / 01294 仍 PASS。
-- **状态：待部署后补**。
+- **已上线**：staging 23:39:59、正式 23:40:38 重启（服务 active；`health_check.py --json` → `[]`；两边 `/api/health` build 0.12.108 / frontend_version 0.12.107）。线上 `/api/pricing` 22 个、`gemini-3.8-flash` = 238/1180；`/api/models` source live 22 个、第 2 位就是 Gemini 3.8 Flash（推荐 / 新 / turns 500·250）、`price_changes` 仍只有 argon；首页仍是 `?v=0.12.107`、SW 没动（数据-only，无更新弹窗）。
+- commit `1f9ea42`，main / dev 同点。
 
 ## 0.12.107 Gemini 4 Argon 改按次计费 · Gemini 3.8 Flash 待 key 放行 · 已上线
 
