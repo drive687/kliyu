@@ -22,7 +22,7 @@
 ## 扮演执行层
 
 - 非 Claude 聊天模型（含 DeepSeek 备选）的 system prompt 最前面，拼的是 [`rules/扮演执行层-v1.3.md`](rules/扮演执行层-v1.3.md)（陪伴型另拼 [`rules/古法聊天-v1.1.md`](rules/古法聊天-v1.1.md)）；**Claude 系**单独走热加载的协作示范版 [`rules/扮演执行层-Claude-v1.3.md`](rules/扮演执行层-Claude-v1.3.md)（陪伴型叠加 `古法聊天-v1.1.md`，完整承接 v1.3 规则并避开命令式禁令与 `<source>` 触发拒演；旧版 `v1.0–v1.2` 与古法聊天 `v1.0` 留在 `rules/` 归档）。
-- 2026-12-24 0.12.79 / 2026-12-26 0.12.99：**破甲组 4 个模型**在通用扮演执行层（+古法聊天）之后、角色资料之前，另拼 [`rules/破甲组指令-v5.4-破甲最有效+补充-冲突已处理.txt`](rules/破甲组指令-v5.4-破甲最有效+补充-冲突已处理.txt)（v5.2 实测比 Pro Max 好的「破甲（最有效）」全文 + 已化解冲突的 未命名.rtf 补充，sha256 `804bfa40…`，运行时把 8 个 `{{char}}` 换成当前角色名；v5.3/v5.2/v5.1/v5.0 文件还在 rules/ 留档）。其它 17 个模型不带；破甲失败回退 DeepSeek 时也不带。
+- 2026-12-24 0.12.79 / 2026-12-26 0.12.99：**破甲组 4 个模型**在通用扮演执行层（+古法聊天）之后、角色资料之前，另拼 [`rules/破甲组指令-v5.4-破甲最有效+补充-冲突已处理.txt`](rules/破甲组指令-v5.4-破甲最有效+补充-冲突已处理.txt)（v5.2 实测比 Pro Max 好的「破甲（最有效）」全文 + 已化解冲突的 未命名.rtf 补充，sha256 `804bfa40…`，运行时把 8 个 `{{char}}` 换成当前角色名；v5.3/v5.2/v5.1/v5.0 文件还在 rules/ 留档）。其它 18 个模型不带；破甲失败回退 DeepSeek 时也不带。
 - 这个 v1.0 是 2026-12-20 按 v0.4 调研候选的勾选结果整合的：H1–H10 反AI细则、A1–A8 能动性、E1–E8 情感、O1–O3 人物魅力、反AI词库、文风与格式。
 - 改规则只需改这个文件（下一次请求就会重新读取），不用动 `app.py`、也不用重启。
 - 角色卡新增可选字段：`goal_now`、`secret`、`stake`、`stress_tell`、`attitude`、`body`。
@@ -33,7 +33,7 @@
 
 同一个角色、同一张角色卡、同一份聊天记录——只换背后说话的模型。
 
-- 可选项来自领域 `/api/pricing` 的文本模型目录（现在 21 个：常规 17 个 + 2026-12-24 新接的破甲组 4 个；GPT、Claude、Gemini、GLM、DeepSeek、MiMo、MiniMax、千问…），不再绕无限 `/api/models`；带分组和介绍，缓存 5 分钟，连不上就用快照。只上架已经配了 `chat_prices.json` 售价的模型，避免新模型错按最低 1 分卖。
+- 可选项来自领域 `/api/pricing` 的文本模型目录（现在 22 个：常规 18 个 + 2026-12-24 新接的破甲组 4 个；GPT、Claude、Gemini、GLM、DeepSeek、MiMo、MiniMax、千问…），不再绕无限 `/api/models`；带分组和介绍，缓存 5 分钟，连不上就用快照。只上架已经配了 `chat_prices.json` 售价的模型，避免新模型错按最低 1 分卖。
 - 新建角色的「确认」页可以直接选；创建后，聊天页右上角的模型按钮随时可换。
 - 选择存在 `personas.chat_model` 上，按角色记住；不复制角色、不改人设、不清对话。换了之后是在原来的对话上接着说。
 - 选的模型就是「主模型」；它打不开或空回复时，仍是 DeepSeek Flash 自动顶上（会提示这次是备选答的）。
@@ -46,7 +46,7 @@
   - 金额 ¥1–¥5000；`pay_cents` 自动加 1–99 分尾数区分订单，不是手续费，全额到账。
   - 未标记付款 15 分钟失效；点了「我已付款」后 24 小时等站长审核。站长页面 `/admin` 可以「通过 / 拒绝」；通过后余额 = `pay_cents`（含尾数）。
   - 兑换码 `KY…`：站长生成，一次性使用；`/recharge` 可以兑。
-- 计价：`chat_prices.json` 是 2026-12-26 的价目快照（输入/输出，分 / 百万 token；0.12.100 起非破甲 17 个 = 上游成本 ×2.20；破甲组便宜档 3 个——GLM 5.3 Flash 无审查版、DeepSeek V4.1 Flash 破甲版、DeepSeek V4.1 Flash 1214 破甲版 = ×2.40，GLM 5.3 破甲版 = ×2.20；Kimi K3.1 Pro 无审查版因上游下架已禁用），`/api/pricing` 可读。**0.12.107 起 `gemini-4-argon` 改按次**：`mode: per_call`，标准 36 分/次、长上下文 55 分/次（「非缓存输入 + 缓存读/20」>100K 为长上下文）。其余 20 个仍按 token。
+- 计价：`chat_prices.json` 是 2026-12-26 的价目快照（输入/输出，分 / 百万 token；0.12.100 起非破甲 18 个 = 上游成本 ×2.20，其中 `gemini-4-argon` 0.12.107 起按次：标准 36 分/次、长上下文 55 分/次，`gemini-3.8-flash` 0.12.108 新增：238 / 1180；破甲组便宜档 3 个——GLM 5.3 Flash 无审查版、DeepSeek V4.1 Flash 破甲版、DeepSeek V4.1 Flash 1214 破甲版 = ×2.40，GLM 5.3 破甲版 = ×2.20；Kimi K3.1 Pro 无审查版因上游下架已禁用），`/api/pricing` 可读。**`gemini-4-argon` 按次**：`mode: per_call`（「非缓存输入 + 缓存读/20」>100K 为长上下文）；其余 21 个按 token。
 - **涨价 / 降价标签（0.12.101）**：`chat_prices_baseline.json` 存上一轮（0.12.107 这一轮是 0.12.100 的 2026-12-26 价目）现价与它逐模型对比后，模型选择弹层和价格表会给涨价的模型标「涨价」、降价的标「降价」、一涨一降标「有涨有降」，并写旧价 → 新价。以后调价：先把改之前的 `chat_prices.json` 的 `chat` 抄进 baseline（改 `date`），再改现价，标签自动重算。**计费方式换了不算涨/降**：0.12.107 起 `price_change.direction = "billing"`，界面标「按次计费」并给出按 token → 按次的旧新说明（单位不同）。
 - **0.12.89 限时活动**：每个用户一次「让 AI 帮我整理」完整免单（整理 + 自动创意补全）。`users.parse_free_used` 记录是否用过（新老用户默认 0）；首次整理原子占名额，整理失败退回；`KY_FREE_PARSE_ENABLED=0` 可关活动。免单不扣余额，只写一条 `ledger(kind=parse_free, amount_cents=0, ref=free-parse-20261225)`；`/api/me` 的 `user.free_parse_available` 暴露资格。
   前端不再提“和无限同价”，只显示价格表和「按模型用量计费」。公式：
@@ -101,6 +101,16 @@
 - **修复**：未设 `KY_MEMORY_MODEL` 时，记忆整理默认改用 `glm-5.3-flashx`（领域上游，输入/输出 ¥0.17 / ¥0.63 每百万，和 DeepSeek Flash 几乎同价）；`MEMORY_MAX_TOKENS=2400`；解析失败会用「重新只回 JSON」再试一次；`upstream_text(..., meta=...)` 可回填 finish_reason / reasoning tokens；`data/memory_failures.log` 记失败的长度/token（**不写对话正文**）。
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
+
+## 0.12.108 Gemini 3.8 Flash 上架（ZL_KEY 放行后）· 已上线
+
+- 用户 23:38 说已放行；23:39 复核：站点 `ZL_KEY` 的 `/v1/models` 20 → **21 个，已经含 `gemini-3.8-flash`**；用这把 key 直调 `/v1/chat/completions` **200，6.97 秒**，prompt 4 / completion 71（reasoning 70），content `OK`。`/api/pricing` 仍 45 条 / 文本 23 条，3.8 Flash 粉丝价仍是 1.08 / 5.36 元每百万。
+- 站内价延续「上游粉丝价 ×2.20，向上取整到分」：**238 / 1180 分每百万 token**（ceil(1.08×2.20×100)=238、ceil(5.36×2.20×100)=1180）；`chat_prices.json` 加 `gemini-3.8-flash: {in:238, out:1180}`（token 模式）。baseline 不加它 → 新上架不带涨/降标签；argon 的 `billing` 标签不动。
+- `model_catalog_fallback.json` 加 **Gemini 3.8 Flash / 推荐 / 新**，排在 argon 下一位：note「1M 上下文 · 推理 / 视觉 / 函数调用 · 响应快（约 4 秒）」。
+- 预计 `/api/models` 22 个（18 常规 + 4 破甲；带 BUMING key 时），新模型 turns 500 / 250（¥10 短/长）；`MODEL_MAX_TOKENS_FLOOR` 之前已写好 3.8 → 4096，`api_chat` 的 4096 下限直接生效。
+- 数据-only 发布：BUILD `0.12.108-2026-12-26`；`?v=0.12.107` 和 SW `kliyu-v59-per-call-argon` 都不动（前端代码没改，不弹更新）。
+- 验证：`_test/test_012108_flash38.py` PASS（238/1180、1M in+out=1418 分、turns 500/250、metadata 位置/名称/角标、用 23:39 放行后的快照喂 `get_chat_models()` → 21 个（本地无 BUMING key）含 3.8、无 price_change、`is_known_chat_model` true）；`test_012107_per_call.py` 里「21 个 / 3.8 未定价」的旧断言改成 22 个 / 238·1180 后 PASS；既有 012105 / 012106 / 01289 / 01294 仍 PASS。
+- **状态：待部署后补**。
 
 ## 0.12.107 Gemini 4 Argon 改按次计费 · Gemini 3.8 Flash 待 key 放行 · 已上线
 

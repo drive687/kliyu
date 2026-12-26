@@ -7,6 +7,13 @@
     "badge": "按次"
   },
   {
+    "id": "gemini-3.8-flash",
+    "name": "Gemini 3.8 Flash",
+    "group": "推荐",
+    "note": "1M 上下文 · 推理 / 视觉 / 函数调用 · 响应快（约 4 秒）",
+    "badge": "新"
+  },
+  {
     "id": "gemini-4-neon",
     "name": "Gemini 4 Neon",
     "group": "旗舰",
