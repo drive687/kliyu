@@ -102,6 +102,14 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.109 审核台订单不再卡在 100 条 · 已上线
+
+- 用户截图：独立审核台 tab 一直是「待确认 0 / 待付款 1 / 已处理 99 / 全部 100」，从 100 以后没变。查库当时已有 **146** 条订单（approved 98 / expired 44 / rejected 4）；不是没记录，是 `api_admin_orders()` 查询末尾写死了 `LIMIT 100`。
+- 修复：`api_admin_orders()` 去掉 `LIMIT 100`，仍按「pending 优先，created_at 倒序」返回全部订单。独立审核台与主站旧 `#/admin` 都走这个接口，两个入口的「全部」一并不再截断；兑换码、意见箱、个人账单里的其它 `LIMIT` 没动。
+- 独立审核台订单页底部由「只载入最近 100 条订单」改成「共 N 条订单，已全部加载；搜索和筛选作用于全部订单」；独立静态资源 `?v=2026-12-26.2`。
+- BUILD `0.12.109-2026-12-26`；主站 `?v=0.12.107` / SW 不动（这次只改 API 和独立审核台静态文件，不触发主站更新弹窗）。
+- 验证：`_test/test_012109_orders_all.py`（临时库 146 条 → `/api/admin/orders` 返回 146 条）PASS；上线后 `https://review.kliyu.cn` 以站长会话只读核对「全部 146」。
+
 ## 0.12.108 Gemini 3.8 Flash 上架（ZL_KEY 放行后）· 已上线
 
 - 用户 23:38 说已放行；23:39 复核：站点 `ZL_KEY` 的 `/v1/models` 20 → **21 个，已经含 `gemini-3.8-flash`**；用这把 key 直调 `/v1/chat/completions` **200，6.97 秒**，prompt 4 / completion 71（reasoning 70），content `OK`。`/api/pricing` 仍 45 条 / 文本 23 条，3.8 Flash 粉丝价仍是 1.08 / 5.36 元每百万。

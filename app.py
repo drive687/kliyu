@@ -70,7 +70,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.108-2026-12-26"
+BUILD = "0.12.109-2026-12-26"
 
 
 def _frontend_version_from_index() -> str:
@@ -4168,7 +4168,7 @@ class Handler(BaseHTTPRequestHandler):
                 "SELECT o.id, o.user_id, o.amount_cents, o.pay_cents, o.status, o.channel, "
                 "o.note, o.created_at, o.paid_at, o.reviewed_at, us.email "
                 "FROM orders o LEFT JOIN users us ON us.id = o.user_id "
-                "ORDER BY (o.status = 'pending') DESC, o.created_at DESC LIMIT 100"
+                "ORDER BY (o.status = 'pending') DESC, o.created_at DESC"
             ).fetchall()
             signup_bonus = register_bonus_status(conn)
         return self.send_json(200, {"items": [dict(x) for x in rows],
