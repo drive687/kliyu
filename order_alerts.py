@@ -27,7 +27,7 @@ DB_PATH = Path(os.environ.get("KY_DB") or (HERE / "data" / "kuayulingyu.db"))
 STATE_PATH = Path(
     os.environ.get("KY_ORDER_ALERTS_STATE") or (HERE / "data" / "order_alerts_state.json")
 )
-SITE = (os.environ.get("KY_SITE_URL") or "https://kliyu.cn").rstrip("/")
+REVIEW_URL = (os.environ.get("KY_REVIEW_URL") or "https://review.kliyu.cn").rstrip("/")
 PAID_TTL_HOURS = int(os.environ.get("KY_ORDER_PAID_HOURS") or 24)
 CHANNEL_NAMES = {"alipay": "支付宝", "wechat": "微信"}
 
@@ -110,10 +110,10 @@ def _paid_text(row: sqlite3.Row) -> str:
         "> 充值 ¥%.2f / 实付 ¥%.2f · %s\n"
         "> 订单：`%s`\n"
         "> 标记付款：%s\n\n"
-        "审核：浏览器打开 %s/#/admin\n"
+        "审核：浏览器打开 %s/\n"
         "（企业微信里站内链接可能被拦，复制地址到浏览器）"
     ) % (who, row["user_id"], amount, pay, channel, row["id"],
-         str(row["paid_at"])[5:16], SITE)
+         str(row["paid_at"])[5:16], REVIEW_URL)
 
 
 def _new_user_line(row: sqlite3.Row) -> str:
@@ -137,9 +137,9 @@ def _user_summary_text(rows: List[sqlite3.Row], total_users: int) -> str:
         "> 上次汇总以来新增 **%d 人**（已验证 %d / 未验证 %d）\n"
         "> 累计注册 **%d 人**\n\n"
         "%s\n\n"
-        "查看：浏览器打开 %s/#/admin"
+        "查看：浏览器打开 %s/"
     ) % (time.strftime("%m-%d %H:%M"), new_count, verified_count,
-         new_count - verified_count, total_users, "\n".join(lines), SITE)
+         new_count - verified_count, total_users, "\n".join(lines), REVIEW_URL)
 
 
 def _push(text: str, dry_run: bool) -> bool:
@@ -207,7 +207,7 @@ def main() -> int:
             "以后用户点「我已付款」、订单等待确认时，会即时推到这里；"
             "刚下单（还没点「我已付款」）的订单不推送。"
             "新注册用户每天 10:30 / 21:00 汇总一次。\n\n"
-            "审核：浏览器打开 %s/#/admin" % SITE
+            "审核：浏览器打开 %s/" % REVIEW_URL
         )
         if _push(text, args.dry_run):
             log("test message sent")
