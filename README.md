@@ -113,6 +113,7 @@
 - 展示：`model_catalog_fallback.json` 的 argon 简介改「按次收费 · 支持带图与流式 · 响应较慢（约 20 秒）· 适合长文处理」、角标「高价」→「按次」；模型选择弹层和价格表按 per_call 显示按次价和「次」的估算，脚注解释按次 + 缓存加权长上下文判定。
 - **Gemini 3.8 Flash 没上架**：`/api/pricing` 已出现（粉丝价 输入 ¥1.08 / 输出 ¥5.36 每百万；1M 上下文、推理/视觉/函数调用；thinking 计入输出；max_tokens 上限 65536），按 ×2.20 应为 **238 / 1180 分每百万 token**。但站点 `ZL_KEY` 的 `/v1/models` 没有它，直调 **403「该令牌无权访问模型 gemini-3.8-flash」**（staging/prod 同一把 key）。用 DSH 的 `LINGYU_API_KEY` 实测 200：4 prompt / 87 completion（reasoning 86）、正文 `OK`、约 10 秒。**所以不写价、不加目录**（有价就会上可选列表、一用就 403）。要上架：在领域后台给 ZL_KEY 的模型白名单放行 `gemini-3.8-flash`（或确认单独挂有权限的 key），价格 238/1180 已算好。
 - 验证：`_test/test_012107_per_call.py` PASS（计费档位、边界、缓存加权、usage 解析、标签、轮数估算、max_tokens 下限、前端接线）；`_test/test_012107_chat_billing.py` PASS（真 Handler + /chat：max_tokens 900→4096，标准 36 分、缓存加权长上下文 55 分，余额/消息/账本/超预估日志都对）；`_test/test_012105_parse_guard.py` 的两处写死 `0.12.105` 改成读 `app.FRONTEND_VERSION` 后 PASS；`test_012106_alert_link.py` / `test_01289_free_parse.py` / `test_01294_inline_translate.py` PASS。用 23:19 的 live 快照喂 `get_chat_models()`：20 个（本地无 BUMING key），argon 带 `billing=per_call`、turns 27/18、`price_change.direction=billing`；3.8-flash 不在列表。
+- 本地 Playwright（1280 宽，临时 DB + 23:19 快照）：充值页价格表展开后能看到「按次 ¥0.36/次 · 输入超 100K ¥0.55/次」「¥10 ≈ 标准 27 次 / 长上下文 18 次」「按次计费」+ 旧价 → 新说明；模型选择弹层同款文案，且没有 3.8 Flash；`pageerror` 0。
 - BUILD `0.12.107-2026-12-26`；`?v=0.12.107`（index.html 3 处）；SW `kliyu-v59-per-call-argon`。**已上线：staging 23:30:36、正式 23:31:20 重启（服务 active，health_check `--json` 返回 `[]`，两边 build 0.12.107 / frontend_version 0.12.107）。**
 
 ## 0.12.106 提醒里的审核链接改到独立审核台 · 已上线
