@@ -43,8 +43,8 @@
 - `users` + HMAC 签名的 `ky_session` cookie（30 天，HttpOnly，SameSite=Lax）；密码 PBKDF2-SHA256。邮箱作登录名；注册后发验证链接（48 小时）。
 - 每个角色有 `owner_id`，所有角色 / 消息接口都按当前登录用户过滤。迁移时 `owner_id=0` 的旧 7 个角色归站长；新用户注册时是空列表，**验证邮箱后自动复制 9 个 Gemini 示例角色**（只复制角色卡和开场白，不复制任何人的对话）。站长用 `KY_ADMIN_EMAIL` / `KY_ADMIN_PASSWORD` 在 `init_db()` 里建（已有账号不重置密码）。
 - 充值：使用支付宝二维码 `static/payqr.png`；**微信支付 0.12.73 起在 staging 恢复**（`KY_WECHAT_RECHARGE_ENABLED=1`；收款码 `static/wechat-reward.jpg`，备注「微信赞赏不用于商业用途」）；prod 暂时仍关。跨领域订单 ID 是 `KY-…`，独立 `orders` / `codes` / `ledger` 表，不和无限串账。
-  - 金额 ¥1–¥5000；`pay_cents` 自动加 1–99 分尾数区分订单，不是手续费，全额到账。
-  - 未标记付款 15 分钟失效；点了「我已付款」后 24 小时等站长审核。站长页面 `/admin` 可以「通过 / 拒绝」；通过后余额 = `pay_cents`（含尾数）。
+  - 金额 ¥1–¥5000；**0.12.112 起不再加 1–99 分尾数**：新订单 `pay_cents = amount_cents`，客户按所选金额付款，并把订单号填到付款「备注 / 附言」。订单号可一键复制；站长按订单号 + 实际到账人工核对。旧订单的 `pay_cents` 不变。
+  - 未标记付款 15 分钟失效；点了「我已付款」后 24 小时等站长审核。站长页面 `/admin` 可以「通过 / 拒绝」；通过后余额 = 该订单的 `pay_cents`（新订单就是所选金额）。
   - 兑换码 `KY…`：站长生成，一次性使用；`/recharge` 可以兑。
 - 计价：`chat_prices.json` 是 2026-12-26 的价目快照（输入/输出，分 / 百万 token；0.12.100 起非破甲 18 个 = 上游成本 ×2.20，其中 `gemini-4-argon` 0.12.107 起按次：标准 36 分/次、长上下文 55 分/次，`gemini-3.8-flash` 0.12.108 新增：238 / 1180；破甲组便宜档 3 个——GLM 5.3 Flash 无审查版、DeepSeek V4.1 Flash 破甲版、DeepSeek V4.1 Flash 1214 破甲版 = ×2.40，GLM 5.3 破甲版 = ×2.20；Kimi K3.1 Pro 无审查版因上游下架已禁用），`/api/pricing` 可读。**`gemini-4-argon` 按次**：`mode: per_call`（「非缓存输入 + 缓存读/20」>100K 为长上下文）；其余 21 个按 token。
 - **涨价 / 降价标签（0.12.101）**：`chat_prices_baseline.json` 存上一轮（0.12.107 这一轮是 0.12.100 的 2026-12-26 价目）现价与它逐模型对比后，模型选择弹层和价格表会给涨价的模型标「涨价」、降价的标「降价」、一涨一降标「有涨有降」，并写旧价 → 新价。以后调价：先把改之前的 `chat_prices.json` 的 `chat` 抄进 baseline（改 `date`），再改现价，标签自动重算。**计费方式换了不算涨/降**：0.12.107 起 `price_change.direction = "billing"`，界面标「按次计费」并给出按 token → 按次的旧新说明（单位不同）。

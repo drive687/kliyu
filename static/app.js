@@ -4180,9 +4180,17 @@
     return items.map(function (o) {
       var cls = o.status === "approved" ? "ok" :
         (o.status === "rejected" || o.status === "expired") ? "bad" : "wait";
+      var amount = Number(o.amount_cents || 0);
+      var pay = Number(o.pay_cents || amount);
+      var copy = o.status === "pending"
+        ? ' <button type="button" class="order-copy" data-copy-order="' + esc(o.id) +
+          '" aria-label="复制订单号 ' + esc(o.id) + '">复制</button>'
+        : "";
       return '<div class="order-row">' +
-        '<span class="order-id">' + esc(o.id) + "</span>" +
-        '<span>' + esc(money(o.amount_cents)) + ' <small class="muted">应付 ' + esc(money(o.pay_cents)) + "</small></span>" +
+        '<span class="order-id">' + esc(o.id) + copy + "</span>" +
+        '<span>' + esc(money(amount)) +
+          (pay !== amount ? ' <small class="muted">旧订单应付 ' + esc(money(pay)) + "</small>" : "") +
+        "</span>" +
         '<span class="ost ' + cls + '">' + esc(orderStatusText(o)) + "</span>" +
         '<span class="muted small">' + esc(o.created_at) + "</span>" +
       "</div>";
@@ -4308,14 +4316,16 @@
               }).join("") +
             "</div>" +
             '<button type="button" class="btn btn-ink" id="rc-make">生成付款订单</button>' +
-            '<p class="muted small">未标记付款的订单 15 分钟后失效；已标记付款后等站长确认。</p>' +
+            '<p class="muted small">生成订单后，复制订单号并在付款「备注 / 附言」里填写；未标记付款的订单 15 分钟后失效，付款后等站长确认。</p>' +
             '<div id="rc-pay" class="rc-pay" hidden>' +
               '<div class="qr-box"><img id="rc-qr" src="/static/payqr.png" alt="收款码"></div>' +
               '<div class="rc-pay-side">' +
-                '<p class="qr-label">请精确支付</p>' +
+                '<p class="qr-label">应付金额</p>' +
                 '<p class="pay-amount" id="rc-amount"></p>' +
+                '<p class="qr-label">付款时请备注这个订单号</p>' +
+                '<p class="pay-order-id" id="rc-pay-id"></p>' +
+                '<button type="button" class="btn btn-ghost" id="rc-copy-order" aria-label="复制订单号">复制订单号</button>' +
                 '<p class="muted small" id="rc-pay-hint"></p>' +
-                '<p class="muted small" id="rc-pay-id"></p>' +
                 '<button type="button" class="btn btn-ink" id="rc-paid">我已付款</button>' +
                 '<p class="muted small" id="rc-msg"></p>' +
                 '<p class="muted small">收款方：无限画布</p>' +
@@ -4355,16 +4365,27 @@
         var box = $("#rc-pay");
         if (!box) return;
         var isWechat = o.channel === "wechat";
+        var due = Number(o.pay_cents || o.amount_cents || 0);
+        var face = Number(o.amount_cents || due);
+        var legacyDue = due !== face;
         box.hidden = false;
         $("#rc-qr").src = isWechat ? "/static/wechat-reward.jpg" : "/static/payqr.png";
         $("#rc-qr").alt = isWechat ? "微信支付收款码（微信赞赏不用于商业用途）" : "支付宝收款码";
-        $("#rc-amount").textContent = money(o.pay_cents);
-        $("#rc-pay-hint").textContent = isWechat
-          ? "请用微信扫码，按上面的金额付款并备注订单号；微信赞赏不用于商业用途。付完点「我已付款」。"
-          : "请按这个金额精确付款。尾数用来区分订单，不是手续费，会全额到账。";
+        $("#rc-amount").textContent = money(due);
+        if (legacyDue) {
+          $("#rc-pay-hint").textContent = "这张是旧订单，请按原应付金额 " + money(due) +
+            " 付款，并备注订单号；下次生成的新订单按所选金额付款。" +
+            (isWechat ? "微信赞赏不用于商业用途。" : "");
+        } else if (isWechat) {
+          $("#rc-pay-hint").textContent = "请用微信扫码，按上面的金额付款，并在付款「备注」里粘贴订单号；" +
+            "微信赞赏不用于商业用途。付完点「我已付款」。";
+        } else {
+          $("#rc-pay-hint").textContent = "请按上面的金额付款，并在支付宝的「备注」或「附言」里粘贴订单号。" +
+            "付完点「我已付款」，站长核对后到账。";
+        }
         $("#rc-pay-id").textContent = "订单号 " + o.id;
         if (o.paid_at) {
-          $("#rc-msg").textContent = "这张订单已标记付款，等站长确认。";
+          $("#rc-msg").textContent = "这张订单已标记付款，等站长核对后到账。";
           $("#rc-paid").disabled = true;
         } else {
           $("#rc-msg").textContent = (o.reused ? "还是刚才那张订单，没有重复生成。" : "") +
@@ -4374,6 +4395,22 @@
         box.scrollIntoView({ behavior: "smooth", block: "center" });
       }
 
+      function copyOrderNo(id) {
+        if (!id) return;
+        copyText(id).then(function () {
+          showToast("订单号已复制，付款时请粘贴到「备注 / 附言」。", 3800);
+        }).catch(function () {
+          showToast("复制失败，请长按选中订单号手动复制。", 3800);
+        });
+      }
+
+      $("#rc-copy-order").addEventListener("click", function () {
+        copyOrderNo(currentOrder && currentOrder.id);
+      });
+      $("#rc-orders").addEventListener("click", function (ev) {
+        var b = ev.target.closest ? ev.target.closest("[data-copy-order]") : null;
+        if (b) copyOrderNo(b.getAttribute("data-copy-order"));
+      });
       $("#rc-ch").addEventListener("click", function (e) {
         var b = e.target.closest("button[data-ch]");
         if (!b) return;
@@ -4425,8 +4462,8 @@
         }).then(function () {
           rechargeClosed = false;
           syncRechargeBanner();
-          showToast("已标记付款，等站长确认。");
-          $("#rc-msg").textContent = "已标记付款，等站长确认。";
+          showToast("已标记付款，等站长核对后到账。");
+          $("#rc-msg").textContent = "已标记付款，等站长核对后到账。";
           refreshOrders();
         }).catch(function (err) {
           if (!handleRechargeClosed(err)) showToast(err.message || "标记失败。", 4600);
@@ -4561,7 +4598,7 @@
       app.innerHTML = '<div class="page wallet-page">' + topbarHTML() +
         '<main class="wallet-main">' +
           '<div class="wallet-head"><p class="eyebrow">站长</p><h1>审核与兑换码。</h1>' +
-            '<p class="lede">这里只显示跨领域的订单和余额。核对到账后再点「通过」，余额会马上加到对方账户。</p>' +
+            '<p class="lede">这里只显示跨领域的订单和余额。请核对付款备注里的订单号及实际到账后再点「通过」，余额会马上加到对方账户。</p>' +
             (bonusInfo ? '<p class="muted small">注册用户 ' + esc(bonusInfo.user_count) + ' / ' +
               esc(bonusInfo.max_users) + ' · 新用户赠送 ' +
               (bonusInfo.active ? esc(money(bonusInfo.cents)) + ' 余额' : '已关闭') +

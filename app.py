@@ -70,7 +70,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.110-2026-12-27"
+BUILD = "0.12.112-2026-12-27"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -3938,14 +3938,10 @@ class Handler(BaseHTTPRequestHandler):
                                    % (float(pending["pay_cents"]) / 100.0, label))
                 raise ApiError(409, "你有一张未完成的充值订单（¥%.2f，%s）。先完成它，或等 15 分钟过期后再生成新订单。"
                                % (float(pending["pay_cents"]) / 100.0, label))
-            used = {r[0] for r in conn.execute(
-                "SELECT pay_cents FROM orders WHERE status = 'pending'"
-            ).fetchall()}
-            pay = amt + 1
-            for delta in range(1, 100):
-                if amt + delta not in used:
-                    pay = amt + delta
-                    break
+            # 0.12.112 起不再用随机尾数区分订单：新订单按用户选择的
+            # 金额原价付款，订单号写进付款备注，由站长为人工到账核对。
+            # pay_cents 列保留（旧订单仍按当时的应付金额结算）。
+            pay = amt
             conn.execute(
                 "INSERT INTO orders(id, user_id, amount_cents, pay_cents, status, channel, note, created_at) "
                 "VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)",
