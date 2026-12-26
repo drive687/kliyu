@@ -131,6 +131,8 @@
 
 **版本**：BUILD `0.12.110-2026-12-27`；`?v=0.12.110`（index.html 三处）；SW `kliyu-v60-chat-send-fix`。
 
+**已上线**：staging 01:29:32、正式 01:31:05（Asia/Shanghai）；两边服务 active，`health_check.py --json` → `[]`，`/api/health` 的 build `0.12.110-2026-12-27` / frontend_version `0.12.110`，首页三处 `?v=0.12.110`，线上 `app.js` 含 `awaitingReply` 与 `chat_busy`；正式发布后新消息正常成对落库。
+
 ## 0.12.109 审核台订单不再卡在 100 条 · 已上线
 
 - 用户截图：独立审核台 tab 一直是「待确认 0 / 待付款 1 / 已处理 99 / 全部 100」，从 100 以后没变。查库当时已有 **146** 条订单（approved 98 / expired 44 / rejected 4）；不是没记录，是 `api_admin_orders()` 查询末尾写死了 `LIMIT 100`。
