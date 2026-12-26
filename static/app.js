@@ -34,8 +34,11 @@
     modelsPromise: null,
     chat: null,
     chatCache: {},
+    chatCacheGen: {},
     chatPrefetching: {},
     chatCacheEpoch: 0,
+    chatSending: {},
+    chatDataGen: {},
     chatWarmTimer: 0,
     chatWarmRunning: false,
     chatWarmAbort: null,
@@ -2210,7 +2213,10 @@
   function resetChatCache() {
     state.chatCacheEpoch += 1;
     state.chatCache = {};
+    state.chatCacheGen = {};
     state.chatPrefetching = {};
+    state.chatSending = {};
+    state.chatDataGen = {};
     state.personas = [];
     state.personasLoaded = false;
     // 换账号 / 登录 / 退出时，首屏预取里还没用掉的响应也一并丢掉，不能跨登录态复用。
@@ -2231,9 +2237,22 @@
     }
   }
 
+  function invalidateChatCache(pid) {
+    var key = String(pid);
+    state.chatCacheGen[key] = (state.chatCacheGen[key] || 0) + 1;
+    delete state.chatCache[key];
+    delete state.chatPrefetching[key];
+  }
+
   function rememberActiveChat() {
     var chat = state.chat;
     if (!chat || !chat.persona || !chat.personaId) return;
+    // 发消息/重生成还在路上时，chat.messages 不是服务端的完整快照。
+    // 这时千万别把它写进 5 分钟内存缓存；否则切回来只看见发消息之前的旧列表。
+    if (chat.streaming || state.chatSending[String(chat.personaId)]) {
+      invalidateChatCache(chat.personaId);
+      return;
+    }
     markChatRead(chat.personaId, (chat.messages || []).length);
     state.chatCache[String(chat.personaId)] = {
       persona: chat.persona,
@@ -2256,10 +2275,14 @@
   function fetchChatDetail(pid, opts) {
     var key = String(pid);
     var epoch = state.chatCacheEpoch;
+    var gen = state.chatCacheGen[key] || 0;
     if (state.chatPrefetching[key]) return state.chatPrefetching[key];
     var req = api("/api/personas/" + pid, opts || undefined).then(function (data) {
-      if (epoch === state.chatCacheEpoch) {
+      if (epoch === state.chatCacheEpoch && state.chatPrefetching[key] === req) {
         delete state.chatPrefetching[key];
+      }
+      // 请求在路上时如果这条会话发过/收过新消息，别把旧快照写回缓存。
+      if (epoch === state.chatCacheEpoch && gen === (state.chatCacheGen[key] || 0)) {
         state.chatCache[key] = {
           persona: data.persona,
           messages: data.messages || [],
@@ -2268,7 +2291,9 @@
       }
       return data;
     }, function (err) {
-      if (epoch === state.chatCacheEpoch) delete state.chatPrefetching[key];
+      if (epoch === state.chatCacheEpoch && state.chatPrefetching[key] === req) {
+        delete state.chatPrefetching[key];
+      }
       throw err;
     });
     state.chatPrefetching[key] = req;
@@ -2343,6 +2368,11 @@
       pendingSends: [],
       attachment: null
     };
+    if (data.chat_busy) {
+      state.chat.awaitingReply = true;
+      // 沿用现有「回复中」保护：等迟到的回复期间不能改/删/重生成/再发。
+      state.chat.streaming = true;
+    }
     ensureRosterTabFor(pid);
     rememberPersonaId(pid);
     app.innerHTML = chatShellHTML(data.persona);
@@ -2356,6 +2386,111 @@
     scrollBottom($("#chat-scroll"));
     loadModels().then(updateModelButton).catch(function () {});
     scheduleChatWarm(pid);
+    if (state.chat.awaitingReply) resumeChatWatch(state.chat, true);
+  }
+
+  function stopChatWatch(chat) {
+    if (!chat) return;
+    if (chat.watchTimer) {
+      clearTimeout(chat.watchTimer);
+      chat.watchTimer = 0;
+    }
+    chat.watchUntil = 0;
+  }
+
+  function queueChatWatch(chat, delay) {
+    if (!chat || state.chat !== chat || !chat.awaitingReply) return;
+    if (chat.watchTimer) clearTimeout(chat.watchTimer);
+    chat.watchTimer = setTimeout(function () {
+      chat.watchTimer = 0;
+      if (state.chat !== chat || !chat.awaitingReply) return;
+      if (chat.watchUntil && Date.now() > chat.watchUntil) {
+        chat.awaitingReply = false;
+        chat.streaming = false;
+        setChatTyping(false);
+        return;
+      }
+      var seq = (chat.syncSeq || 0) + 1;
+      chat.syncSeq = seq;
+      api("/api/personas/" + chat.personaId + "/messages").then(function (fresh) {
+        if (state.chat !== chat || chat.syncSeq !== seq) return;
+        applyChatSnapshot(chat, fresh);
+      }).catch(function () {
+        if (state.chat !== chat || chat.syncSeq !== seq) return;
+        queueChatWatch(chat, 2500);
+      });
+    }, delay || 1300);
+  }
+
+  function applyChatSnapshot(chat, fresh) {
+    var msgs = (fresh && fresh.messages) || [];
+    var old = chat.messages || [];
+    var lastOld = old.length ? old[old.length - 1].id : undefined;
+    var lastNew = msgs.length ? msgs[msgs.length - 1].id : undefined;
+    var changed = old.length !== msgs.length || lastOld !== lastNew;
+    chat.messages = msgs;
+    chat.awaitingReply = !!(fresh && fresh.chat_busy);
+    chat.streaming = chat.awaitingReply;
+    if (!chat.awaitingReply && chat.failedRetryText) {
+      var tail = msgs[msgs.length - 1];
+      var beforeTail = msgs[msgs.length - 2];
+      var savedRetry = chat.failedRetryText;
+      var input = $("#chat-input");
+      if (tail && tail.role === "assistant" && beforeTail && beforeTail.role === "user" &&
+          String(beforeTail.content || "") === savedRetry) {
+        if (input && input.value.trim() === savedRetry) {
+          input.value = "";
+          autoGrow(input);
+        }
+      } else if (input && input.value.trim() === "" && tail && tail.role === "user" &&
+                 String(tail.content || "") === savedRetry) {
+        // 等完发现上游确实失败：把原文还给输入框，玩家一点发送就能复用同一条重试。
+        input.value = savedRetry;
+        autoGrow(input);
+      }
+      chat.failedRetryText = "";
+    }
+    if (changed) {
+      rebuildThread();
+      scrollBottom($("#chat-scroll"));
+    }
+    if (chat.awaitingReply) {
+      if (!chat.watchUntil) chat.watchUntil = Date.now() + 8 * 60 * 1000;
+      setChatTyping(true);
+      queueChatWatch(chat, 1300);
+    } else {
+      chat.watchUntil = 0;
+      setChatTyping(false);
+    }
+  }
+
+  function resumeChatWatch(chat, busy) {
+    if (!chat) return;
+    stopChatWatch(chat);
+    chat.awaitingReply = !!busy;
+    if (state.chat !== chat) return;
+    if (busy) {
+      chat.watchUntil = Date.now() + 8 * 60 * 1000;
+      chat.streaming = true;
+      setChatTyping(true);
+      queueChatWatch(chat, 900);
+    } else {
+      chat.streaming = false;
+      setChatTyping(false);
+    }
+  }
+
+  function refreshChatFromServer(pid) {
+    var chat = state.chat;
+    if (!chat || Number(chat.personaId) !== Number(pid) || !chat.persona) return Promise.resolve(false);
+    stopChatWatch(chat);
+    var seq = (chat.syncSeq || 0) + 1;
+    chat.syncSeq = seq;
+    return api("/api/personas/" + pid + "/messages").then(function (fresh) {
+      if (state.chat !== chat || chat.syncSeq !== seq) return false;
+      applyChatSnapshot(chat, fresh);
+      return true;
+    }).catch(function () { return false; });
   }
 
   function renderChat(pid) {
@@ -2366,6 +2501,9 @@
     var cachedItem = (state.personas || []).filter(function (p) {
       return Number(p.id) === Number(pid);
     })[0];
+    // 上一次请求还在服务端生成时，旧缓存里没有刚发的消息（也没有回复）。
+    // 必须等真实接口返回；不能把缓存当成最新会话。
+    if (state.chatSending[String(pid)]) cached = null;
     if (cached && cachedItem && Number(cachedItem.message_count || 0) > cached.messages.length) {
       cached = null;
     }
@@ -2389,9 +2527,14 @@
       state.personasLoaded = true;
       return true;
     }).catch(function () { return false; });
+    var dataGenAtStart = state.chatDataGen[String(pid)] || 0;
     Promise.all([fetchChatDetail(pid), listReq]).then(function (results) {
       if (seq !== state.renderSeq) return;
       paintChat(pid, results[0], seq, listScroll);
+      // 加载详情期间刚好有一条发送收尾：刚才拿到的快照可能还是旧的，补拉一次。
+      if ((state.chatDataGen[String(pid)] || 0) !== dataGenAtStart) {
+        refreshChatFromServer(pid);
+      }
     }).catch(function (err) {
       if (seq !== state.renderSeq) return;
       app.innerHTML = errorPageHTML(err.message || "这个角色不存在。");
@@ -3075,7 +3218,7 @@
         }).catch(function () {});
       }
     }).then(function () {
-      chat.streaming = false;
+      if (!chat.awaitingReply) chat.streaming = false;
       chat.regenerating = false;
       if (state.chat === chat) {
         var btn = $("#send-btn");
@@ -3394,6 +3537,7 @@
   function queueOutgoing() {
     var chat = state.chat;
     if (!chat) return;
+    if (chat.awaitingReply) { showToast("TA 还在回上一条，等它说完再发。", 3600); return; }
     if (chat.selecting) { showToast("正在多选消息：点底部「编辑」，或点「取消」回到聊天。", 3600); return; }
     var ta = $("#chat-input");
     if (!ta) return;
@@ -3447,6 +3591,7 @@
   function sendChat(queuedText, imageId, attachment) {
     var chat = state.chat;
     if (!chat) return;
+    if (chat.awaitingReply) { showToast("TA 还在回上一条，等它说完再发。", 3600); return; }
     if (chat.selecting) {
       showToast("正在多选消息：点底部「编辑」，或点「取消」回到聊天。", 3600);
       return;
@@ -3478,6 +3623,9 @@
       return;
     }
 
+    invalidateChatCache(chat.personaId);
+    state.chatSending[String(chat.personaId)] = chat;
+    chat.failedRetryText = "";
     chat.streaming = true;
     if (!fromQueue) {
       ta.value = "";
@@ -3528,7 +3676,18 @@
     };
     var tickLiveAssistant = function () {
       liveTimer = 0;
-      if (liveStopped || state.chat !== chat) return;
+      if (liveStopped) return;
+      if (state.chat !== chat) {
+        // 用户在打字机还没播完时切走了：不要再碰旧 DOM，但要收尾并让
+        // sendChat 的 Promise 结束，否则 chatSending 会一直挂着。
+        if (liveDone && liveFinishCb) {
+          var leaveCb = liveFinishCb;
+          liveFinishCb = null;
+          stopLiveAssistant();
+          leaveCb();
+        }
+        return;
+      }
       var visibleLen = liveDisplayText().length;
       if (liveShown < visibleLen) {
         var step = Math.max(1, Math.ceil(visibleLen / 70));
@@ -3598,13 +3757,15 @@
             if (interrupted) {
               stopLiveAssistant();
               if (state.chat === chat) {
-                chat.messages.push({
-                  id: interruptedUserMessageId || undefined,
-                  role: "user",
-                  content: text,
-                  image_id: imgId || 0,
-                  edited_at: 0
-                });
+                if (!interruptedUserMessageId || !findChatMessage(interruptedUserMessageId)) {
+                  chat.messages.push({
+                    id: interruptedUserMessageId || undefined,
+                    role: "user",
+                    content: text,
+                    image_id: imgId || 0,
+                    edited_at: 0
+                  });
+                }
                 rebuildThread();
                 scrollBottom($("#chat-scroll"));
               }
@@ -3621,13 +3782,18 @@
 
             var applyFinalReply = function () {
               if (state.chat === chat) {
-                chat.messages.push({
-                  id: doneEvent && doneEvent.user_message_id ? doneEvent.user_message_id : undefined,
-                  role: "user",
-                  content: text,
-                  image_id: imgId || 0,
-                  edited_at: 0
-                });
+                // 退避重试/连发时，服务端可能复用上一条还没回答的用户消息；
+                // 这条 id 已经跟着 interrupted 事件进了 chat.messages，不要再画一遍。
+                if (!doneEvent || !doneEvent.user_message_id ||
+                    !findChatMessage(doneEvent.user_message_id)) {
+                  chat.messages.push({
+                    id: doneEvent && doneEvent.user_message_id ? doneEvent.user_message_id : undefined,
+                    role: "user",
+                    content: text,
+                    image_id: imgId || 0,
+                    edited_at: 0
+                  });
+                }
                 chat.messages.push({
                   id: doneEvent && doneEvent.message_id ? doneEvent.message_id : undefined,
                   role: "assistant",
@@ -3684,43 +3850,81 @@
       };
       return pump();
     }).catch(function (err) {
-      // 失败：把刚画的两条收回去，跟服务器对齐
+      // 失败：把刚画的流式气泡收回去，先跟服务器对齐。
+      // 服务端现在会保留失败这轮的用户消息（不再偷偷删掉）；能不能把原文放回
+      // 输入框，要看 /messages 的真实结果，不能一刀切。
       stopLiveAssistant();
       failed = true;
       userEl.remove();
-      if (ta && document.body.contains(ta)) {
-        var draft = ta.value.trim();
-        var pending = chat.pendingSends || [];
-        chat.pendingSends = [];
-        var restoreParts = [text].concat(pending);
+      var canRestore = !!(ta && document.body.contains(ta));
+      var draft = canRestore ? ta.value.trim() : "";
+      var pending = chat.pendingSends || [];
+      chat.pendingSends = [];
+      if (state.chat === chat) renderQueueHint(chat);
+      var putBack = function (includeSentText) {
+        if (!canRestore) return;
+        var restoreParts = includeSentText ? [text] : [];
+        restoreParts = restoreParts.concat(pending);
         if (draft) restoreParts.push(draft);
         ta.value = restoreParts.join("\n\n");
         autoGrow(ta);
-        renderQueueHint(chat);
-        if (sentAttachment && !chat.attachment) {
+        if (includeSentText && sentAttachment && !chat.attachment) {
           chat.attachment = sentAttachment;
           paintComposerAttachment(chat);
         }
-      }
+      };
       showToast(err.message || "发送失败，再试一次。", 4600);
       if (state.chat === chat) {
         return api("/api/personas/" + chat.personaId + "/messages").then(function (fresh) {
           if (state.chat !== chat) return;
-          chat.messages = (fresh && fresh.messages) || [];
+          var msgs = (fresh && fresh.messages) || [];
+          chat.messages = msgs;
           rebuildThread();
           scrollBottom($("#chat-scroll"));
-        }).catch(function () { /* ignore resync failure */ });
+          // 客户端网络断了，但服务端可能已经把用户消息存下/把回复存完。
+          // 最后一条若是刚发的用户消息，说明还没答完，不能让用户直接重发造成重复；
+          // 如果它后面已经有回复，这一轮其实已经成功，不需要把原文塞回输入框。
+          var replyAlreadyThere = false;
+          for (var i = msgs.length - 1; i >= Math.max(0, msgs.length - 2); i--) {
+            var m = msgs[i];
+            if (!m || m.role !== "user" || String(m.content || "") !== text ||
+                Number(m.image_id || 0) !== imgId) continue;
+            replyAlreadyThere = !!(i < msgs.length - 1 && msgs[i + 1] && msgs[i + 1].role === "assistant");
+            break;
+          }
+          // 如果服务端还在生成（chat_busy），先把输入框留空，等它回完；
+          // 否则容易在回复刚出现时误触发送，变成有意重发。
+          putBack(!replyAlreadyThere && !(fresh && fresh.chat_busy));
+          if (!replyAlreadyThere && fresh && fresh.chat_busy) chat.failedRetryText = text;
+          resumeChatWatch(chat, !!(fresh && fresh.chat_busy));
+        }).catch(function () {
+          // 断网时连 /messages 都拉不到：先把原文还给输入框，同时短轮询等
+          // 网络回来。服务端可能还在生成，回复会由这个轮询接回来。
+          putBack(true);
+          chat.failedRetryText = text;
+          resumeChatWatch(chat, true);
+        });
       }
     }).then(function () {
       chat.streaming = false;
+      var key = String(chat.personaId);
+      if (state.chatSending[key] === chat) delete state.chatSending[key];
+      // 会话数据在服务端变过了：旧内存缓存和之前发出的详情读取都不可信。
+      state.chatDataGen[key] = (state.chatDataGen[key] || 0) + 1;
+      invalidateChatCache(chat.personaId);
       if (state.chat === chat) {
         var btn = $("#send-btn");
         if (btn) btn.disabled = false;
-        setChatTyping(false);
+        if (!chat.awaitingReply) setChatTyping(false);
         if (!failed && chat.pendingSends && chat.pendingSends.length) {
           if (chat.flushTimer) clearTimeout(chat.flushTimer);
           chat.flushTimer = setTimeout(function () { chat.flushTimer = 0; flushOutgoing(chat); }, 250);
-        } else if (ta && document.body.contains(ta)) ta.focus();
+        } else if (!chat.awaitingReply && ta && document.body.contains(ta)) ta.focus();
+      } else if (state.chat && Number(state.chat.personaId) === Number(chat.personaId) &&
+                 state.chat.persona) {
+        // 发送途中用户切走又切回来了：当前 DOM 已是另一个聊天对象，
+        // 用服务端快照补一次，不能等它靠运气过期。
+        refreshChatFromServer(chat.personaId);
       }
     });
   }

@@ -70,7 +70,11 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.109-2026-12-26"
+BUILD = "0.12.110-2026-12-27"
+# 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
+# 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
+# 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
+UNANSWERED_RETRY_TTL_SECONDS = 15 * 60
 
 
 def _frontend_version_from_index() -> str:
@@ -3151,6 +3155,13 @@ def cancel_active_chat(pid: int) -> bool:
     return False
 
 
+def chat_in_progress(pid: int) -> bool:
+    """这个角色此刻有没有聊天请求正在生成（用于刷新页面后接着等回复）。"""
+    with _chat_locks_guard:
+        lock = _chat_locks.get(pid)
+    return bool(lock is not None and lock.locked())
+
+
 def iter_sse_pieces(resp, usage: Optional[Dict[str, int]] = None) -> Iterator[str]:
     """从上游的 OpenAI 风格 SSE 流里逐个吐出正文片段。"""
     # requests 的 iter_lines 默认 chunk_size=512：SSE 小包会被攒到 512 字节才吐出来，
@@ -3544,11 +3555,15 @@ class Handler(BaseHTTPRequestHandler):
             u = self.require_user()
             with db() as conn:
                 row = get_persona(conn, pid, int(u["id"]))
+                # 先读 busy 再读消息：反过来会有瞬间「消息里没回复、
+                # busy 又已经 false」的窗口，前端就不会接着等。
+                busy = chat_in_progress(pid)
                 return self.send_json(
                     200,
                     {
                         "persona": persona_payload(row),
                         "messages": messages_for(conn, pid),
+                        "chat_busy": busy,
                     },
                 )
         m = re.fullmatch(r"/api/personas/(\d+)/messages", path)
@@ -3557,7 +3572,11 @@ class Handler(BaseHTTPRequestHandler):
             u = self.require_user()
             with db() as conn:
                 get_persona(conn, pid, int(u["id"]))
-                return self.send_json(200, {"messages": messages_for(conn, pid)})
+                busy = chat_in_progress(pid)
+                return self.send_json(200, {
+                    "messages": messages_for(conn, pid),
+                    "chat_busy": busy,
+                })
         m = re.fullmatch(r"/api/personas/(\d+)/memory", path)
         if m:
             pid = int(m.group(1))
@@ -5163,12 +5182,30 @@ class Handler(BaseHTTPRequestHandler):
                     ).fetchall()
                     memory = memory_for(conn, pid)
                 else:
-                    cur = conn.execute(
-                        "INSERT INTO messages (persona_id, role, content, model, created_at, image_id, image_desc) "
-                        "VALUES (?, 'user', ?, '', ?, ?, ?)",
-                        (pid, text, ts, upload_image_id, upload_desc),
+                    # 上一轮如果只有一条「还没人回」的同文用户消息（上游失败 /
+                    # 被连发打断 / 刷新后重发），这条就是重试它：复用原行，
+                    # 不再多插一条。正常聊完时最后一条是 assistant，不会命中。
+                    last_msg = conn.execute(
+                        "SELECT id, role, content, image_id, created_at FROM messages "
+                        "WHERE persona_id = ? ORDER BY id DESC LIMIT 1",
+                        (pid,),
+                    ).fetchone()
+                    reuse_last = bool(
+                        last_msg
+                        and last_msg["role"] == "user"
+                        and str(last_msg["content"] or "") == text
+                        and int(last_msg["image_id"] or 0) == upload_image_id
+                        and 0 <= ts - int(last_msg["created_at"] or 0) <= UNANSWERED_RETRY_TTL_SECONDS
                     )
-                    user_msg_id = cur.lastrowid
+                    if reuse_last:
+                        user_msg_id = int(last_msg["id"])
+                    else:
+                        cur = conn.execute(
+                            "INSERT INTO messages (persona_id, role, content, model, created_at, image_id, image_desc) "
+                            "VALUES (?, 'user', ?, '', ?, ?, ?)",
+                            (pid, text, ts, upload_image_id, upload_desc),
+                        )
+                        user_msg_id = cur.lastrowid
                     conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (ts, pid))
                     all_rows = conn.execute(
                         "SELECT role, content, image_desc FROM messages WHERE persona_id = ? ORDER BY id",
@@ -5279,10 +5316,10 @@ class Handler(BaseHTTPRequestHandler):
                 print("chat model attempt issues:", json.dumps(chat_tries, ensure_ascii=False)[:500], flush=True)
 
             if resp is None or stream_iter is None:
-                with db() as conn:
-                    if user_msg_id:
-                        conn.execute("DELETE FROM messages WHERE id = ?", (user_msg_id,))
-                raise ApiError(502, "TA 这次没能回答（%s）。" % (last_error or "上游不可用"))
+                # 用户已经发出的消息不能因为上游没回就消失。保留它，下一次
+                # 同文重发会复用同一行，继续让 TA 回答。
+                raise ApiError(502, "TA 这次没能回答（%s）。你的这条消息已经保留，再发一次同样的话会接着回。"
+                               % (last_error or "上游不可用"))
 
             tin = sum(approx_tokens(str(m.get("content") or "")) for m in chosen_payload)
             est = token_cost_cents(chosen_model, tin, max_tokens) + vision_cost
@@ -5297,10 +5334,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 got_balance = cur.rowcount == 1
             if not got_balance:
-                with db() as conn:
-                    if user_msg_id:
-                        conn.execute("DELETE FROM messages WHERE id = ?", (user_msg_id,))
-                raise ApiError(402, "余额不足：本轮预计需要 ¥%.2f，当前余额 ¥%.2f。请先去充值。" % (
+                raise ApiError(402, "余额不足：本轮预计需要 ¥%.2f，当前余额 ¥%.2f。你的这条消息已经保留，请先去充值，再发一次同样的话。" % (
                     est / 100, have / 100))
             charged_est = est
 
@@ -5382,14 +5416,17 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 content, translated_content = raw_content, ""
             if upstream_failed or not content.strip():
-                # 失败：撤销这条用户消息，不留半条坏记录
+                # 失败：退款，但不撤回用户已经发出的消息（以前悄悄删掉会让
+                # 玩家误以为没发出去，然后重发；如果前一轮没删就会变成两条）。
                 with _db_lock, db() as conn:
-                    if user_msg_id:
-                        conn.execute("DELETE FROM messages WHERE id = ?", (user_msg_id,))
                     if charged_est:
                         conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
                                      (charged_est, uid))
-                emit({"error": "TA 这次没能回答（%s）。再说一次试试。" % (upstream_failed or "空回复")})
+                emit({
+                    "error": "TA 这次没能回答（%s）。你的这条消息已经保留，再发一次同样的话会接着回。"
+                             % (upstream_failed or "空回复"),
+                    "user_message_id": user_msg_id or 0,
+                })
                 return
 
             pt = int(usage_box.get("prompt_tokens") or 0) or tin
