@@ -66,7 +66,27 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.104-2026-12-26"
+BUILD = "0.12.105-2026-12-26"
+
+
+def _frontend_version_from_index() -> str:
+    """index.html 里 app.js 的 ?v=（前端真正加载到的资产版本）。
+
+    更新弹窗只该在「前端资产换了」时出现。BUILD 会因为只改后端（例如换模型）
+    而变，两个数不是一回事；/api/health 直接报这个值，前端拿它和已加载的
+    app.js?v= 比，后端-only 发布就不会再让所有人看到刷新弹窗。
+    """
+    try:
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        m = re.search(r'/static/app\.js\?v=([^"&\s]+)', html)
+        return m.group(1) if m else ""
+    except OSError:
+        return ""
+
+
+FRONTEND_VERSION = _frontend_version_from_index()
+
+
 UPSTREAM_BASE = (
     os.environ.get("KY_UPSTREAM_BASE")
     or os.environ.get("ZL_BASE")
@@ -104,8 +124,10 @@ EXTRA_CHAT_MODELS = [
 # 任何主模型打不开 / 空回复时，按主模型 → DeepSeek 的顺序自动兜底。
 # 「创意」这一版指：只补角色卡里空着的一句话、开场白、当前场景、示例对话。
 BACKUP_MODEL = os.environ.get("KY_BACKUP_MODEL") or "deepseek-flash"
-PARSE_MODEL = os.environ.get("KY_PARSE_MODEL") or "deepseek-flash"
-CREATIVE_MODEL = os.environ.get("KY_CREATIVE_MODEL") or "deepseek-flash"
+# 0.12.105：deepseek-flash 的思考 token 会把 PARSE_MAX_TOKENS 吃光，JSON 被截断；
+# 整理/创意改用和记忆整理同一只 GLM 5.3 FlashX（价格几乎一样，输出更便宜）。
+PARSE_MODEL = os.environ.get("KY_PARSE_MODEL") or "glm-5.3-flashx"
+CREATIVE_MODEL = os.environ.get("KY_CREATIVE_MODEL") or "glm-5.3-flashx"
 PARSE_FALLBACK_MODEL = os.environ.get("KY_PARSE_FALLBACK_MODEL") or "gpt-6.2-sol"
 CREATIVE_FALLBACK_MODEL = os.environ.get("KY_CREATIVE_FALLBACK_MODEL") or "gpt-6.2-sol"
 CHAT_MODEL = (
@@ -799,6 +821,26 @@ def extract_json_object(text: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+# 一张「完整角色卡」才有的字段（不含 user/assistant 这种示例对话小对象）。
+# extract_json_object 会从前往后找第一个能 parse 的 {...}；JSON 被 max_tokens
+# 截断时，它可能把 examples 里的 {"user": "...", "assistant": "..."} 当成角色卡，
+# normalize_card 随即得到「未命名角色 / companion / 全空」。这里把这种片段挡掉。
+CARD_JSON_FIELDS = frozenset((
+    "name", "tagline", "type", "gender", "age", "relation", "personality", "voice",
+    "background", "scenario", "greeting", "examples", "boundaries", "goal_now",
+    "secret", "stake", "stress_tell", "attitude", "body",
+))
+
+
+def looks_like_card_json(data: Any) -> bool:
+    if not isinstance(data, dict):
+        return False
+    keys = set(data.keys())
+    if len(keys & CARD_JSON_FIELDS) < 3:
+        return False
+    return bool(keys & {"name", "type", "personality", "voice", "background"})
+
+
 # ---------------------------------------------------------------------------
 # 数据库
 # ---------------------------------------------------------------------------
@@ -1207,6 +1249,18 @@ def normalize_card(raw: Any, fallback_name: str = "") -> Dict[str, Any]:
     # 第一版原型只接通通用向路由。成人向需要单独的模型路由，尚未接入。
     out["rating"] = "general"
     return out
+
+
+def card_has_parse_details(card: Dict[str, Any]) -> bool:
+    """整理这一步是否真的提取到了内容（创意补全不算）。"""
+    name = clean_text(card.get("name"))
+    if name and name != "未命名角色":
+        return True
+    for key in ("age", "gender", "relation", "voice", "background", "boundaries",
+                "goal_now", "secret", "stake", "stress_tell", "attitude", "body"):
+        if clean_text(card.get(key)):
+            return True
+    return bool(card.get("personality"))
 
 
 def validate_adult_persona(card: Dict[str, Any]) -> None:
@@ -2794,38 +2848,61 @@ def auto_character_image(uid: int, pid: int, photo: Dict[str, str]) -> Dict[str,
         return {"ok": False, "error": "这张图没发出来，请稍后再试。"}
 
 
+def _parse_attempt_record(raw: str, meta: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {"len": len(raw), "head": raw[:500], "tail": raw[-500:]}
+    for key in ("finish_reason", "completion_tokens", "reasoning_tokens", "reasoning_chars"):
+        if meta.get(key) not in (None, ""):
+            out[key] = meta[key]
+    return out
+
+
+def _card_from_parse_reply(raw: str) -> Optional[Dict[str, Any]]:
+    data = extract_json_object(raw)
+    if not looks_like_card_json(data):
+        return None
+    card = normalize_card(data)
+    # 模型可能回一张「字段齐全但全空」的卡；这种不能当整理成功。
+    if not card_has_parse_details(card):
+        return None
+    return card
+
+
 def parse_once_with_model(text: str, model: str,
                           usage: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
     messages = [
         {"role": "system", "content": CARD_PARSE_PROMPT},
         {"role": "user", "content": "请整理下面的人设：\n\n" + text},
     ]
-    raw = upstream_text(messages, model, max_tokens=PARSE_MAX_TOKENS, temperature=0.2,
-                        usage=usage, timeout=PARSE_TIMEOUT)
-    data = extract_json_object(raw)
-    raw_attempts = [raw]
-    if data is None:
+    attempts: List[Dict[str, Any]] = []
+
+    def ask(msgs: List[Dict[str, str]], temperature: float) -> str:
+        meta: Dict[str, Any] = {}
+        raw = upstream_text(msgs, model, max_tokens=PARSE_MAX_TOKENS, temperature=temperature,
+                            usage=usage, timeout=PARSE_TIMEOUT, meta=meta)
+        attempts.append(_parse_attempt_record(raw, meta))
+        return raw
+
+    card = _card_from_parse_reply(ask(messages, 0.2))
+    if card is None:
         # 模型偶尔会输出一段说明而不是 JSON；明确要求它再试一次，不把失败调用计入用户用量。
         retry_messages = messages + [{
             "role": "user",
-            "content": "你上一次没有给出可解析的 JSON。请重新回答：只输出一个严格合法的 JSON 对象，"
+            "content": "你上一次的输出不是一张完整的角色卡 JSON（可能被截断，或只是 examples 里的一个片段）。"
+                       "请重新回答：只输出一张包含全部字段的严格合法 JSON 对象，"
                        "第一字符是 {，最后是 }；不要解释，不要 Markdown，不要代码围栏。",
         }]
-        raw = upstream_text(retry_messages, model, max_tokens=PARSE_MAX_TOKENS,
-                            temperature=0.1, usage=usage, timeout=PARSE_TIMEOUT)
-        raw_attempts.append(raw)
-        data = extract_json_object(raw)
-    if data is None:
+        card = _card_from_parse_reply(ask(retry_messages, 0.1))
+    if card is None:
         try:
             with (DATA_DIR / "parse_failures.log").open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps({
                     "at": now_ts(), "model": model,
-                    "attempts": [{"len": len(x), "head": x[:500], "tail": x[-500:]} for x in raw_attempts],
+                    "attempts": attempts,
                 }, ensure_ascii=False) + "\n")
         except OSError:
             pass
         raise UpstreamError("模型没有返回可解析的角色卡")
-    return normalize_card(data)
+    return card
 
 
 def parse_persona_with_chain(
@@ -3290,6 +3367,7 @@ class Handler(BaseHTTPRequestHandler):
                 {
                     "ok": True,
                     "build": BUILD,
+                    "frontend_version": FRONTEND_VERSION,
                     "site_url": SITE_URL.rstrip("/"),
                     "model": CHAT_MODEL,
                     "parse_model": PARSE_MODEL,

@@ -5340,15 +5340,51 @@
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) {
           if (!d || seq !== updateRequestSeq) return;
-          var build = String(d.build || "");
-          var latest = build.split("-")[0];
+          // 只比较前端资产版本：BUILD 会因只改后端而变，不能拿它逼用户刷新。
+          // 旧服务没有 frontend_version 时退回原来的 build 比较。
+          var latest = String(d.frontend_version || "");
+          if (!latest) latest = String(d.build || "").split("-")[0];
           if (!latest || latest === loadedAppVersion) return;
-          if (updateWasDismissed(build)) return;
+          if (updateWasDismissed(latest)) return;
           if (updateDialog.open || document.querySelector("dialog[open]")) return;
-          updateDialog.dataset.build = build;
+          updateDialog.dataset.build = latest;
           updateDialog.showModal();
         })
         .catch(function () {});
+    }
+    function clearShellCacheThenReload() {
+      // SW 的导航是缓存优先：直接 reload 可能先拿到旧 index.html。先清掉
+      // 「应用壳」缓存条目，下一次导航就会网络优先取新 HTML（新 ?v=）。
+      var done = false;
+      function go() {
+        if (done) return;
+        done = true;
+        window.location.reload();
+      }
+      try {
+        if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+          navigator.serviceWorker.getRegistration().then(function (reg) {
+            if (reg) reg.update().catch(function () {});
+          }).catch(function () {});
+        }
+      } catch (e) {}
+      if (!window.caches) { go(); return; }
+      var timer = setTimeout(go, 1500);
+      try {
+        caches.keys().then(function (keys) {
+          return Promise.all(keys.map(function (key) {
+            return caches.open(key).then(function (cache) {
+              return Promise.all([cache.delete("/index.html"), cache.delete("/")]);
+            }).catch(function () {});
+          }));
+        }).catch(function () {}).then(function () {
+          clearTimeout(timer);
+          go();
+        });
+      } catch (e) {
+        clearTimeout(timer);
+        go();
+      }
     }
     if (updateDialog) {
       updateDialog.addEventListener("click", function (ev) {
@@ -5357,12 +5393,18 @@
       updateDialog.addEventListener("close", function () {
         rememberUpdateDismissed(updateDialog.dataset.build || "");
       });
+      function dismissUpdateDialog() {
+        // 先同步记下，再关。别等异步的 close 事件——60s 定时 / 切回页面的
+        // 可见性检查如果恰好在这个间隙里跑，会以为还没关过，把弹窗又打开。
+        rememberUpdateDismissed(updateDialog.dataset.build || "");
+        updateDialog.close();
+      }
       var updateClose = document.getElementById("update-close");
-      if (updateClose) updateClose.addEventListener("click", function () { updateDialog.close(); });
+      if (updateClose) updateClose.addEventListener("click", dismissUpdateDialog);
       var updateLater = document.getElementById("update-later");
-      if (updateLater) updateLater.addEventListener("click", function () { updateDialog.close(); });
+      if (updateLater) updateLater.addEventListener("click", dismissUpdateDialog);
       var updateReload = document.getElementById("update-reload");
-      if (updateReload) updateReload.addEventListener("click", function () { window.location.reload(); });
+      if (updateReload) updateReload.addEventListener("click", clearShellCacheThenReload);
       document.addEventListener("visibilitychange", function () {
         if (!document.hidden) checkForUpdate(false);
       });

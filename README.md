@@ -10,14 +10,14 @@
 
 | 角色 | 模型 | 负责什么 |
 |---|---|---|
-| 整理 | DeepSeek Flash（`deepseek-flash`，领域上游） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
-| 创意 | DeepSeek Flash（`deepseek-flash`，领域上游） | 只补空字段：一句话、开场白、当前场景、示例对话 |
+| 整理 | GLM 5.3 FlashX（`glm-5.3-flashx`，领域上游） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
+| 创意 | GLM 5.3 FlashX（`glm-5.3-flashx`，领域上游） | 只补空字段：一句话、开场白、当前场景、示例对话 |
 | 聊天（默认） | Claude Sonnet 5.5（`claude-sonnet-5-5`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
 | 角色发图 | GPT Image 2.5（`gpt-image-2.5`） | P8 `photo` 块自动出 1K 图，**43 分/张**；手动「生成插画」同价 |
 | 备选 | DeepSeek Flash（`deepseek-flash`） | 玩家选的模型（或整理/创意的主模型）打不开或空回复时，自动顶上 |
 | 长期记忆整理 | GLM 5.3 FlashX（`glm-5.3-flashx`，领域上游） | 把旧记忆 + 新对话合并成 summary / state / facts；导入旧对话也用它（可用 `KY_MEMORY_MODEL` 覆盖） |
 
-2026-12-21 提速：整理/创意默认改为 DeepSeek Flash（当时走官方直连，0.12.65 起改走领域上游）；实测同一段 285 字人设，旧 Claude Sonnet 仅整理就要 **56.85 秒**，DeepSeek Flash 整理 3.49 秒 + 创意补全 1.70 秒，共 **5.19 秒**。DeepSeek Flash 失败时按序回退到 gpt-6.2-sol（可用 `KY_PARSE_MODEL` / `KY_CREATIVE_MODEL` / `KY_PARSE_FALLBACK_MODEL` / `KY_CREATIVE_FALLBACK_MODEL` 覆盖）。
+2026-12-21 提速：整理/创意默认改为 DeepSeek Flash（当时走官方直连，0.12.65 起改走领域上游）；实测同一段 285 字人设，旧 Claude Sonnet 仅整理就要 **56.85 秒**，DeepSeek Flash 整理 3.49 秒 + 创意补全 1.70 秒，共 **5.19 秒**。DeepSeek Flash 失败时按序回退到 gpt-6.2-sol（可用 `KY_PARSE_MODEL` / `KY_CREATIVE_MODEL` / `KY_PARSE_FALLBACK_MODEL` / `KY_CREATIVE_FALLBACK_MODEL` 覆盖）。**0.12.105 起整理/创意默认改为 GLM 5.3 FlashX**（deepseek-flash 的思考 token 会吃光 max_tokens、JSON 被截断，最终退成「未命名角色 / 全空」；链：`glm-5.3-flashx → gpt-6.2-sol → deepseek-flash`）。
 
 ## 扮演执行层
 
@@ -101,6 +101,19 @@
 - **修复**：未设 `KY_MEMORY_MODEL` 时，记忆整理默认改用 `glm-5.3-flashx`（领域上游，输入/输出 ¥0.17 / ¥0.63 每百万，和 DeepSeek Flash 几乎同价）；`MEMORY_MAX_TOKENS=2400`；解析失败会用「重新只回 JSON」再试一次；`upstream_text(..., meta=...)` 可回填 finish_reason / reasoning tokens；`data/memory_failures.log` 记失败的长度/token（**不写对话正文**）。
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
+
+## 0.12.105 更新弹窗一直弹 + 整理人设返回「未命名角色 / 全空」· 待审，未上线
+
+- 2026-12-26 用户反馈两件事：① 更新弹窗一直弹、按「立即刷新」也消不掉（0.12.97 的 02:26 前后、0.12.104 的 13:24 之后各出现一次）；② 新建角色点「让 AI 帮我整理」后，名字是「未命名角色」，年龄 / 性别 / 关系 / 性格 / 口吻 / 背景 / 当前场景都空着，只有「一句话 / 开场白 / 示例对话」被补全。
+- **更新弹窗根因：拿 BUILD 和前端资产版本比。** `app.js` 的 `loadedAppVersion` 是 script `src` 的 `?v=`；`checkForUpdate()` 却用 `/api/health` 的 `build` 去掉日期后的值来比。0.12.104 只改了 `app.py`（识图模型默认值）和 README，`?v=` 还是 0.12.103；0.12.97 也只改了 prompt/rules，`?v=` 还是 0.12.96。`0.12.103 !== 0.12.104`、`0.12.96 !== 0.12.97` 永远成立 → 进入页面 800ms 就弹；点「立即刷新」重新载入的还是同一份旧 index，回来继续弹。X / 稍后只是把该 build 写进 `localStorage.ky_update_dismissed_build`（同 build 在本浏览器内有效），但「立即刷新」不写；下一次 BUILD 变了又出现。Playwright 复现：0.12.105 本地页面 `build=0.12.999-backend-only-test`、`frontend_version=0.12.105`、`?v=0.12.105`，旧逻辑会弹，新逻辑不弹。
+- **更新弹窗修法：** `/api/health` 新增 `frontend_version`（服务端从 `static/index.html` 的 `/static/app.js?v=` 读出的值，`FRONTEND_VERSION`）；`checkForUpdate()` 优先拿它和 `loadedAppVersion` 比，没有该字段的旧服务端才退回 build 比较。BUILD 只改后端不再触发弹窗；弹窗关闭记录也改成按前端版本存。`health_check.py` 多一项 `frontend_version_mismatch`（本地 index 的 `?v=` vs 服务端字段）。
+- **「立即刷新」的 service worker 旧壳：** SW 导航是 cache-first，直接 `reload()` 可能先拿到旧的 `/index.html`。新按钮先清掉 Cache Storage 的 `/index.html` 和 `/` 两个壳条目（并顺手 `registration.update()`）再刷新，下一次导航会走网络拿到新 `?v=`。本地 Playwright 往缓存里塞 `STALE-SHELL` 后点「立即刷新」，重载出来是真页面、`app.js?v=0.12.105`。
+- **整理人设根因（两个叠在一起）：**
+  1. `deepseek-flash` 实际走 `deepseek-v4.1-flash-1017`，有时把 `PARSE_MAX_TOKENS=2600` 全部花在 reasoning token 上、`content=""`（本地复跑 3 次：1 次 `finish_reason=length`、`reasoning_tokens=2600`、content 0 字；2 次成功）。这会让同模型重试一次，再退 gpt-6.2-sol（更贵、更慢）。
+  2. JSON 被截断时，`extract_json_object` 会继续往后找能 `raw_decode` 的 `{...}`，把 `examples` 里的 `{"user":"...","assistant":"..."}` 当成整张角色卡。`normalize_card` 于是给出 `name=未命名角色, type=companion`，其余全空且 *不报错、照常收费*；接着 `creative_fill` 只补「一句话 / 开场白 / 示例对话」——和用户截图完全一致（本地把真实形状的 JSON 截在 examples 中段，旧函数确实返回这个片段）。
+- **整理人设修法：** ① 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 `deepseek-flash` 改为 `glm-5.3-flashx`（和 0.12.69 记忆整理同一个模型；站内 49/181 分 vs deepseek-flash 49/194，更便宜；链 `glm-5.3-flashx → gpt-6.2-sol → deepseek-flash`，可用 `KY_PARSE_MODEL` / `KY_CREATIVE_MODEL` 覆盖）。② 新增 `looks_like_card_json()`：必须同时含 ≥3 个角色卡字段且含 name/type/personality/voice/background 之一，`examples[0]` / lorebook 条目这种片段不再算整卡；新增 `card_has_parse_details()`：整张卡全空也不算整理成功。命中这两类都当失败 → 同模型带明确提示重试一次 → 再按链换模型；最终还不行就 502（免单名额会退回）。③ `parse_once_with_model` 的 `upstream_text(..., meta=...)` 现在会回填 `finish_reason / completion_tokens / reasoning_tokens / reasoning_chars` 到 `parse_failures.log`（仍只存长度 + 前后 500 字，不存整段原文）。
+- 本地验证：`_test/test_012105_parse_guard.py` PASS（18 项：旧漏洞复现 / 片段拒绝 / 重试成功 / 全空卡拒绝 / 模型默认 / health 两版本解耦 / health_check 读值）；`_test/browser/check-012105-update-popup.mjs` PASS（13 项：backend-only 不弹、新前端版本才弹、X 关闭并记住、刷新后保持关、SW 旧壳被清掉后「立即刷新」拿到真页面）。既有 `test_01289_free_parse.py`（含迁移/补发）与 `test_01294_inline_translate.py` PASS；`test_01293_auto_translate.py` 是 0.12.94 改掉 `translation_lang` 之前的旧断言，0.12.94 起就没过，和本次无关。真实上游用 0.12.105 代码对 user 817 的 2773 字原文跑：`glm-5.3-flashx` 16.3 秒给出 `秦梧/24/story` 的完整卡（性格 5 条、示例 3 组），创意补全同模型成功。
+- **状态：本地 dev 已提交（BUILD `0.12.105-2026-12-26`，`?v=0.12.105`×3，SW `kliyu-v58-update-version-parse-fix`），没有 push / deploy，没动线上与 staging。** 回滚：在这个本地提交上 `git revert HEAD`。
 
 ## 0.12.104 识图模型临时换 glm-5.3-flashx（不鸣AI 402 余额不足）
 
@@ -1110,8 +1123,8 @@ python3 app.py
 | `KY_ZL_KEY` | 无（必须） | 上游 key；也兼容 `ZL_KEY` |
 | `KY_UPSTREAM_BASE` | `https://api.zhankaiai.cn` | 上游地址；兼容 `ZL_BASE` |
 | `KY_CHAT_MODEL` | `claude-sonnet-5-5` | 聊天模型（旧变量 `KY_MODEL` 仍兼容） |
-| `KY_PARSE_MODEL` | `deepseek-flash` | 整理人设的模型（0.12.65 起走领域上游） |
-| `KY_CREATIVE_MODEL` | `deepseek-flash` | 创意补全的模型（0.12.65 起走领域上游） |
+| `KY_PARSE_MODEL` | `glm-5.3-flashx` | 整理人设的模型（0.12.105 起；0.12.65 起走领域上游） |
+| `KY_CREATIVE_MODEL` | `glm-5.3-flashx` | 创意补全的模型（0.12.105 起；0.12.65 起走领域上游） |
 | `KY_PARSE_FALLBACK_MODEL` | `gpt-6.2-sol` | 整理失败后的备用模型 |
 | `KY_CREATIVE_FALLBACK_MODEL` | `gpt-6.2-sol` | 创意补全失败后的备用模型 |
 | `KY_FREE_PARSE_ENABLED` | `1` | 0.12.89 整理人设免单活动开关；设 0 就全部按原价，不改变已用/未用的 `parse_free_used` |

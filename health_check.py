@@ -74,6 +74,15 @@ def local_build():
         return ""
 
 
+def local_frontend_version():
+    try:
+        html = (HERE / "static" / "index.html").read_text(encoding="utf-8")
+        m = re.search(r'/static/app\.js\?v=([^"&\s]+)', html)
+        return m.group(1) if m else ""
+    except Exception:
+        return ""
+
+
 def check():
     issues = []
 
@@ -97,6 +106,13 @@ def check():
             add(
                 "build_mismatch",
                 "服务 build=%s，本地代码 build=%s —— 可能部署后没重启" % (health.get("build"), lb),
+            )
+        lf = local_frontend_version()
+        if lf and health.get("frontend_version") != lf:
+            add(
+                "frontend_version_mismatch",
+                "服务 frontend_version=%s，本地 index 的 app.js?v=%s —— 可能前端没更新或部署没重启"
+                % (health.get("frontend_version"), lf),
             )
         su = str(health.get("site_url") or "").rstrip("/")
         if su and su != SITE:
