@@ -1,6 +1,6 @@
 {
-  "source": "2026-12-26 0.12.100: 21 models. Non-破甲 17 at upstream fan price x2.20; 破甲 cheap tier at x2.40 (deepseek-v4.1-flash-abliterated, glm-5.3-flash-uncensored, deepseek-v4.1-flash-1214-abliterated); glm-5.3-abliterated at x2.20. All ceil to cent. qwen3.7-plus BY-default; deepseek-flash request alias=deepseek-v4.1-flash-1017; kimi-k3.1-pro-uncensored removed (no upstream channel)",
-  "unit": "cents per 1,000,000 tokens",
+  "source": "2026-12-26 0.12.107: 21 models. Token models: non-破甲 17 at upstream fan price x2.20; 破甲 cheap tier x2.40 (deepseek-v4.1-flash-abliterated, glm-5.3-flash-uncensored, deepseek-v4.1-flash-1214-abliterated); glm-5.3-abliterated x2.20; all ceil to cent. gemini-4-argon upstream switched to per-call: fan 0.16 CNY/call standard, 0.25 long-context ((prompt-cached)+cached/20>100K), x2.20 = per_call 36 cents, per_call_long 55 cents. gemini-3.8-flash NOT listed: site ZL_KEY /v1/models lacks it and a direct call returns 403 该令牌无权访问模型; would be 238/1180 (1.08/5.36 x2.20). qwen3.7-plus BY-default; deepseek-flash alias=deepseek-v4.1-flash-1017; kimi-k3.1-pro-uncensored removed.",
+  "unit": "cents per 1,000,000 tokens for token models; cents per call for mode=per_call models",
   "chat": {
     "claude-sonnet-5-5": {
       "in": 99,
@@ -15,8 +15,10 @@
       "out": 8469
     },
     "gemini-4-argon": {
-      "in": 627,
-      "out": 3135
+      "mode": "per_call",
+      "per_call": 36,
+      "per_call_long": 55,
+      "long_context_threshold": 100000
     },
     "gemini-4-carbon": {
       "in": 1848,

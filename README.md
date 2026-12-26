@@ -46,8 +46,8 @@
   - 金额 ¥1–¥5000；`pay_cents` 自动加 1–99 分尾数区分订单，不是手续费，全额到账。
   - 未标记付款 15 分钟失效；点了「我已付款」后 24 小时等站长审核。站长页面 `/admin` 可以「通过 / 拒绝」；通过后余额 = `pay_cents`（含尾数）。
   - 兑换码 `KY…`：站长生成，一次性使用；`/recharge` 可以兑。
-- 计价：`chat_prices.json` 是 2026-12-26 的价目快照（输入/输出，分 / 百万 token；0.12.100 起非破甲 17 个 = 上游成本 ×2.20；破甲组便宜档 3 个——GLM 5.3 Flash 无审查版、DeepSeek V4.1 Flash 破甲版、DeepSeek V4.1 Flash 1214 破甲版 = ×2.40，GLM 5.3 破甲版 = ×2.20；Kimi K3.1 Pro 无审查版因上游下架已禁用），`/api/pricing` 可读。
-- **涨价 / 降价标签（0.12.101）**：`chat_prices_baseline.json` 存上一轮（2026-12-24）价目，现价与它逐模型对比后，模型选择弹层和价格表会给涨价的模型标「涨价」、降价的标「降价」、一涨一降标「有涨有降」，并写旧价 → 新价。以后调价：先把改之前的 `chat_prices.json` 的 `chat` 抄进 baseline（改 `date`），再改现价，标签自动重算。
+- 计价：`chat_prices.json` 是 2026-12-26 的价目快照（输入/输出，分 / 百万 token；0.12.100 起非破甲 17 个 = 上游成本 ×2.20；破甲组便宜档 3 个——GLM 5.3 Flash 无审查版、DeepSeek V4.1 Flash 破甲版、DeepSeek V4.1 Flash 1214 破甲版 = ×2.40，GLM 5.3 破甲版 = ×2.20；Kimi K3.1 Pro 无审查版因上游下架已禁用），`/api/pricing` 可读。**0.12.107 起 `gemini-4-argon` 改按次**：`mode: per_call`，标准 36 分/次、长上下文 55 分/次（「非缓存输入 + 缓存读/20」>100K 为长上下文）。其余 20 个仍按 token。
+- **涨价 / 降价标签（0.12.101）**：`chat_prices_baseline.json` 存上一轮（0.12.107 这一轮是 0.12.100 的 2026-12-26 价目）现价与它逐模型对比后，模型选择弹层和价格表会给涨价的模型标「涨价」、降价的标「降价」、一涨一降标「有涨有降」，并写旧价 → 新价。以后调价：先把改之前的 `chat_prices.json` 的 `chat` 抄进 baseline（改 `date`），再改现价，标签自动重算。**计费方式换了不算涨/降**：0.12.107 起 `price_change.direction = "billing"`，界面标「按次计费」并给出按 token → 按次的旧新说明（单位不同）。
 - **0.12.89 限时活动**：每个用户一次「让 AI 帮我整理」完整免单（整理 + 自动创意补全）。`users.parse_free_used` 记录是否用过（新老用户默认 0）；首次整理原子占名额，整理失败退回；`KY_FREE_PARSE_ENABLED=0` 可关活动。免单不扣余额，只写一条 `ledger(kind=parse_free, amount_cents=0, ref=free-parse-20261225)`；`/api/me` 的 `user.free_parse_available` 暴露资格。
   前端不再提“和无限同价”，只显示价格表和「按模型用量计费」。公式：
   `max(1, ceil(prompt_tokens/1e6*in + completion_tokens/1e6*out))` 分。聊天先按估算预扣、按上游 `usage` 结算、失败退回；角色整理（Claude）和创意补全（Gemini）成功也用同样公式收费。上游不给 usage 时用 `approx_tokens` 兜底。**聊天按实际 usage 全额结算，不再以预扣封顶**：预扣只是开聊门槛，超出部分照实补扣，余额可能变负，下一轮需充值；超出预扣的记录仍写 `data/chat_cost_overruns.log`。旧版「超出预扣由平台承担」曾导致 445 轮聊天只收回 ¥5.52、上游成本约 ¥7.66～9.00，已在 0.12.58 修正。
@@ -66,11 +66,11 @@
 - **独立账号**：邮箱 + 密码注册 / 登录；注册后验证邮箱 + 自动得到 9 个示例角色；账号、角色、对话和余额都与无限分开
 - **钱包 / 充值**：充值页、支付宝扫码、微信支付（0.12.73 起恢复；`KY_WECHAT_RECHARGE_ENABLED`）、KY- 开头的独立订单、兑换码、站长审核
 - **充值系统开关（0.12.102，站长后台 `#/admin`）**：站长可随时关闭 / 开启充值，并自定义提示里的时间（默认 10:30，可写「明天早上 9:00」）。关闭期间用户不能生成订单、标记「我已付款」、用兑换码；点这些按钮会弹「网站暂时为人工审核，想充值的小伙伴请在10:30后充值，给老师们添麻烦了，望谅解。」（时间用站长填的）。站长审核订单、手动加余额不受影响。存 `settings` 表，立即生效，不用重启。
-- **按量计费**：按模型输入 / 输出 token 扣费；聊天、角色整理和创意补全都扣；每次调用最低 1 分
+- **按量计费**：按模型输入 / 输出 token 扣费；聊天、角色整理和创意补全都扣；每次调用最低 1 分。0.12.107 起 Gemini 4 Argon 按次扣费（36 分/次，长上下文 55 分/次），不看输入输出 token。
 - **每轮花费可见**：每条 AI 回复下面显示「本轮花费 ¥x.xx」（`messages.cost_cents`，新消息起有；历史消息不补）。
 - **自动翻译（0.12.94，已上线 0.12.95）**：默认开启。AI 回复里每句主要不是中文的话，原句标点后直接附「（简体中文译文）」；不再选目标语言，也没有单独的译文块。聊天页右上角是**纯图标开关**（无可见文字），点一下切换「取消语言转换」：开启后模型只用原生语言、不附译文；设置页也有同名勾选项。译文与回复在同一次模型调用里生成并按 token 结算，历史/长期记忆只保留纯原文。**0.12.95 已上线正式。**
-- **模型选择处的轮数估算**：每个模型后面标 `¥10 ≈ 短 N 轮 / 长 M 轮`（短对话按 5,000 token/轮、长对话按 12,000 token/轮估；每次最低 1 分）；价格表同样显示。
-- **模型选择（0.12.74）**：Gemini 4 Argon 置顶并标「旗舰 / 高价」；模型弹层只滚动列表，关闭按钮常驻，点背景或选完立即关；返回列表先用内存缓存立即画，后台预热缩小并会在离开时取消。
+- **模型选择处的轮数估算**：每个模型后面标 `¥10 ≈ 短 N 轮 / 长 M 轮`（短对话按 5,000 token/轮、长对话按 12,000 token/轮估；每次最低 1 分）；按次的 Gemini 4 Argon 改标 `¥10 ≈ 标准 27 次 / 长上下文 18 次`；价格表同样显示。
+- **模型选择（0.12.74）**：Gemini 4 Argon 置顶并标「旗舰 / 按次（0.12.107 前是高价）」；模型弹层只滚动列表，关闭按钮常驻，点背景或选完立即关；返回列表先用内存缓存立即画，后台预热缩小并会在离开时取消。
 - **站内公告**：首页和登录页顶部有「公告」块，含 QQ 群 467086608 联系方式。0.12.71 起 QQ 群入口不再藏在折叠的公告里：桌面侧栏/手机列表底部常驻「售后 QQ 群 467086608」+「意见收集箱」，聊天页脚和聊天「…」菜单也有；「我的」页新增售后与意见卡片。
 - **意见收集箱（0.12.71）**：`#/feedback` 页面，玩家登录后可写 4–2000 字意见（可选联系方式）；站长页面可看未读/已读、标为已读、删除。只有站长能看，不公开、不进入聊天记录。
 - **微信支付（0.12.73）**：充值页恢复「微信支付」方式，微信收款码用 `static/wechat-reward.jpg`，并注明 **微信赞赏不用于商业用途**。充值和以前一样建 KY 订单、按精确金额付款、点「我已付款」等站长确认。
@@ -101,6 +101,19 @@
 - **修复**：未设 `KY_MEMORY_MODEL` 时，记忆整理默认改用 `glm-5.3-flashx`（领域上游，输入/输出 ¥0.17 / ¥0.63 每百万，和 DeepSeek Flash 几乎同价）；`MEMORY_MAX_TOKENS=2400`；解析失败会用「重新只回 JSON」再试一次；`upstream_text(..., meta=...)` 可回填 finish_reason / reasoning tokens；`data/memory_failures.log` 记失败的长度/token（**不写对话正文**）。
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
+
+## 0.12.107 Gemini 4 Argon 改按次计费 · Gemini 3.8 Flash 待 key 放行 · 已上线
+
+- 12-26 23:19 拉领域 `/api/pricing`（粉丝价，45 条 / 文本 23 条）、`/v1/models`（ZL_KEY 只见 20 个）、`/api/service-status`。**`gemini-4-argon` 上游改成按次计费**：标准 ¥0.16/次、长上下文 ¥0.25/次；上游 `billing_expr` 的长上下文判定是 `(p + cr / 20) > 100000`（p = 非缓存输入、cr = 缓存读），支持带图与流式、失败不扣费，实测一次 15–29 秒。
+- 站内价仍按「上游粉丝价 ×2.20，向上取整到分」：**标准 36 分/次、长上下文 55 分/次**。`chat_prices.json` 的 `gemini-4-argon` 改为 `{"mode":"per_call","per_call":36,"per_call_long":55,"long_context_threshold":100000}`；另外 20 个按 token 的价没动。
+- `token_cost_cents(model, prompt, completion, cached_tokens=0)`：`mode=per_call` 走 `per_call_cost_cents()`，用 usage 的 `prompt_tokens_details.cached_tokens` 算 `加权 = prompt - cached + cached / 20`，**严格 > 100000** 才是长上下文；completion 不影响按次价。SSE 流式 usage 与 `upstream_text` 的 usage 都解析 `cached_tokens`，聊天 `done.usage` 多带 `cached_tokens`。按 token 的模型不受影响（上游缓存读按输入价全价、无折扣）。
+- 预扣仍用 `token_cost_cents(chosen_model, tin, max_tokens)`：按次模型按估算 prompt 取 36 或 55，结算按上游实际 usage 照实扣、多退少补（原有机制）。轮数估算对按次显示「¥10 ≈ 标准 27 次 / 长上下文 18 次」，`/api/models` 的 item 多 `billing: "per_call"` / `per_call` / `per_call_long` / `long_context_threshold`。
+- 涨价标签：本轮 baseline 抄 0.12.100 的价（`date` = 2026-12-26）。argon 由按 token 改按次、单位不同，**不能算涨/降**：`price_change.direction = "billing"`、`mode_from/mode_to`，界面标「按次计费」，detail 写「较 2026-12-26：原按 token 输入 ¥6.27 / 输出 ¥31.35（每百万 token）→ 现按次 ¥0.36/次，输入超 100K ¥0.55/次」。其它 20 个价没变，不标。
+- `max_tokens`：两只 Gemini 的思考 token 都计入输出；新增 `MODEL_MAX_TOKENS_FLOOR = {gemini-4-argon: 4096, gemini-3.8-flash: 4096}`、`apply_model_max_tokens_floor()`，`api_chat` 拿到主模型后把 `max_tokens` 至少补到 4096（「取消语言转换」时原来只有 900/2048，现在也 4096）。实测带站内 system prompt（10863 prompt）给 argon `max_tokens=4096`：正常出正文，completion 1139（含思考），不是空回。
+- 展示：`model_catalog_fallback.json` 的 argon 简介改「按次收费 · 支持带图与流式 · 响应较慢（约 20 秒）· 适合长文处理」、角标「高价」→「按次」；模型选择弹层和价格表按 per_call 显示按次价和「次」的估算，脚注解释按次 + 缓存加权长上下文判定。
+- **Gemini 3.8 Flash 没上架**：`/api/pricing` 已出现（粉丝价 输入 ¥1.08 / 输出 ¥5.36 每百万；1M 上下文、推理/视觉/函数调用；thinking 计入输出；max_tokens 上限 65536），按 ×2.20 应为 **238 / 1180 分每百万 token**。但站点 `ZL_KEY` 的 `/v1/models` 没有它，直调 **403「该令牌无权访问模型 gemini-3.8-flash」**（staging/prod 同一把 key）。用 DSH 的 `LINGYU_API_KEY` 实测 200：4 prompt / 87 completion（reasoning 86）、正文 `OK`、约 10 秒。**所以不写价、不加目录**（有价就会上可选列表、一用就 403）。要上架：在领域后台给 ZL_KEY 的模型白名单放行 `gemini-3.8-flash`（或确认单独挂有权限的 key），价格 238/1180 已算好。
+- 验证：`_test/test_012107_per_call.py` PASS（计费档位、边界、缓存加权、usage 解析、标签、轮数估算、max_tokens 下限、前端接线）；`_test/test_012107_chat_billing.py` PASS（真 Handler + /chat：max_tokens 900→4096，标准 36 分、缓存加权长上下文 55 分，余额/消息/账本/超预估日志都对）；`_test/test_012105_parse_guard.py` 的两处写死 `0.12.105` 改成读 `app.FRONTEND_VERSION` 后 PASS；`test_012106_alert_link.py` / `test_01289_free_parse.py` / `test_01294_inline_translate.py` PASS。用 23:19 的 live 快照喂 `get_chat_models()`：20 个（本地无 BUMING key），argon 带 `billing=per_call`、turns 27/18、`price_change.direction=billing`；3.8-flash 不在列表。
+- BUILD `0.12.107-2026-12-26`；`?v=0.12.107`（index.html 3 处）；SW `kliyu-v59-per-call-argon`。**状态：staging / prod 待部署后补**。
 
 ## 0.12.106 提醒里的审核链接改到独立审核台 · 已上线
 

@@ -123,7 +123,17 @@
     return "¥" + (Number(cents || 0) / 100).toFixed(2);
   }
 
+  function isPerCallPrice(p) {
+    return !!(p && p.mode === "per_call");
+  }
+
   function roundHintsForPrice(p) {
+    if (isPerCallPrice(p)) {
+      // 0.12.107：按次模型——标准价 vs 刚过 100K 阈值的长上下文价。
+      var stdCost = Math.max(1, Number(p.per_call || 0));
+      var longCallCost = Math.max(1, Number(p.per_call_long || 0));
+      return { short: Math.floor(1000 / stdCost), long: Math.floor(1000 / longCallCost), perCall: true };
+    }
     var pin = Number((p && p.in) || 0);
     var pout = Number((p && p.out) || 0);
     var shortCost = Math.max(1, Math.ceil((5000 * pin + 150 * pout) / 1000000));
@@ -134,6 +144,14 @@
   function priceChangeText(change) {
     var from = (change && change.from) || {};
     var to = (change && change.to) || {};
+    if (change && change.direction === "billing") {
+      if (change.mode_to === "per_call") {
+        return "较 " + ((change && change.since) || "上次") + "：原按 token 输入 " +
+          money(from.in) + " / 输出 " + money(from.out) + "（每百万 token）→ 现按次 " +
+          money(to.per_call) + "/次，输入超 100K " + money(to.per_call_long) + "/次";
+      }
+      return "较 " + ((change && change.since) || "上次") + "：计费方式有调整";
+    }
     return "较 " + ((change && change.since) || "上次") + "：输入 " +
       money(from.in) + " → " + money(to.in) + " / 输出 " +
       money(from.out) + " → " + money(to.out) + "（每百万 token）";
@@ -141,6 +159,9 @@
 
   function priceChangeTagHTML(change) {
     if (!change) return "";
+    if (change.direction === "billing") {
+      return '<span class="price-change mixed" title="' + esc(priceChangeText(change)) + '">按次计费</span>';
+    }
     var dir = change.direction === "down" ? "down" : (change.direction === "mixed" ? "mixed" : "up");
     var label = dir === "down" ? "降价" : (dir === "mixed" ? "有涨有降" : "涨价");
     return '<span class="price-change ' + dir + '" title="' + esc(priceChangeText(change)) + '">' +
@@ -2612,7 +2633,9 @@
         "</span>" +
         (m.note ? '<span class="model-row-note">' + esc(m.note) + "</span>" : "") +
         (typeof m.turns_short === "number"
-          ? '<span class="model-row-turns">¥10 ≈ 短 ' + esc(m.turns_short) + " 轮 / 长 " + esc(m.turns_long) + " 轮</span>"
+          ? '<span class="model-row-turns">' + (m.billing === "per_call"
+              ? "¥10 ≈ 标准 " + esc(m.turns_short) + " 次 / 长上下文 " + esc(m.turns_long) + " 次"
+              : "¥10 ≈ 短 " + esc(m.turns_short) + " 轮 / 长 " + esc(m.turns_long) + " 轮") + "</span>"
           : "") +
         (m.price_change
           ? '<span class="model-row-pricechange">' + esc(priceChangeText(m.price_change)) + "</span>"
@@ -2625,7 +2648,8 @@
         '<button type="button" class="sheet-close" id="model-sheet-close" aria-label="关闭">×</button>' +
       "</div>" +
       '<p class="model-sheet-note">选完，这个角色就用这个模型说话。它没接上时，DeepSeek Flash 会自动顶上。' +
-        "按 token 扣余额，每次最低 1 分。轮数按 ¥10 估：短对话约 5,000 token/轮，长对话约 12,000 token/轮；原文越长、聊得越久越费。</p>" +
+        "按 token 或按次扣余额，每次最低 1 分。按 token 的轮数按 ¥10 估：短对话约 5,000 token/轮，长对话约 12,000 token/轮；" +
+        "标「按次」的模型按每次价格扣（输入超 100K 走长上下文价），和 token 用量无关。</p>" +
       '<div class="model-list">' + rows + "</div>" +
     "</div>";
   }
@@ -3987,21 +4011,29 @@
     });
     var legend = since
       ? '<p class="price-change-legend">标了「涨价」「降价」的模型，是相对 ' + esc(since) +
-        ' 上一次价目的变动（一涨一降写「有涨有降」）；下面列出旧价 → 新价，单位每百万 token。</p>'
+        ' 上一次价目的变动（一涨一降写「有涨有降」）；下面列出旧价 → 新价，按 token 的单位是每百万 token，按次的是每次。</p>'
       : "";
     return legend + '<div class="price-list">' + ids.map(function (id) {
       var p = chat[id] || {};
       var hint = roundHintsForPrice(p);
       var change = changes[id];
+      var perCall = isPerCallPrice(p);
+      var priceText = perCall
+        ? "按次 " + money(p.per_call) + "/次 · 输入超 " + Math.round(Number(p.long_context_threshold || 100000) / 1000) +
+          "K " + money(p.per_call_long) + "/次"
+        : "输入 " + money(p.in) + " / 输出 " + money(p.out) + " · 每百万 token";
+      var turnsText = perCall
+        ? "¥10 ≈ 标准 " + esc(hint.short) + " 次 / 长上下文 " + esc(hint.long) + " 次"
+        : "¥10 ≈ 短 " + esc(hint.short) + " 轮 / 长 " + esc(hint.long) + " 轮";
       return '<div class="price-row"><span>' + esc(modelDisplayName(id)) +
         (change ? " " + priceChangeTagHTML(change) : "") +
-        "</span><span>输入 " + esc(money(p.in)) + " / 输出 " + esc(money(p.out)) +
-        " · 每百万 token</span>" +
-        '<span class="price-turns">¥10 ≈ 短 ' + esc(hint.short) + " 轮 / 长 " + esc(hint.long) + " 轮</span>" +
+        "</span><span>" + esc(priceText) + "</span>" +
+        '<span class="price-turns">' + turnsText + "</span>" +
         (change ? '<span class="price-change-detail">' + esc(priceChangeText(change)) + "</span>" : "") +
         "</div>";
     }).join("") + "</div>" +
-      '<p class="muted small">计价 = 输入 token × 输入价 + 输出 token × 输出价，按百万 token 折算；每次调用最低 1 分。</p>' +
+      '<p class="muted small">按 token 的计价 = 输入 token × 输入价 + 输出 token × 输出价，按百万 token 折算；每次调用最低 1 分。</p>' +
+      '<p class="muted small">按次计费（如 Gemini 4 Argon）：每次扣一次标价；「非缓存输入 + 缓存读 / 20」超过 100K token 按长上下文价。思考 token 计入输出额度（按 token 模型照常计费）。</p>' +
       '<p class="muted small">聊天里 TA 发图（GPT Image 2.5）：自动按 1K ' + money(IMAGE_PRICES["1K"]) + " /张生成并直接扣费，失败退回。</p>" +
       '<p class="muted small">右上角手动「生成插画」：' +
         ["1K"].map(function (k) { return k + " " + money(IMAGE_PRICES[k]); }).join(" / ") +

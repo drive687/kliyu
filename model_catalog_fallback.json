@@ -3,8 +3,8 @@
     "id": "gemini-4-argon",
     "name": "Gemini 4 Argon",
     "group": "旗舰",
-    "note": "旗舰模型 · 按 token 计费，单价较高",
-    "badge": "高价"
+    "note": "按次收费 · 支持带图与流式 · 响应较慢（约 20 秒）· 适合长文处理",
+    "badge": "按次"
   },
   {
     "id": "gemini-4-neon",

@@ -62,11 +62,15 @@ DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
 # prompt 不带这条规则，模型只输出原生语言。
 AUTO_ZH_MAX_TOKENS = 4096
 AUTO_ZH_EXTRA_TOKENS = 1500
+# 0.12.107：Gemini 4 Argon / Gemini 3.8 Flash 的思考 token 也计在
+# completion_tokens 里，max_tokens 太小会把预算全花在思考上、正文为空但上游
+# 仍然扣费。上游建议 4096 起，这里给这两只模型兜底到 4096（其它模型不动）。
+MODEL_MAX_TOKENS_FLOOR = {"gemini-4-argon": 4096, "gemini-3.8-flash": 4096}
 _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.106-2026-12-26"
+BUILD = "0.12.107-2026-12-26"
 
 
 def _frontend_version_from_index() -> str:
@@ -85,6 +89,12 @@ def _frontend_version_from_index() -> str:
 
 
 FRONTEND_VERSION = _frontend_version_from_index()
+
+
+def apply_model_max_tokens_floor(model: str, max_tokens: int) -> int:
+    """0.12.107：思考型 Gemini 的 max_tokens 下限 4096，避免正文为空仍扣费。"""
+    floor = int(MODEL_MAX_TOKENS_FLOOR.get(str(model or "").lower()) or 0)
+    return max(int(max_tokens or 0), floor)
 
 
 UPSTREAM_BASE = (
@@ -433,35 +443,52 @@ def send_mail(to: str, subject: str, body: str) -> bool:
         return False
 
 
-def load_chat_prices() -> Dict[str, Dict[str, float]]:
-    """价格快照（分 / 百万 token）。2026-12-26 0.12.100 起：非破甲 17 个
-    上游成本 ×2.20；破甲组便宜档（glm-5.3-flash-uncensored、
-    deepseek-v4.1-flash-abliterated、deepseek-v4.1-flash-1214-abliterated）×2.40，
-    glm-5.3-abliterated ×2.20。均向上取整到分。"""
+def _read_price_table(path: Path) -> Dict[str, Dict[str, Any]]:
+    """读一份价目表（chat_prices.json / chat_prices_baseline.json）。
+
+    2026-12-26 0.12.100 起按 token 的模型是 in/out（分 / 百万 token）：
+    非破甲 17 个 = 上游成本 ×2.20；破甲组便宜档 ×2.40，glm-5.3-abliterated ×2.20；
+    向上取整到分。0.12.107 起 gemini-4-argon 上游改按次收费，条目带
+    mode=per_call，用 per_call / per_call_long（分 / 次）和
+    long_context_threshold（加权输入 token，见 token_cost_cents）。
+    """
     try:
-        d = json.loads(CHAT_PRICES_FILE.read_text(encoding="utf-8"))
+        d = json.loads(path.read_text(encoding="utf-8"))
         src = d.get("chat") if isinstance(d, dict) else None
-        return {str(k): {"in": float(v.get("in", 0)), "out": float(v.get("out", 0))}
-                for k, v in (src or {}).items() if isinstance(v, dict)}
+        out: Dict[str, Dict[str, Any]] = {}
+        for k, v in (src or {}).items():
+            if not isinstance(v, dict):
+                continue
+            row: Dict[str, Any] = {
+                "in": float(v.get("in", 0) or 0),
+                "out": float(v.get("out", 0) or 0),
+            }
+            if v.get("mode") == "per_call":
+                row["mode"] = "per_call"
+                row["per_call"] = float(v.get("per_call") or 0)
+                row["per_call_long"] = float(v.get("per_call_long") or 0)
+                row["long_context_threshold"] = int(v.get("long_context_threshold") or 100000)
+            out[str(k)] = row
+        return out
     except Exception:
         return {}
 
 
-def load_chat_prices_baseline() -> Dict[str, Dict[str, float]]:
+def load_chat_prices() -> Dict[str, Dict[str, Any]]:
+    return _read_price_table(CHAT_PRICES_FILE)
+
+
+def load_chat_prices_baseline() -> Dict[str, Dict[str, Any]]:
     """上一轮调价时的价目（chat_prices_baseline.json 的 chat），缺文件就空。"""
-    try:
-        d = json.loads(CHAT_PRICES_BASELINE_FILE.read_text(encoding="utf-8"))
-        src = d.get("chat") if isinstance(d, dict) else None
-        return {str(k): {"in": float(v.get("in", 0)), "out": float(v.get("out", 0))}
-                for k, v in (src or {}).items() if isinstance(v, dict)}
-    except Exception:
-        return {}
+    return _read_price_table(CHAT_PRICES_BASELINE_FILE)
 
 
 def chat_price_changes() -> Dict[str, Dict[str, Any]]:
     """现价对比上一轮价目，给出「涨价 / 降价」标签（模型选择弹层 + 价格表）。
 
     direction：up=涨价、down=降价、mixed=一涨一降；价格没变 / 新上架的模型不出现在这里。
+    billing=计费方式换了（0.12.107 gemini-4-argon 由按 token 改成按次），
+    这时 from/to 不是同一种单位，界面单独显示「按次计费」，不能硬算成涨价或降价。
     """
     cur = load_chat_prices()
     old = load_chat_prices_baseline()
@@ -474,6 +501,18 @@ def chat_price_changes() -> Dict[str, Dict[str, Any]]:
     for mid, now_p in cur.items():
         before = old.get(mid)
         if not before:
+            continue
+        old_mode = str(before.get("mode") or "token")
+        new_mode = str(now_p.get("mode") or "token")
+        if old_mode != new_mode:
+            out[mid] = {
+                "direction": "billing",
+                "mode_from": old_mode,
+                "mode_to": new_mode,
+                "from": {"in": before["in"], "out": before["out"]},
+                "to": dict(now_p),
+                "since": since,
+            }
             continue
         old_in, old_out = float(before["in"]), float(before["out"])
         new_in, new_out = float(now_p["in"]), float(now_p["out"])
@@ -502,22 +541,66 @@ def chat_price_for(model: str) -> Tuple[float, float]:
         return 0.0, 0.0
 
 
-def token_cost_cents(model: str, prompt_tokens: int, completion_tokens: int) -> int:
-    """和无限 chat_stream 同一公式：按百万 token 单价算，最低 1 分。"""
+def per_call_cost_cents(price: Dict[str, Any], prompt_tokens: int, cached_tokens: int = 0) -> int:
+    """按次计费（0.12.107 gemini-4-argon）：标准 / 长上下文两档。
+
+    上游 billing_expr：``(p + cr / 20) > 100000 ? tier("long") : tier("standard")``，
+    其中 p 是非缓存输入、cr 是缓存读。上游 usage 的 prompt_tokens 含缓存读，
+    所以加权输入 = prompt_tokens - cached + cached / 20，严格大于阈值才算长上下文。
+    """
+    prompt = max(0, int(prompt_tokens or 0))
+    cached = max(0, min(int(cached_tokens or 0), prompt))
+    weighted = float(prompt - cached) + cached / 20.0
+    try:
+        threshold = float(price.get("long_context_threshold") or 100000)
+    except (TypeError, ValueError):
+        threshold = 100000.0
+    if weighted > threshold:
+        cents = float(price.get("per_call_long") or 0)
+    else:
+        cents = float(price.get("per_call") or 0)
+    return max(1, int(math.ceil(cents - 1e-9)))
+
+
+def token_cost_cents(model: str, prompt_tokens: int, completion_tokens: int,
+                     cached_tokens: int = 0) -> int:
+    """按模型计费：按 token 的走原公式；mode=per_call 的按次算（最低 1 分）。
+
+    cached_tokens 只影响按次模型的长上下文判定；按 token 的模型上游没有
+    缓存折扣（缓存读按输入价全价），prompt_tokens 已经包含缓存读，无需另算。
+    """
+    p = load_chat_prices().get(model) or {}
+    if p.get("mode") == "per_call":
+        return per_call_cost_cents(p, prompt_tokens, cached_tokens)
     pin, pout = chat_price_for(model)
     raw = prompt_tokens / 1_000_000 * pin + completion_tokens / 1_000_000 * pout
     return max(1, int(math.ceil(raw - 1e-9)))
 
 
 def _attach_round_estimates(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """给可选模型附上「¥10 大概能聊几轮」的估算（短/长两种典型一轮）。"""
+    """给可选模型附上「¥10 大概能聊几轮 / 几次」的估算。
+
+    按 token：短 5,000/150、长 12,000/500（prompt/completion）。
+    按次（0.12.107 gemini-4-argon）：标准价 vs 刚过 100K 阈值的长上下文价，
+    页面用 billing=per_call 改成「次」来显示。
+    """
     prices = load_chat_prices()
     for item in items:
         mid = item.get("id", "")
         if mid not in prices:
             continue
-        short_cents = token_cost_cents(mid, 5000, 150)
-        long_cents = token_cost_cents(mid, 12000, 500)
+        price = prices[mid]
+        if price.get("mode") == "per_call":
+            threshold = int(price.get("long_context_threshold") or 100000)
+            item["billing"] = "per_call"
+            item["per_call"] = price.get("per_call")
+            item["per_call_long"] = price.get("per_call_long")
+            item["long_context_threshold"] = threshold
+            short_cents = token_cost_cents(mid, 5000, 150)
+            long_cents = token_cost_cents(mid, threshold + 1, 0)
+        else:
+            short_cents = token_cost_cents(mid, 5000, 150)
+            long_cents = token_cost_cents(mid, 12000, 500)
         item["turns_short"] = 1000 // max(1, short_cents)
         item["turns_long"] = 1000 // max(1, long_cents)
     return items
@@ -2509,9 +2592,13 @@ def upstream_text(
             try:
                 usage["prompt_tokens"] = int(u.get("prompt_tokens") or 0)
                 usage["completion_tokens"] = int(u.get("completion_tokens") or 0)
+                usage["cached_tokens"] = int(
+                    (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+                )
             except (TypeError, ValueError):
                 usage["prompt_tokens"] = 0
                 usage["completion_tokens"] = 0
+                usage["cached_tokens"] = 0
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
         if meta is not None:
@@ -3086,6 +3173,9 @@ def iter_sse_pieces(resp, usage: Optional[Dict[str, int]] = None) -> Iterator[st
                 try:
                     usage["prompt_tokens"] = int(u.get("prompt_tokens") or 0)
                     usage["completion_tokens"] = int(u.get("completion_tokens") or 0)
+                    usage["cached_tokens"] = int(
+                        (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+                    )
                 except (TypeError, ValueError):
                     pass
         choice = (obj.get("choices") or [{}])[0]
@@ -4384,7 +4474,9 @@ class Handler(BaseHTTPRequestHandler):
         if not p_pt:
             p_pt = approx_tokens(CARD_PARSE_PROMPT) + approx_tokens(text) + 100
         p_ct = int(p_usage.get("completion_tokens") or 0) or max(1, approx_tokens(json.dumps(card, ensure_ascii=False)))
-        p_actual = token_cost_cents(parse_used, p_pt, p_ct)
+        p_actual = token_cost_cents(
+            parse_used, p_pt, p_ct, int(p_usage.get("cached_tokens") or 0)
+        )
         if free_parse:
             with _db_lock, db() as conn:
                 bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
@@ -4441,7 +4533,9 @@ class Handler(BaseHTTPRequestHandler):
                     1, approx_tokens(CREATIVE_FILL_PROMPT + json.dumps(card, ensure_ascii=False) + text) + 200)
                 c_ct = int(c_usage.get("completion_tokens") or 0) or max(
                     1, approx_tokens(json.dumps(card, ensure_ascii=False)))
-                c_actual = token_cost_cents(creative_used, c_pt, c_ct)
+                c_actual = token_cost_cents(
+                    creative_used, c_pt, c_ct, int(c_usage.get("cached_tokens") or 0)
+                )
                 if not free_parse:
                     with _db_lock, db() as conn:
                         conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
@@ -5042,6 +5136,7 @@ class Handler(BaseHTTPRequestHandler):
                         IMAGE_DESCRIBE_MODEL,
                         int(vusage.get("prompt_tokens") or 0),
                         int(vusage.get("completion_tokens") or 0),
+                        int(vusage.get("cached_tokens") or 0),
                     )
                     with _db_lock, db() as conn:
                         conn.execute(
@@ -5054,6 +5149,7 @@ class Handler(BaseHTTPRequestHandler):
                 card = card_from_row(row)
                 source_text = row["source_text"] or ""
                 chat_primary = effective_chat_model(row)
+                max_tokens = apply_model_max_tokens_floor(chat_primary, max_tokens)
                 if regenerate_id:
                     target = get_message(conn, regenerate_id, uid)
                     if int(target["persona_id"]) != pid:
@@ -5298,7 +5394,10 @@ class Handler(BaseHTTPRequestHandler):
 
             pt = int(usage_box.get("prompt_tokens") or 0) or tin
             ct = int(usage_box.get("completion_tokens") or 0) or approx_tokens(raw_content)
-            actual = token_cost_cents(chosen_model, pt, ct) + vision_cost
+            cached_tokens = int(usage_box.get("cached_tokens") or 0)
+            actual = token_cost_cents(
+                chosen_model, pt, ct, cached_tokens
+            ) + vision_cost
 
             # 个别主模型（Claude / DeepSeek V4 Pro 等）不肯写 photo 块时，
             # 只在玩家明确要图且主回复里没有 photo 块时，用已通过验证的廉价辅助模型补答。
@@ -5328,7 +5427,9 @@ class Handler(BaseHTTPRequestHandler):
                     fb_ct = int(fb_usage.get("completion_tokens") or 0)
                     pt += fb_pt
                     ct += fb_ct
-                    actual += token_cost_cents(fb_model, fb_pt, fb_ct)
+                    actual += token_cost_cents(
+                        fb_model, fb_pt, fb_ct, int(fb_usage.get("cached_tokens") or 0)
+                    )
                     try:
                         with (DATA_DIR / "photo_fallback.log").open("a", encoding="utf-8") as fh:
                             fh.write(json.dumps({
@@ -5410,7 +5511,8 @@ class Handler(BaseHTTPRequestHandler):
                 "vision_cost": vision_cost,
                 "user_message_id": user_msg_id,
                 "photo_fallback_model": fallback_photo_model,
-                "usage": {"prompt_tokens": pt, "completion_tokens": ct},
+                "usage": {"prompt_tokens": pt, "completion_tokens": ct,
+                          "cached_tokens": cached_tokens},
                 "content": content,
                 "translated_content": translated_content,
             })
