@@ -5420,9 +5420,12 @@ class Handler(BaseHTTPRequestHandler):
                         user_msg_id = cur.lastrowid
                     if client_msg_id and user_msg_id:
                         conn.execute(
-                            "INSERT OR IGNORE INTO chat_send_ids"
+                            "INSERT INTO chat_send_ids"
                             "(user_id, persona_id, request_id, message_id, created_at) "
-                            "VALUES (?, ?, ?, ?, ?)",
+                            "VALUES (?, ?, ?, ?, ?) "
+                            "ON CONFLICT(user_id, persona_id, request_id) DO UPDATE SET "
+                            "message_id = excluded.message_id, reply_message_id = 0, "
+                            "created_at = excluded.created_at",
                             (uid, pid, client_msg_id, int(user_msg_id), ts),
                         )
                     conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (ts, pid))
