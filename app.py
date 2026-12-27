@@ -76,7 +76,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.129-2026-12-28"
+BUILD = "0.12.130-2026-12-28"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -3056,6 +3056,9 @@ def auto_character_image(uid: int, pid: int, photo: Dict[str, str]) -> Dict[str,
     """聊天里模型请求的角色图：固定 1K，自动预扣，失败退回，成功先落 generated_images。"""
     cost = int(IMAGE_PRICES_CENTS["1K"])
     prompt = build_photo_prompt(photo)
+    if image_prompt_is_explicitly_sexual(prompt):
+        # 不预扣、不调上游；给聊天里的玩家一句明确的话。
+        return {"ok": False, "error": "本站不允许生成露骨色情内容，这张图没有生成，也没有扣费。"}
     try:
         with _db_lock, db() as conn:
             cur = conn.execute(
@@ -3885,6 +3888,33 @@ def image_error_is_content_policy(err_text: str) -> bool:
         "content_policy", "content policy", "content safety",
         "内容安全", "内容政策", "安全规则", "违反安全",
     ))
+
+
+# 0.12.130 · 露骨色情生图前置拦截：本地先挡住明显的性器官 / 性行为 / 裸露描写，
+# 不调上游、不预扣、不写失败日志；直接告诉玩家「本站不允许生成」。
+_SEXUALLY_EXPLICIT_IMAGE_RE = re.compile(
+    r"(?:阴茎|肉棒|鸡巴|阴道|小穴|阴户|阴唇|阴蒂|龟头|精液|射精|睾丸|乳头|乳晕|"
+    r"性交|做爱|性爱|口交|肛交|颜射|内射|中出|潮吹|自慰|手淫|轮奸|迷奸|强奸|"
+    r"全裸|裸体|赤裸|一丝不挂|露点|色情|春宫|"
+    r"\b(?:porn|porno|nsfw|hentai|nude|naked|sex|orgasm|ejaculat\w*|masturbat\w*|"
+    r"blowjob|handjob|cumshot|penis|cock|pussy|vagina|vulva|clitoris|nipple|nipples|"
+    r"boobs|tits|anus|anal|dildo)\b)",
+    re.I,
+)
+SEXUALLY_EXPLICIT_IMAGE_ERROR = (
+    "本站不允许生成露骨色情内容：这张图没有生成，也没有扣费。"
+    "请删掉提示词里的性器官、性行为或裸露描写后再试。"
+)
+
+
+def image_prompt_is_explicitly_sexual(text: str) -> bool:
+    """很明显露骨色情的生图提示词（中文/英文）→ True。"""
+    return bool(_SEXUALLY_EXPLICIT_IMAGE_RE.search(str(text or "")))
+
+
+def ensure_image_prompt_allowed(prompt: str) -> None:
+    if image_prompt_is_explicitly_sexual(prompt):
+        raise ApiError(422, SEXUALLY_EXPLICIT_IMAGE_ERROR)
 
 
 def iter_sse_pieces(resp, usage: Optional[Dict[str, int]] = None) -> Iterator[str]:
@@ -5690,6 +5720,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "先写一下要画什么。")
         if size not in IMAGE_PRICES_CENTS:
             raise ApiError(400, "这个出图尺寸不对。")
+        ensure_image_prompt_allowed(prompt)
         request_id = request_id_from_body(body)
         if request_id:
             with db() as conn:
@@ -7856,6 +7887,10 @@ class Handler(BaseHTTPRequestHandler):
                 blocked = [sc.get("title") for sc in targets if sc.get("mismatch") and not sc.get("overrideRisk")]
                 if blocked:
                     raise ApiError(400, "场景「%s」存在阶层割裂警告，请先一键替换为同阶层高级场景或确认风险保留后再生成。" % "、".join(blocked))
+
+                # 0.12.130：场景描述 / 美学设定里凡是明显露骨色情，先拦（不预扣、不调上游）。
+                scene_blob = json.dumps(targets, ensure_ascii=False) + " " + json.dumps(aesthetic, ensure_ascii=False)
+                ensure_image_prompt_allowed(scene_blob)
 
             unit_cost = world_engine.SCENE_IMAGE_COST_CENTS
             total_hold = unit_cost * len(targets)

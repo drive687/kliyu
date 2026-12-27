@@ -14,6 +14,8 @@
   var booted = false;
   var TOP_NOTICE_KEY = "ky_top_notice_dismissed";
   var TOP_NOTICE_ID = "2026-12-25-adult-only";
+  var TOP_NOTICE_TEXT = "本站仅限成年人参与。所有角色均须明确设定为已满 18 周岁的成年人。禁止涉及未成年人的恋爱、性暗示、亲密行为或其他成人化内容；不得将未成年人设为恋爱或亲密关系对象。一经发现直接封号，概不退款，解释权归制作组所有。";
+  var THEME_KEY = "ky_theme";
   var ANNOUNCEMENT_SEEN_KEY = "ky_announcement_seen_v1";
   var ACTIVITY_NOTICE_ID = "2026-12-25-free-parse";
   var UPDATE_NOTICE_ID = "2026-12-27-proactive-push";
@@ -333,6 +335,15 @@
     amber: { label: "浅杏", meBg: "#f1eadc", meDeep: "#e8dfce", meInk: "#283137", aiBg: "#ffffff", aiInk: "#283137" }
   };
   var CHAT_THEME_ORDER = ["sage", "clay", "rose", "ocean", "plum", "amber"];
+  var CHAT_THEMES_DARK = {
+    sage: { meBg: "#2c3a32", meDeep: "#24322b", meInk: "#e3efe7", aiBg: "#202622", aiInk: "#ececec" },
+    clay: { meBg: "#3a2e24", meDeep: "#30261d", meInk: "#f1e3d1", aiBg: "#24221f", aiInk: "#ececec" },
+    rose: { meBg: "#3a2a2e", meDeep: "#302326", meInk: "#f2e0e4", aiBg: "#232022", aiInk: "#ececec" },
+    ocean: { meBg: "#26333c", meDeep: "#1f2b33", meInk: "#deecf5", aiBg: "#202426", aiInk: "#ececec" },
+    plum: { meBg: "#312a3a", meDeep: "#29232f", meInk: "#ece1f5", aiBg: "#232124", aiInk: "#ececec" },
+    amber: { meBg: "#3a3122", meDeep: "#30281c", meInk: "#f4e8cf", aiBg: "#24221d", aiInk: "#ececec" }
+  };
+
   var IMAGE_PRICES = { "1K": 43 };
 
   function autoThemeKey(persona) {
@@ -406,10 +417,47 @@
     return '<a class="brand" href="#/" aria-label="跨领域 首页">' + BRAND_SVG + "<span>跨领域</span></a>";
   }
 
+  function currentTheme() {
+    return document.documentElement.classList.contains("ky-dark") ? "dark" : "light";
+  }
+
+  function applyTheme(theme, persist) {
+    var dark = theme === "dark";
+    document.documentElement.classList.toggle("ky-dark", dark);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", dark ? "#191919" : "#f8f9f6");
+    if (persist) {
+      try { localStorage.setItem(THEME_KEY, dark ? "dark" : "light"); } catch (e) {}
+    }
+    var toggles = document.querySelectorAll("[data-theme-toggle]");
+    for (var i = 0; i < toggles.length; i++) {
+      toggles[i].setAttribute("aria-pressed", dark ? "true" : "false");
+    }
+    var box = document.getElementById("pref-dark-theme");
+    if (box) box.checked = dark;
+    var topBtns = document.querySelectorAll(".top-theme-btn");
+    for (var b = 0; b < topBtns.length; b++) topBtns[b].textContent = dark ? "☀ 日间" : "☾ 夜间";
+    // 聊天气泡颜色是 JS 写进 page 的内联变量，切主题后要重新涂一次。
+    if (state.chat && document.querySelector(".chat-page")) applyChatAppearance();
+  }
+
+  function wireThemeToggle() {
+    document.addEventListener("click", function (ev) {
+      var btn = ev.target && ev.target.closest ? ev.target.closest("[data-theme-toggle]") : null;
+      if (!btn) return;
+      ev.preventDefault();
+      var dark = currentTheme() !== "dark";
+      applyTheme(dark ? "dark" : "light", true);
+      showToast(dark ? "已切到夜间主题。" : "已切回日间主题。");
+    });
+  }
+
   function topbarHTML() {
     var right = "";
     if (state.user) {
       right =
+        '<button type="button" class="top-theme-btn" data-theme-toggle aria-label="切换夜间主题" title="切换夜间主题">' +
+          (currentTheme() === "dark" ? "☀ 日间" : "☾ 夜间") + "</button>" +
         '<a class="top-balance" href="#/recharge" aria-label="钱包与充值">钱包 ' +
           esc(money(state.user.balance_cents)) + "</a>" +
         (state.user.is_admin ? '<a class="top-link" href="#/admin">审核</a>' : "") +
@@ -519,7 +567,11 @@
   function announcementHTML() {
     var activityUnread = announcementUnread(ACTIVITY_NOTICE_ID);
     var updateUnread = announcementUnread(UPDATE_NOTICE_ID);
-    return '<section class="site-notice" role="note" aria-label="公告">' +
+    return '<section class="site-notice pinned-notice" role="note" aria-label="置顶公告">' +
+        '<span class="notice-tag">置顶公告</span>' +
+        '<p>' + esc(TOP_NOTICE_TEXT) + '</p>' +
+      '</section>' +
+    '<section class="site-notice" role="note" aria-label="公告">' +
       '<span class="notice-tag">公告</span>' +
       "<p>欢迎来到跨领域，带ta来到你的身边。制作不易，多多包涵。如有问题可加" +
         '<button type="button" class="notice-link" data-contact-open aria-haspopup="dialog">QQ群 467086608</button>' +
@@ -1541,6 +1593,7 @@
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="image">生成插画 · 按张收费</button>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="card">查看角色卡</button>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="select">多选消息</button>' +
+        '<button type="button" class="chat-menu-item" role="menuitem" data-theme-toggle>切换夜间 / 日间主题</button>' +
         '<a class="chat-menu-item" role="menuitem" href="#/settings">头像与显示设置</a>' +
       "</div>" +
       "</header>" +
@@ -2229,6 +2282,10 @@
     var scroller = $("#chat-scroll");
     if (!chat || !page || !scroller) return;
     var theme = CHAT_THEMES[chatThemeKey(chat.persona)] || CHAT_THEMES.ocean;
+    if (currentTheme() === "dark") {
+      var darkTheme = CHAT_THEMES_DARK[chatThemeKey(chat.persona)];
+      if (darkTheme) theme = darkTheme;
+    }
     page.style.setProperty("--bubble-me", theme.meBg);
     page.style.setProperty("--bubble-me-2", theme.meDeep);
     page.style.setProperty("--bubble-me-ink", theme.meInk);
@@ -2241,8 +2298,8 @@
     var app = chat.persona.appearance || {};
     if (app.background_image && safeImageURL(app.background_image)) {
       scroller.style.backgroundImage =
-        'linear-gradient(rgba(248,249,246,.88), rgba(248,249,246,.88)), url("' +
-        app.background_image + '")';
+        'linear-gradient(' + (currentTheme() === "dark" ? 'rgba(25,25,25,.86), rgba(25,25,25,.86)' : 'rgba(248,249,246,.88), rgba(248,249,246,.88)') +
+        '), url("' + app.background_image + '")';
       scroller.style.backgroundSize = "cover";
       scroller.style.backgroundPosition = "center";
     } else if (app.background_preset && CHAT_BG_PRESETS.indexOf(app.background_preset) >= 0) {
@@ -4346,6 +4403,11 @@
             '<div class="wallet-balance">' + esc(money(u.balance_cents)) + "</div>" +
             '<div class="wallet-actions"><a class="btn btn-ink" href="#/recharge">充值 / 兑换码</a></div></section>' +
         "</div>" +
+        '<section class="wallet-card me-pinned-notice" role="note" aria-label="置顶公告">' +
+          '<p class="eyebrow">置顶公告</p>' +
+          '<h2>本站仅限成年人参与。</h2>' +
+          '<p class="muted">' + esc(TOP_NOTICE_TEXT) + '</p>' +
+        "</section>" +
         '<section class="wallet-card me-support">' +
           '<p class="eyebrow">售后与意见</p>' +
           '<h2>找不到人，就直接找站长。</h2>' +
@@ -5372,8 +5434,19 @@
             "开启后只用原生语言回复，不加译文。只影响之后的新回复；翻译和回复一起生成，按 token 计入本轮花费。" +
           "</p>" +
         "</section>" +
+        '<section class="settings-block">' +
+          "<h2>夜间主题</h2>" +
+          '<label class="toggle-line"><input type="checkbox" id="pref-dark-theme"' +
+            (currentTheme() === "dark" ? " checked" : "") + "> <span>打开深色夜间主题</span></label>" +
+          '<p class="muted small">只换夜间配色，日间主题不变；设置存在这台设备的浏览器里。</p>' +
+        "</section>" +
         '<p class="auth-alt"><a href="#/privacy">隐私说明</a> · <a href="#/me">← 回我的</a></p>' +
       "</section></main></div>";
+    var darkBox = $("#pref-dark-theme");
+    if (darkBox) darkBox.addEventListener("change", function () {
+      applyTheme(darkBox.checked ? "dark" : "light", true);
+      showToast(darkBox.checked ? "已切到夜间主题。" : "已切回日间主题。");
+    });
     var input = $("#settings-avatar-input");
     $("#settings-avatar-btn").addEventListener("click", function () { input.click(); });
     input.addEventListener("change", function () {
@@ -5917,9 +5990,10 @@
   function initTopNotice() {
     var el = document.getElementById("top-notice");
     if (!el) return;
-    var dismissed = "";
-    try { dismissed = localStorage.getItem(TOP_NOTICE_KEY) || ""; } catch (e) {}
-    if (dismissed === TOP_NOTICE_ID) { el.hidden = true; return; }
+    // 0.12.130：置顶公告每次打开 / 刷新都要出现一次；玩家点 × 只在这一次页面生命周期里收起，
+    // 不再写 localStorage（所以下一次刷新它还会出来）——这是站内硬性年龄提示。
+    var textEl = el.querySelector(".top-notice-text");
+    if (textEl) textEl.textContent = TOP_NOTICE_TEXT;
     el.hidden = false;
     document.body.classList.add("has-top-notice");
     var measure = function () {
@@ -5930,7 +6004,6 @@
     if (window.ResizeObserver) new ResizeObserver(measure).observe(el);
     var close = document.getElementById("top-notice-close");
     if (close) close.addEventListener("click", function () {
-      try { localStorage.setItem(TOP_NOTICE_KEY, TOP_NOTICE_ID); } catch (e) {}
       el.hidden = true;
       document.body.classList.remove("has-top-notice");
       document.body.style.removeProperty("--top-notice-h");
@@ -5940,6 +6013,10 @@
   function boot() {
     if (booted) return;
     booted = true;
+    var savedTheme = "light";
+    try { savedTheme = localStorage.getItem(THEME_KEY) || "light"; } catch (e) {}
+    applyTheme(savedTheme, false);
+    wireThemeToggle();
     initTopNotice();
     wireActivityNoticeRead();
     gate.hidden = true;

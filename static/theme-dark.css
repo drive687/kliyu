@@ -1,0 +1,119 @@
+/* =====================================================================
+   跨领域 · 夜间主题（0.12.130）
+   依据 suzhe-graphite（Graphite Dark）色阶，只在 html.ky-dark 下覆盖；
+   日间主题的每一个色值都没动。
+     画布 #191919 · 表面 #1f1f1f · 悬停 #2a2a2a · 选中 #303030
+     正文 #ececec · 次要 #c2c2c2 · 说明 #9c9c9c · 线 #303030
+     暖陶土强调 #d97757 / #c6613f · 链接 #74abe2
+   ===================================================================== */
+
+html.ky-dark {
+  color-scheme: dark;
+  --bg: #191919;
+  --side: #1f1f1f;
+  --surface: #1f1f1f;
+  --ink: #ececec;
+  --ink-2: #c2c2c2;
+  --ink-3: #9c9c9c;
+  --line: #303030;
+  --line-strong: #404040;
+  --accent: #d97757;
+  --accent-2: #c6613f;
+  --accent-soft: #2b211d;
+  --selected: #303030;
+  --sent: #262626;
+  --danger: #e07a65;
+}
+
+/* 太阳/月亮按钮（新组件，日间同样可用，不改原有配色） */
+.top-theme-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.top-theme-btn:hover { color: var(--accent-2); }
+
+/* 行内气泡变量（JS 会写深色值，这里兜底） */
+html.ky-dark .chat-page {
+  --bubble-ai: #202020;
+  --bubble-ai-ink: #ececec;
+  --bubble-me: #3a2b25;
+  --bubble-me-2: #33241f;
+  --bubble-me-ink: #f5eae2;
+}
+
+/* ---- 方形聊天 V3（square-v3.css）里的浅色字面色值 ---- */
+html.ky-dark .sq-new-mobile:hover,
+html.ky-dark .conversation:hover,
+html.ky-dark .sq-gear:hover,
+html.ky-dark .chat-header .back:hover,
+html.ky-dark .sq-header-link:hover,
+html.ky-dark .chat-header .chat-more-btn:hover,
+html.ky-dark .chat-header .translate-btn:hover,
+html.ky-dark .composer-tool:hover { background: #2a2a2a; }
+html.ky-dark .conversation.selected { border-color: #404040; }
+html.ky-dark .chat-scroll { scrollbar-color: #3a3a3a transparent; }
+html.ky-dark .avatar.avatar-default { background: #2a2a2a; color: #b9b3aa; }
+html.ky-dark .avatar.avatar-default.tone-0,
+html.ky-dark .tone-0 { background: #263137; color: #9db8ca; }
+html.ky-dark .avatar.avatar-default.tone-1,
+html.ky-dark .tone-1 { background: #3a2c22; color: #d4a37d; }
+html.ky-dark .avatar.avatar-default.tone-2,
+html.ky-dark .tone-2 { background: #262c3a; color: #9bb1d8; }
+html.ky-dark .avatar.avatar-default.tone-3,
+html.ky-dark .tone-3 { background: #36301f; color: #cdb97a; }
+html.ky-dark .sq-welcome-art i:last-child { background: rgba(217, 119, 87, 0.16); }
+
+/* ---- styles.css 里的浅色字面色值 ---- */
+html.ky-dark .avatar.avatar-default { background: #2a2a2a; color: #aaa79d; }
+html.ky-dark .source-input::placeholder,
+html.ky-dark .composer textarea::placeholder { color: #8a8a8a; }
+html.ky-dark .back:hover { background: rgba(255, 255, 255, 0.07); }
+html.ky-dark .msg-who .ai-mark { background: rgba(255, 255, 255, 0.07); }
+html.ky-dark .wecom-qr,
+html.ky-dark .qqgroup-box,
+html.ky-dark .qr-box { background: var(--surface); }
+html.ky-dark .model-badge { background: #3a3020; color: #d6b66a; }
+html.ky-dark .price-change.up { background: #3a241e; color: #e7a48f; }
+html.ky-dark .price-change.down { background: #1f3020; color: #8fd2a2; }
+html.ky-dark .price-change.mixed { background: #3a3020; color: #d6b66a; }
+html.ky-dark .auth-warn { background: rgba(224, 122, 101, 0.12); border-color: rgba(224, 122, 101, 0.3); }
+html.ky-dark .wallet-notice.is-closed { background: #3a2320; border-color: rgba(224, 122, 101, 0.35); }
+html.ky-dark .ost.wait { background: rgba(193, 148, 69, 0.12); color: #d6b66a; border-color: rgba(193, 148, 69, 0.32); }
+html.ky-dark .theme-swatch,
+html.ky-dark .bg-thumb { border-color: var(--line); }
+html.ky-dark .diagram-body { background: var(--bg); }
+
+/* 聊天背景预设：日间是浅色纸纹，夜间换深色微纹，文字仍是浅色 */
+html.ky-dark .chat-scroll.bg-mist { background-image: radial-gradient(circle at 18% 10%, rgba(255, 255, 255, 0.05), transparent 32%), linear-gradient(145deg, #202827, #1f2220 55%, #23201b); }
+html.ky-dark .chat-scroll.bg-peach { background-image: radial-gradient(circle at 82% 6%, rgba(217, 119, 87, 0.12), transparent 33%), linear-gradient(145deg, #2e2621, #26211e 55%, #1f2120); }
+html.ky-dark .chat-scroll.bg-sea { background-image: radial-gradient(circle at 15% 78%, rgba(116, 171, 226, 0.14), transparent 34%), linear-gradient(155deg, #1f282d, #222a26 55%, #22201b); }
+html.ky-dark .chat-scroll.bg-starry { background-image: radial-gradient(circle at 20% 20%, rgba(255, 255, 255, 0.5) 0 1.3px, transparent 2px), radial-gradient(circle at 70% 30%, rgba(255, 255, 255, 0.35) 0 1px, transparent 1.6px), radial-gradient(circle at 50% 80%, rgba(255, 255, 255, 0.28) 0 1px, transparent 1.6px), linear-gradient(160deg, #191c24, #1c1b20 55%, #1c1a18); }
+html.ky-dark .chat-scroll.bg-meadow { background-image: radial-gradient(circle at 80% 88%, rgba(110, 150, 95, 0.18), transparent 36%), linear-gradient(145deg, #242a20, #1f231d 55%, #221f1a); }
+
+/* ---- 主动消息 / 通知栏设置弹层（proactive.css 的浅色字面值） ---- */
+html.ky-dark .proactive-sheet { background: #1f1f1f; color: #ececec; border-color: #303030; }
+html.ky-dark .proactive-eyebrow,
+html.ky-dark .proactive-close { color: #9c9c9c; }
+html.ky-dark .proactive-close:hover { background: #2a2a2a; color: #ececec; }
+html.ky-dark .proactive-quote { color: #c2c2c2; }
+html.ky-dark .proactive-env-banner { background: #262626; border-color: #303030; }
+html.ky-dark .proactive-env-banner strong { color: #ececec; }
+html.ky-dark .proactive-section { border-top-color: #303030; }
+html.ky-dark .proactive-row-label { color: #ececec; }
+html.ky-dark .proactive-row-sub { color: #9c9c9c; }
+html.ky-dark .proactive-seg { background: #2a2a2a; }
+html.ky-dark .proactive-seg button { color: #c2c2c2; }
+html.ky-dark .proactive-seg button.is-active { background: #ececec; color: #191919; }
+html.ky-dark .proactive-time-row input[type="time"] { background: #1f1f1f; border-color: #404040; color: #ececec; }
+html.ky-dark .proactive-status-pill.is-off { background: #2a2a2a; color: #9c9c9c; }
+html.ky-dark .proactive-footer-note { color: #9c9c9c; }
+html.ky-dark .proactive-guide { border-top-color: #303030; color: #c2c2c2; }
+html.ky-dark .proactive-guide summary { color: #e0e0e0; }
+
+/* 手机（iPhone 模拟器）自己就是 iOS 的亮色界面；不硬改它，保留真实手机观感。 */

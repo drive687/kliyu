@@ -207,31 +207,33 @@
 }
 
 .kyw-root[data-theme="dark"] {
-  --bg: #141413;
-  --bg-alt: #1b1a18;
-  --surface: #232220;
-  --surface-subtle: #2c2a27;
-  --surface-hover: #35332f;
-  --field: #1b1a18;
-  --ink: #f5f4ef;
-  --ink-2: #b8b3a9;
-  --ink-3: #8f8b83;
-  --line: rgba(245, 244, 239, 0.14);
-  --line-2: rgba(245, 244, 239, 0.08);
-  --primary: #f5f4ef;
-  --primary-ink: #141413;
+  /* 0.12.130：按 suzhe-graphite 的实色明度阶梯（#191919 → #1f1f1f → #2a2a2a → #303030 → #404040），
+     不用半透明玻璃叠层；暖陶土强调 #d97757 / #c6613f，链接 #74abe2。只改夜间，不动日间 token。 */
+  --bg: #191919;
+  --bg-alt: #1f1f1f;
+  --surface: #1f1f1f;
+  --surface-subtle: #2a2a2a;
+  --surface-hover: #303030;
+  --field: #1f1f1f;
+  --ink: #ececec;
+  --ink-2: #c2c2c2;
+  --ink-3: #9c9c9c;
+  --line: #303030;
+  --line-2: #262626;
+  --primary: #ececec;
+  --primary-ink: #191919;
   --primary-hover: #ffffff;
   --accent: #d97757;
-  --accent-soft: #2e201b;
-  --focus: #5a94ff;
+  --accent-soft: #2b211d;
+  --focus: #74abe2;
   --ok: #65ce80;
   --ok-bg: #1b2c20;
   --warn: #f0a65a;
   --warn-bg: #2e2418;
   --err: #ff8a80;
   --err-bg: #311d1c;
-  --nav-bg: rgba(20, 20, 19, 0.94);
-  --nav-line: rgba(245, 244, 239, 0.09);
+  --nav-bg: #191919;
+  --nav-line: #303030;
 
   --arch-wall: #25221f;
   --arch-brick: #d97757;

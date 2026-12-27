@@ -132,6 +132,20 @@
   - **轻点带回主聊天**：点击横幅调用 `POST /api/personas/<pid>/phone/reactions/<rid>/handoff`（幂等防重插），将吐槽写入主线 `messages` 并附带 `来自 <角色> 的手机 · <查看内容>` 胶囊，自动跳回 `#/chat/<pid>` 聚焦输入框，仅在接下来一轮对话中携带单句瞬态语境锚点，平时普通聊天零额外 token 负担。
 - **数据一致性**：主线消息编辑、重生成、截断、多选删除或删除角色时，同事务内通过 `phone_item_sources` 级联清理引用该消息的手机条目、标记 `needs_refresh=1`，并对任何在途预扣 100% 退款。
 - **版本**：BUILD `0.12.115-2026-12-27`；`?v=0.12.115`；SW `kliyu-v65-character-phone`（**仅 staging 测试环境，未合 main / 未上正式**）。
+## 0.12.130 跨领域夜间主题（Graphite）+ 置顶公告每次出现 + 露骨色情生图前置拦截（**仅 staging**）
+
+- **用户 4 条要求**：① 找 suzhe-graphite（Antigravity 客户端暗色主题补丁）和 ai-dev-setup-guide 文档 → 两者都在 `/Users/Admin/.dsh/skills/{suzhe-graphite,ai-dev-setup}`（已装、已读 `references/design.md` + `performance.md`，没有去 git 另找）；② 照 Graphite 给跨领域做深色主题、不动日间；③ 置顶公告每次刷新/打开出现一次、可点 X 关，同时写进公告栏和「我的」；④ 明显露骨色情生图禁止、直接提示「本站不允许生成」。
+- **夜间主题（新文件 `static/theme-dark.css`，只在 `html.ky-dark` 下覆盖；日间色值一个没改）**：
+  - 取 suzhe-graphite 的实色明度阶梯：画布 `#191919` → 表面 `#1f1f1f` → 悬停 `#2a2a2a` → 选中 `#303030` → 线 `#303030` / `#404040`；正文 `#ececec`、次要 `#c2c2c2`、说明 `#9c9c9c`；暖陶土强调 `#d97757` / `#c6613f`、链接 `#74abe2`；不用半透明玻璃叠层（world 的 `--nav-bg` 也改实色）。
+  - 覆盖 square-v3 全部 tokens（`--bg/--side/--surface/--ink*/--line*/--accent*/--selected/--sent/--danger`），以及字面浅色（hover `#e8ece8`→`#2a2a2a`、`#eef2ef`、头像 tone 4 色、滚动条、边框等）；styles.css 的旧页字面浅色（占位符、二维码盒 #fff→surface、价格变动底色、聊天背景预设 5 套→深色微纹）；proactive 弹层全部浅字面色→Graphite 深色；聊天页气泡变量（JS 内联）新增 `CHAT_THEMES_DARK`（6 套配色都有深色版，背景图上的半透明蒙层也换 rgba(25,25,25,.86)）。
+  - world.css 的 `[data-theme=dark]` token 也换成 Graphite 阶梯；`loadSavedTheme()` 没存过独立主题时跟 `html.ky-dark`。
+  - 开关：`topbar` 新增 `☾ 夜间` 按钮（`[data-theme-toggle]`）、聊天 `⋯` 菜单加「切换夜间 / 日间主题」、账号设置新增「夜间主题」开关；存 `localStorage.ky_theme`；index 头内联脚本在首屏前加 `html.ky-dark` 防闪白；`theme-color` meta 随之切 `#191919`。**默认仍是原日间配色**（没有改任何日间色值）。
+  - 手机（iPhone 模拟器）的 iOS 界面保留它自己的亮色观感，不硬改。
+- **置顶公告**：`initTopNotice()` 不再读 `localStorage ky_top_notice_dismissed`（所以**每次刷新 / 打开都出现一次**），点 × 只在这一次页面生命周期收起；`TOP_NOTICE_TEXT` 抽成常量；`announcementHTML()` 最前面加了「置顶公告」section（公告栏），`renderMe()` 加了 `<section class="wallet-card me-pinned-notice">`（我的页面，h2「本站仅限成年人参与。」）。html 里的 `.top-notice-text` 由脚本同步同一段文字。
+- **露骨色情生图**：`app.py` 新增 `_SEXUALLY_EXPLICIT_IMAGE_RE` / `image_prompt_is_explicitly_sexual()` / `ensure_image_prompt_allowed()`（中英：性器官、性行为、全裸/裸体、porn/nude/penis/vagina/orgasm 等明显词）；`api_generate_image` 在扣费之前、`api_world_generate_scenes` 在预扣之前、`auto_character_image` 在预扣之前都会拦 → **422 / error「本站不允许生成露骨色情内容：这张图没有生成，也没有扣费。请删掉提示词里的性器官、性行为或裸露描写后再试。」**，不调上游、不扣费、不写失败日志（上游拒绝的 422 原逻辑保留）。
+- 版本升级：`BUILD 0.12.130-2026-12-28`；index 10 处 `?v=0.12.130`（新增 theme-dark.css）；SW `kliyu-v79-graphite-theme`。
+- 验证：`_test/test_012130_dark_notice_nsfw.py`；另外 Playwright 深色截图与「刷新置顶公告出现」；见文件末尾部署记录。
+
 ## 0.12.129 1vN 舞台改成真正像单人聊天的界面 + 动作/神态拆成小字（**仅 staging**）
 
 - 用户截图反馈：「能不能把舞台单独弄出来，就像跟陪伴型或剧情型聊天界面一样？然后角色们非说话内容不带在正文里，做成小字说明。」

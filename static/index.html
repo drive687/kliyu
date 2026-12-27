@@ -4,6 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f8f9f6">
+  <script>
+  /* 0.12.130 · 夜间主题：首屏前就把 html.ky-dark 加上，避免先闪一下亮色。默认日间、不动原配色。 */
+  (function () {
+    try { if (localStorage.getItem("ky_theme") === "dark") document.documentElement.classList.add("ky-dark"); } catch (e) {}
+  })();
+  </script>
   <meta name="description" content="跨领域——把你想的那个人，带进来。上传人设，和 TA 聊天。">
   <meta name="application-name" content="跨领域">
   <meta name="mobile-web-app-capable" content="yes">
@@ -62,11 +68,12 @@
     warmRoute();
   })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=0.12.129">
-  <link rel="stylesheet" href="/static/square-v3.css?v=0.12.129">
-  <link rel="stylesheet" href="/static/phone.css?v=0.12.129">
-  <link rel="stylesheet" href="/static/proactive.css?v=0.12.129">
-  <link rel="stylesheet" href="/static/world.css?v=0.12.129">
+  <link rel="stylesheet" href="/static/styles.css?v=0.12.130">
+  <link rel="stylesheet" href="/static/square-v3.css?v=0.12.130">
+  <link rel="stylesheet" href="/static/phone.css?v=0.12.130">
+  <link rel="stylesheet" href="/static/proactive.css?v=0.12.130">
+  <link rel="stylesheet" href="/static/world.css?v=0.12.130">
+  <link rel="stylesheet" href="/static/theme-dark.css?v=0.12.130">
 </head>
 <body>
   <div id="top-notice" class="top-notice" role="note" aria-label="置顶公告" hidden>
@@ -160,10 +167,10 @@
     <div class="loading">跨领域需要启用 JavaScript 才能使用。</div>
   </noscript>
 
-  <script src="/static/app.js?v=0.12.129"></script>
-  <script src="/static/phone.js?v=0.12.129"></script>
-  <script src="/static/proactive.js?v=0.12.129"></script>
-  <script src="/static/world.js?v=0.12.129"></script>
+  <script src="/static/app.js?v=0.12.130"></script>
+  <script src="/static/phone.js?v=0.12.130"></script>
+  <script src="/static/proactive.js?v=0.12.130"></script>
+  <script src="/static/world.js?v=0.12.130"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", function () {

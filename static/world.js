@@ -98,6 +98,10 @@
       var saved = localStorage.getItem("kly-world-theme");
       if (saved === "dark" || saved === "light") return saved;
     } catch (e) {}
+    // 0.12.130：没在本模块单独选过主题时，跟随全站夜间主题（html.ky-dark）。
+    try {
+      if (document.documentElement.classList.contains("ky-dark")) return "dark";
+    } catch (e) {}
     return "light";
   }
 
