@@ -4395,7 +4395,7 @@
         }).catch(function () {});
       }
 
-      function showOrder(o) {
+      function showOrder(o, noScroll) {
         currentOrder = o;
         var box = $("#rc-pay");
         if (!box) return;
@@ -4427,7 +4427,31 @@
             "15 分钟内完成付款，然后点「我已付款」。";
           $("#rc-paid").disabled = false;
         }
-        box.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (!noScroll) box.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+
+      function resumePendingOrder() {
+        // 用户去支付宝/微信付完款再切回来，手机浏览器常会重载页面；原来只把
+        // 订单写在页面底部「我的充值记录」里，付款区和「我已付款」按钮被藏起来，
+        // 用户就找不到确认入口。重新进入时把那张 pending 订单重新打开。
+        var pending = orders.filter(function (o) { return o.status === "pending"; });
+        if (!pending.length) return;
+        pending.sort(function (a, b) {
+          // 已标记付款的排前面（最需要看到「等站长确认」），其次按最新。
+          if (!!a.paid_at !== !!b.paid_at) return a.paid_at ? -1 : 1;
+          return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+        });
+        var o = pending[0];
+        amount = Number(o.amount_cents || amount);
+        channel = o.channel === "wechat" ? "wechat" : "alipay";
+        Array.prototype.forEach.call(document.querySelectorAll("#rc-ch button"), function (x) {
+          x.classList.toggle("active", x.dataset.ch === channel);
+        });
+        syncAmt();
+        showOrder(o, true);
+        if (!o.paid_at) {
+          $("#rc-msg").textContent = "你有一张未完成的订单，已为你打开。" + $("#rc-msg").textContent;
+        }
       }
 
       function copyOrderNo(id) {
@@ -4494,11 +4518,12 @@
         api("/api/orders/mark-paid", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id: currentOrder.id })
-        }).then(function () {
+        }).then(function (d) {
           rechargeClosed = false;
           syncRechargeBanner();
+          if (currentOrder) currentOrder.paid_at = (d && d.paid_at) || "已标记";
           showToast("已标记付款，等站长核对后到账。");
-          $("#rc-msg").textContent = "已标记付款，等站长核对后到账。";
+          if (currentOrder) showOrder(currentOrder);
           refreshOrders();
         }).catch(function (err) {
           if (!handleRechargeClosed(err)) showToast(err.message || "标记失败。", 4600);
@@ -4528,6 +4553,7 @@
           btn.disabled = false;
         });
       });
+      resumePendingOrder();
     }).catch(function (err) {
       if (seq !== state.renderSeq) return;
       app.innerHTML = errorPageHTML(err.message || "钱包加载失败。");
