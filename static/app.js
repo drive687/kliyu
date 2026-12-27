@@ -3654,6 +3654,21 @@
     }
   }
 
+  function newClientMessageId() {
+    // 0.12.123：每条「玩家发出的这条消息」一个稳定的幂等键。同一个键的重复
+    // POST（浏览器重放 / 断线重试）由服务端回放第一次的结果，不再插消息、不再扣费。
+    var rnd = "";
+    try {
+      if (window.crypto && window.crypto.getRandomValues) {
+        var a = new Uint8Array(8);
+        window.crypto.getRandomValues(a);
+        for (var i = 0; i < a.length; i++) rnd += ("0" + a[i].toString(16)).slice(-2);
+      }
+    } catch (e) { rnd = ""; }
+    if (!rnd) rnd = Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
+    return "cm-" + Date.now().toString(36) + "-" + rnd;
+  }
+
   function sendChat(queuedText, imageId, attachment) {
     var chat = state.chat;
     if (!chat) return;
@@ -3688,6 +3703,14 @@
       showToast("已排好，TA 回完这条就接着发。", 2600);
       return;
     }
+
+    // 同一次发送（含失败后把原文放回输入框、再点一次重试）沿用同一个幂等键；
+    // 换了文字 / 成功之后再发同句，就是新的 key，正常算新消息。
+    var sendKey = text + "\u0000" + imgId;
+    if (!chat.sendIdem || chat.sendIdem.key !== sendKey) {
+      chat.sendIdem = { key: sendKey, id: newClientMessageId() };
+    }
+    var clientMsgId = chat.sendIdem.id;
 
     invalidateChatCache(chat.personaId);
     state.chatSending[String(chat.personaId)] = chat;
@@ -3799,6 +3822,7 @@
 
     var sendPayload = { message: text, max_tokens: chatTokenBudget(text) };
     if (imgId) sendPayload.image_id = imgId;
+    sendPayload.client_msg_id = clientMsgId;
     fetch("/api/personas/" + chat.personaId + "/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -3860,16 +3884,21 @@
                     edited_at: 0
                   });
                 }
-                chat.messages.push({
-                  id: doneEvent && doneEvent.message_id ? doneEvent.message_id : undefined,
-                  role: "assistant",
-                  content: assistantContent,
-                  translated_content: assistantDisplayFinal !== assistantContent ? assistantDisplayFinal : "",
-                  cost_cents: doneEvent && typeof doneEvent.cost === "number" ? doneEvent.cost : 0,
-                  balance_after_cents: doneEvent && typeof doneEvent.balance_cents === "number" ? doneEvent.balance_cents : null,
-                  edited_at: 0,
-                  image_id: doneEvent && doneEvent.image_id ? doneEvent.image_id : 0
-                });
+                // 幂等回放（同一个 client_msg_id 的重复响应）可能把已经画过的
+                // assistant 再带一次；按消息 id 去重，不要把回复画成两条。
+                if (!doneEvent || !doneEvent.message_id ||
+                    !findChatMessage(doneEvent.message_id)) {
+                  chat.messages.push({
+                    id: doneEvent && doneEvent.message_id ? doneEvent.message_id : undefined,
+                    role: "assistant",
+                    content: assistantContent,
+                    translated_content: assistantDisplayFinal !== assistantContent ? assistantDisplayFinal : "",
+                    cost_cents: doneEvent && typeof doneEvent.cost === "number" ? doneEvent.cost : 0,
+                    balance_after_cents: doneEvent && typeof doneEvent.balance_cents === "number" ? doneEvent.balance_cents : null,
+                    edited_at: 0,
+                    image_id: doneEvent && doneEvent.image_id ? doneEvent.image_id : 0
+                  });
+                }
               }
               if (doneEvent && typeof doneEvent.balance_cents === "number" && state.user) {
                 state.user.balance_cents = doneEvent.balance_cents;
@@ -3973,6 +4002,7 @@
       }
     }).then(function () {
       chat.streaming = false;
+      if (!failed) chat.sendIdem = null;
       var key = String(chat.personaId);
       if (state.chatSending[key] === chat) delete state.chatSending[key];
       // 会话数据在服务端变过了：旧内存缓存和之前发出的详情读取都不可信。

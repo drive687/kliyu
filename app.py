@@ -71,7 +71,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.122-2026-12-27"
+BUILD = "0.12.123-2026-12-27"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -1058,6 +1058,15 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS chat_send_ids (
+    user_id INTEGER NOT NULL,
+    persona_id INTEGER NOT NULL,
+    request_id TEXT NOT NULL,
+    message_id INTEGER NOT NULL,
+    reply_message_id INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, persona_id, request_id)
+);
 """
 
 
@@ -1200,6 +1209,11 @@ def init_db() -> None:
             conn.execute("ALTER TABLE messages ADD COLUMN translated_content TEXT NOT NULL DEFAULT ''")
         if "meta_json" not in mcols:
             conn.execute("ALTER TABLE messages ADD COLUMN meta_json TEXT NOT NULL DEFAULT ''")
+        csicols = {r[1] for r in conn.execute("PRAGMA table_info(chat_send_ids)").fetchall()}
+        if csicols and "reply_message_id" not in csicols:
+            conn.execute(
+                "ALTER TABLE chat_send_ids ADD COLUMN reply_message_id INTEGER NOT NULL DEFAULT 0"
+            )
         fcols = {r[1] for r in conn.execute("PRAGMA table_info(feedback)").fetchall()}
         if "reply" not in fcols:
             conn.execute("ALTER TABLE feedback ADD COLUMN reply TEXT NOT NULL DEFAULT ''")
@@ -2477,6 +2491,14 @@ class UpstreamError(RuntimeError):
     pass
 
 
+class ParseRefused(UpstreamError):
+    """整理人设时，模型全都返回了「全空角色卡」。
+
+    这不是服务故障，通常是原文触发了模型的内容限制、或者模型没给出任何
+    可用信息。已经重试过整条模型链，最终按 422（不是 5xx）告诉玩家。
+    """
+
+
 _UPSTREAM_SESSION = None
 _UPSTREAM_SESSION_LOCK = threading.Lock()
 
@@ -2914,16 +2936,20 @@ def auto_character_image(uid: int, pid: int, photo: Dict[str, str]) -> Dict[str,
         try:
             raw, mime = generate_image(prompt, "1K")
         except Exception as e:
+            err_text = str(e)
             with _db_lock, db() as conn:
                 conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (cost, uid))
                 bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
                 add_ledger(conn, uid, "image_refund", cost, bal, "角色发图失败退回 · 1K", "")
             try:
                 with (DATA_DIR / "photo_generation_failures.log").open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps({"at": now_ts(), "persona_id": pid, "error": str(e)[:500]},
+                    fh.write(json.dumps({"at": now_ts(), "user_id": uid, "persona_id": pid,
+                                         "source": "auto", "error": err_text[:500]},
                                         ensure_ascii=False) + "\n")
             except OSError:
                 pass
+            if image_error_is_content_policy(err_text):
+                return {"ok": False, "error": "这张图被上游的内容安全规则拒绝了，%d 分已退回。" % cost}
             return {"ok": False, "error": "这张图没发出来，%d 分已退回。" % cost}
         try:
             with _db_lock, db() as conn:
@@ -2964,6 +2990,15 @@ def _card_from_parse_reply(raw: str) -> Optional[Dict[str, Any]]:
     return card
 
 
+def _is_empty_card_reply(raw: str) -> bool:
+    """模型给了合法 JSON 但整张卡全是空字段（多半是被内容限制/没有可用信息）。"""
+    data = extract_json_object(raw)
+    return bool(looks_like_card_json(data) and not card_has_parse_details(normalize_card(data)))
+
+
+_PARSE_LOG_CTX = threading.local()
+
+
 def parse_once_with_model(text: str, model: str,
                           usage: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
     messages = [
@@ -2971,12 +3006,14 @@ def parse_once_with_model(text: str, model: str,
         {"role": "user", "content": "请整理下面的人设：\n\n" + text},
     ]
     attempts: List[Dict[str, Any]] = []
+    raws: List[str] = []
 
     def ask(msgs: List[Dict[str, str]], temperature: float) -> str:
         meta: Dict[str, Any] = {}
         raw = upstream_text(msgs, model, max_tokens=PARSE_MAX_TOKENS, temperature=temperature,
                             usage=usage, timeout=PARSE_TIMEOUT, meta=meta)
         attempts.append(_parse_attempt_record(raw, meta))
+        raws.append(raw)
         return raw
 
     card = _card_from_parse_reply(ask(messages, 0.2))
@@ -2994,10 +3031,14 @@ def parse_once_with_model(text: str, model: str,
             with (DATA_DIR / "parse_failures.log").open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps({
                     "at": now_ts(), "model": model,
+                    "user_id": int(getattr(_PARSE_LOG_CTX, "user_id", 0) or 0),
                     "attempts": attempts,
                 }, ensure_ascii=False) + "\n")
         except OSError:
             pass
+        # 三次（两个模型 x 两次）都只回全空角色卡 → 内容被拒/无从整理，不是 5xx。
+        if raws and all(_is_empty_card_reply(r) for r in raws):
+            raise ParseRefused("模型没有给出任何角色信息（可能触发了内容限制）")
         raise UpstreamError("模型没有返回可解析的角色卡")
     return card
 
@@ -3007,17 +3048,24 @@ def parse_persona_with_chain(
 ) -> Tuple[Dict[str, Any], str]:
     """Claude 整理；Claude 打不开 / 没回合法 JSON 时，换 DeepSeek。"""
     errors: List[str] = []
-    for model in pipeline_chain_for(PARSE_MODEL, PARSE_FALLBACK_MODEL):
+    chain = list(pipeline_chain_for(PARSE_MODEL, PARSE_FALLBACK_MODEL))
+    refused = 0
+    for model in chain:
         try:
             call_usage: Dict[str, int] = {}
             card = parse_once_with_model(text, model, usage=call_usage)
             if usage is not None:
                 usage.update(call_usage)
             return card, model
+        except ParseRefused as e:
+            refused += 1
+            errors.append("%s：%s" % (model, str(e)[:120]))
         except UpstreamError as e:
             errors.append("%s：%s" % (model, str(e)[:120]))
         except Exception as e:
             errors.append("%s：%s" % (model, str(e)[:120]))
+    if chain and refused == len(chain):
+        raise ParseRefused("整理失败（" + "；".join(errors)[:240] + "）")
     raise UpstreamError("整理失败（" + "；".join(errors)[:240] + "）")
 
 
@@ -3166,6 +3214,56 @@ def chat_in_progress(pid: int) -> bool:
     with _chat_locks_guard:
         lock = _chat_locks.get(pid)
     return bool(lock is not None and lock.locked())
+
+
+# 0.12.123：聊天发送加幂等键。0.12.110 的同文重试去重只看「最后一条是
+# 还没人回的同文用户消息」，一旦上一轮已经答完，重复 POST 就会被当成新的
+# 一条消息（再一次扣费）。玩家反馈的「卡了会自己重发 + 重复计费」就是
+# 22:44:16 和 22:44:54 相隔 38 秒收到的两次一模一样的 /chat POST。
+# 前端给每次发送一个 client_msg_id，服务端用它把重复请求回放到第一次的
+# 结果（不再插消息、不再调上游、不再扣费）。
+CLIENT_MSG_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{6,80}$")
+
+
+def normalize_client_msg_id(raw: Any) -> str:
+    s = str(raw or "").strip()
+    return s if CLIENT_MSG_ID_RE.match(s) else ""
+
+
+def find_chat_send(conn: sqlite3.Connection, uid: int, pid: int,
+                   client_msg_id: str):
+    """按幂等键找上一次发送：返回 (用户消息行, 它后面的第一条 assistant 行)。"""
+    hit = conn.execute(
+        "SELECT message_id, reply_message_id FROM chat_send_ids "
+        "WHERE user_id = ? AND persona_id = ? AND request_id = ?",
+        (uid, pid, client_msg_id),
+    ).fetchone()
+    if not hit:
+        return None, None
+    um = conn.execute(
+        "SELECT id, role, content, image_id FROM messages WHERE id = ? AND persona_id = ?",
+        (int(hit["message_id"]), pid),
+    ).fetchone()
+    if um is None or um["role"] != "user":
+        return None, None
+    reply_id = int(hit["reply_message_id"] or 0)
+    if not reply_id:
+        return um, None
+    rep = conn.execute(
+        "SELECT id, role, content, model, cost_cents, image_id, translated_content "
+        "FROM messages WHERE id = ? AND persona_id = ? AND role = 'assistant'",
+        (reply_id, pid),
+    ).fetchone()
+    return um, rep
+
+
+def image_error_is_content_policy(err_text: str) -> bool:
+    """生图上游的内容安全拒绝（这是玩家输入的问题，不是站点 5xx 故障）。"""
+    s = str(err_text or "").lower()
+    return any(x in s for x in (
+        "content_policy", "content policy", "content safety",
+        "内容安全", "内容政策", "安全规则", "违反安全",
+    ))
 
 
 def iter_sse_pieces(resp, usage: Optional[Dict[str, int]] = None) -> Iterator[str]:
@@ -4496,6 +4594,7 @@ class Handler(BaseHTTPRequestHandler):
             ).fetchone()[0])
 
         p_usage: Dict[str, int] = {}
+        _PARSE_LOG_CTX.user_id = uid
         try:
             card, parse_used = parse_persona_with_chain(text, p_usage)
         except UpstreamError as e:
@@ -4505,6 +4604,9 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
                                  (parse_est, uid))
+            if isinstance(e, ParseRefused):
+                raise ApiError(422, "这次没整理出来：%s。原文还在，可以改一改再试；本次不扣费。"
+                               % (e.args[0] if e.args else "模型没有给出任何角色信息"))
             raise ApiError(502, e.args[0] if e.args else "整理失败，请再试一次。")
         except Exception:
             with _db_lock, db() as conn:
@@ -4894,7 +4996,20 @@ class Handler(BaseHTTPRequestHandler):
                     bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
                     add_ledger(conn, uid, "image_refund", cost, bal,
                                "插画失败退回 · %s" % size, "")
-                raise ApiError(502, "插画没画出来，费用已退回。%s" % str(e)[:120])
+                err_text = str(e)
+                try:
+                    with (DATA_DIR / "photo_generation_failures.log").open("a", encoding="utf-8") as fh:
+                        fh.write(json.dumps({
+                            "at": now_ts(), "user_id": uid, "persona_id": pid,
+                            "source": "manual", "size": size, "error": err_text[:500],
+                        }, ensure_ascii=False) + "\n")
+                except OSError:
+                    pass
+                # 上游内容安全拒绝是玩家提示词的问题，不是站点 5xx：退钱 + 422（不再触发告警）。
+                if image_error_is_content_policy(err_text):
+                    raise ApiError(422, "这张插画被上游的内容安全规则拒绝了，%d 分已退回。"
+                                        "换个说法或换段提示词再试。" % cost)
+                raise ApiError(502, "插画没画出来，费用已退回。%s" % err_text[:120])
 
             now = now_ts()
             try:
@@ -5104,6 +5219,53 @@ class Handler(BaseHTTPRequestHandler):
         got = cancel_active_chat(pid)
         return self.send_json(200, {"ok": True, "interrupted": bool(got)})
 
+    def _send_chat_replay(self, uid: int, user_msg_id: int, rep: sqlite3.Row) -> None:
+        """同一个 client_msg_id 的重复 POST：回放第一次已经完成的回复。
+
+        不再调上游、不再插消息、不再扣费；返回和正常流一样的 SSE，前端
+        的流式解析不用改。
+        """
+        with db() as conn:
+            bal = int(conn.execute(
+                "SELECT balance_cents FROM users WHERE id = ?", (uid,)
+            ).fetchone()[0])
+        content = str(rep["content"] or "")
+        done = {
+            "done": True, "message_id": int(rep["id"]),
+            "model": str(rep["model"] or ""),
+            "cost": int(rep["cost_cents"] or 0), "balance_cents": bal,
+            "image_id": int(rep["image_id"] or 0), "image_cost": 0, "image_error": "",
+            "vision_cost": 0, "user_message_id": int(user_msg_id),
+            "photo_fallback_model": "", "usage": {},
+            "content": content,
+            "translated_content": str(rep["translated_content"] or ""),
+            "duplicate": True,
+        }
+        try:
+            with (DATA_DIR / "chat_duplicate_replays.log").open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({
+                    "at": now_ts(), "user_id": uid, "user_message_id": int(user_msg_id),
+                    "message_id": int(rep["id"]),
+                }, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+        self.protocol_version = "HTTP/1.0"
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        try:
+            self.wfile.write(("data: " + json.dumps({"delta": content}, ensure_ascii=False)
+                              + "\n\n").encode("utf-8"))
+            self.wfile.write(("data: " + json.dumps(done, ensure_ascii=False)
+                              + "\n\n").encode("utf-8"))
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
     def api_chat(self, pid: int) -> None:
         u = self.require_verified()
         uid = int(u["id"])
@@ -5121,6 +5283,19 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "重新生成不用再带图片。")
         if not regenerate_id and not text and not upload_image_id:
             raise ApiError(400, "先说点什么吧，或者上传一张图片。")
+        # 0.12.123 幂等键：同一 client_msg_id 的重复 POST 直接回放上一次的结果，
+        # 不再插消息 / 调上游 / 扣费。要在余额检查之前做：上一轮已经扣过费，
+        # 余额可能只剩 0，重复请求也必须能拿到原回复。
+        client_msg_id = normalize_client_msg_id(body.get("client_msg_id"))
+        if client_msg_id and not regenerate_id:
+            with db() as conn:
+                prev_um, prev_rep = find_chat_send(conn, uid, pid, client_msg_id)
+            if prev_um is not None:
+                if (str(prev_um["content"] or "") != text
+                        or int(prev_um["image_id"] or 0) != upload_image_id):
+                    raise ApiError(400, "这个消息编号已经用过了，请刷新页面后再发一次。")
+                if prev_rep is not None:
+                    return self._send_chat_replay(uid, int(prev_um["id"]), prev_rep)
         if not (UPSTREAM_KEY or POJIA_KEY):
             raise ApiError(500, "服务器还没有配置上游 key。")
         if int(u["balance_cents"] or 0) < 1:
@@ -5211,6 +5386,14 @@ class Handler(BaseHTTPRequestHandler):
                     # 上一轮如果只有一条「还没人回」的同文用户消息（上游失败 /
                     # 被连发打断 / 刷新后重发），这条就是重试它：复用原行，
                     # 不再多插一条。正常聊完时最后一条是 assistant，不会命中。
+                    prev_um = None
+                    if client_msg_id:
+                        prev_um, _prev_rep = find_chat_send(conn, uid, pid, client_msg_id)
+                        if prev_um is not None and (
+                            str(prev_um["content"] or "") != text
+                            or int(prev_um["image_id"] or 0) != upload_image_id
+                        ):
+                            prev_um = None
                     last_msg = conn.execute(
                         "SELECT id, role, content, image_id, created_at FROM messages "
                         "WHERE persona_id = ? ORDER BY id DESC LIMIT 1",
@@ -5223,7 +5406,10 @@ class Handler(BaseHTTPRequestHandler):
                         and int(last_msg["image_id"] or 0) == upload_image_id
                         and 0 <= ts - int(last_msg["created_at"] or 0) <= UNANSWERED_RETRY_TTL_SECONDS
                     )
-                    if reuse_last:
+                    if prev_um is not None:
+                        # 同一个幂等键上次没来得及回（上游失败/断线）：复用这一条用户消息。
+                        user_msg_id = int(prev_um["id"])
+                    elif reuse_last:
                         user_msg_id = int(last_msg["id"])
                     else:
                         cur = conn.execute(
@@ -5232,6 +5418,13 @@ class Handler(BaseHTTPRequestHandler):
                             (pid, text, ts, upload_image_id, upload_desc),
                         )
                         user_msg_id = cur.lastrowid
+                    if client_msg_id and user_msg_id:
+                        conn.execute(
+                            "INSERT OR IGNORE INTO chat_send_ids"
+                            "(user_id, persona_id, request_id, message_id, created_at) "
+                            "VALUES (?, ?, ?, ?, ?)",
+                            (uid, pid, client_msg_id, int(user_msg_id), ts),
+                        )
                     conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (ts, pid))
                     proactive_engine.on_user_active(conn, pid, uid, ts)
                     all_rows = conn.execute(
@@ -5557,6 +5750,12 @@ class Handler(BaseHTTPRequestHandler):
                      translated_content),
                 )
                 aid = cur.lastrowid
+                if client_msg_id and not regenerate_id:
+                    conn.execute(
+                        "UPDATE chat_send_ids SET reply_message_id = ? "
+                        "WHERE user_id = ? AND persona_id = ? AND request_id = ?",
+                        (int(aid), uid, pid, client_msg_id),
+                    )
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
                 bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
                 detail = ("重新生成 · " if regenerate_id else "对话 · ") + chosen_model

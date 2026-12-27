@@ -102,6 +102,24 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.123 卡顿后重复发送 / 重复计费 · 今晚两条 502 告警 · 已上线
+
+**玩家反馈**（user 578，角色 6344 Alex，2026-12-27 22:44）：「这个卡了的时候 会自己重复发送我的消息 然后重复计费，没有切屏也没有点击。」
+
+- 查库：22:44:16 用户消息 #24318 → 22:44:34 回复 #24321（3 分；截图里的「本轮花费 ¥0.03 · 余额剩余 ¥0.07」）；22:44:54 又一条同文用户消息 #24322 → 22:45:01 回复 #24323（1 分）。ledger 8683(-3) / 8684(-1)：余额 10→7→6。服务端日志确实收到两次一模一样的 `POST /api/personas/6344/chat`：22:44:16→22:44:34、22:44:54→22:45:01，中间没有 interrupt。app.js 没有「自动重发」的代码；0.12.110 的同文重试去重只在「最后一条是还没人回的同文用户消息」时生效——上一轮已经答完，第二次 POST 就被当成新的消息：插一行 user + 重新调上游 + 重新计费。
+- **修（0.12.123）聊天发送幂等键**：`static/app.js` 每次发送生成 `client_msg_id`（同一次发送失败后重试沿用同一个 key；成功之后清掉，再发同句就是新 key）；`POST /api/personas/<pid>/chat` 读 `client_msg_id`，新表 `chat_send_ids(user_id, persona_id, request_id, message_id, reply_message_id, created_at)` 记下 user 消息与最终 assistant 消息 id。**同一个 id、同一段文字的重复 POST 在余额检查之前就回放第一次的 SSE**（`duplicate: true`，同 message_id / user_message_id）：不插消息、不调上游、不扣费，余额为 0 时也能拿到原回复。同 id 异文 → 400；上次失败没回、同 id 重试 → 复用原 user 行（不新增）。前端 `applyFinalReply` 按 assistant 消息 id 去重，幂等回放不会把回复画成两条。
+- 验证：`_test/test_012123_chat_idempotency.py` **32 项 PASS**（回放不插行不扣费 / 0 余额也能回放 / 新 id 同文仍是新的一轮 / 同 id 异文 400 / 失败后同 id 复用同一条 user / 无 id 老客户端照旧 / 并发同 id 409 …）；`_test/browser/check-012123-chat-idempotency.mjs` **14 项 PASS**（请求体带 `client_msg_id`；把同一 POST 原样重放后消息数、余额不变；刷新后只有一条气泡；成功后再发同句用新 key）；`test_012110_chat_retry.py` / `test_012107_chat_billing.py` / `test_012105_parse_guard.py` / `test_01289_free_parse.py` 仍 PASS。
+
+**今晚（20:30 之后）推送的两条站点 5xx**
+
+- 20:55:25 `POST /api/personas/parse -> 502`：`parse_failures.log` 三条记录（glm-5.3-flashx 20:54:30、gpt-6.2-sol 20:54:54、deepseek-flash 20:55:25）的每次 attempt 都是合法 JSON 但 `name/age/personality…` 全空（全空角色卡，0.12.105 的守门会拒）→ 整条链失败 → 502。是「模型没给出任何角色信息 / 内容限制」，不是服务挂了；免单名额已退回、没扣费。**修：** 整条链所有 attempt 都是全空卡 → 抛 `ParseRefused` → `api_parse` 返回 **422**「这次没整理出来…本次不扣费」；其它上游故障仍 502。`parse_failures.log` 补 `user_id`（thread-local，不改调用签名）。
+- 21:45:50 `POST /api/personas/6919/images -> 502`：ledger 8573 image -43 / 8576 image_refund +43（钱已退）。上游 400 是内容安全拒绝（同 persona 21:41:37 / 21:51:04 两次自动发图的 photo_generation_failures.log 也写着「上游渠道因内容政策拒绝了该图片请求…内容安全规则」）→ 手动插画 502 时原始错误没落盘。**修：** `api_generate_image` 失败现在也写 `data/photo_generation_failures.log`（带 `user_id/persona_id/size/source=manual` 和原始 error）；内容安全拒绝 → **422**「被上游的内容安全规则拒绝了…已退回」不再算 5xx；其它生图失败仍 502。自动发图失败也区分内容安全文案，并在日志补 `user_id/source`。
+- 验证：`_test/test_012123_site_anomaly.py` **21 项 PASS**（全空卡链路 → 422、免单退回来、不扣费；普通上游故障仍 502；生图内容安全拒绝 → 422 + 退款 + 原始错误落盘；非内容安全失败仍 502；自动发图内容安全文案）。
+
+**退款**：user 578（2402953913@qq.com）重复那一轮 ledger 8684 的 -1 分退回；退款前余额 3 → 退款后 4。见 `跨领域-0.12.123-重复发送重复计费与今晚502-2026-12-27.md`。
+
+**已上线**：BUILD `0.12.123-2026-12-27`；index 5 处 `?v=0.12.123`；SW `kliyu-v73-chat-idempotency`；见下面「上线记录」。
+
 ## 0.12.122 更新公告：角色主动发消息 + 通知栏提醒（已上线）
 
 - 0.12.121 正式版已经上线「角色主动发消息」与 Web Push 通知栏提醒（提交 `62b117f`）。本次只把公告区「更新公告」卡片原来那段「上新自动翻译功能」的文案换成这次新功能：
