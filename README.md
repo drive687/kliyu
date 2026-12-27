@@ -112,7 +112,7 @@
 - **渠道健康检查**：核对 `upstream_check.py` 没有 `/v1/chat/completions`、`/v1/images/generations` 调用——只用 `/api/pricing`、`/api/service-status`、三把 key 的 `/v1/models`；没有按响应时间判异常的逻辑。未改。
 - 只改 `app.py`，没动前端（`?v=` 仍 0.12.123 / SW 仍 `kliyu-v73-chat-idempotency`，`frontend_version` 仍 0.12.123，backend-only 不弹更新）。
 - 验证：`_test/test_012124_timeout_retry_log.py` 22 项 PASS（常量/默认值、request id 提取、`upstream_502.log` 字段、真 Handler：传输超时只调 1 次 upstream 且 502；明确 500 报错调 2 次；空回 2 次；正常 1 次）；既有 012123 幂等/站点异常、012110、012107、012105、01289 回归仍 PASS。
-- 上线记录：见下。
+- 上线记录：main / origin/main `67173ba`；**2026-12-28 00:21:33** 正式 `/opt/kliyu` fast-forward 并重启 `kliyu.service`（active），`health_check.py --json` → `[]`；公网 `/api/health` → build `0.12.124-2026-12-28` / frontend_version `0.12.123`；首页 5 处 `?v=0.12.123`、SW 仍 `kliyu-v73-chat-idempotency`（只有后端改，不触发更新弹窗）；线上 app.py sha256 与本地一致。
 
 ## 0.12.123 卡顿后重复发送 / 重复计费 · 今晚两条 502 告警 · 已上线
 
