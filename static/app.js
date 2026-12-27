@@ -2449,18 +2449,19 @@
         refreshChatFromServer(targetPid);
       }
     };
+    var proactivePersona = data.persona;
     var proactiveBtn = $("#proactive-btn");
-    if (proactiveBtn && window.KliyuProactive) {
+    if (proactiveBtn && window.KliyuProactive && proactivePersona) {
       proactiveBtn.addEventListener("click", function () {
-        window.KliyuProactive.openSettingsModal(persona);
+        window.KliyuProactive.openSettingsModal(proactivePersona);
       });
     }
-    if (window.KliyuProactive && persona) {
+    if (window.KliyuProactive && proactivePersona) {
       var userMsgCnt = (messages || []).filter(function (x) { return x && x.role === "user"; }).length;
       if (userMsgCnt >= 3) {
         setTimeout(function () {
-          if (state.chat && Number(state.chat.personaId) === Number(persona.id)) {
-            window.KliyuProactive.maybeShowSoftPrompt(persona, userMsgCnt);
+          if (state.chat && Number(state.chat.personaId) === Number(proactivePersona.id)) {
+            window.KliyuProactive.maybeShowSoftPrompt(proactivePersona, userMsgCnt);
           }
         }, 1200);
       }
