@@ -36,15 +36,24 @@
     return data;
   }
 
+  function detectPlatform() {
+    var ua = navigator.userAgent || "";
+    if (/Android/i.test(ua)) return "android";
+    if (/iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) {
+      return "ios";
+    }
+    return "desktop";
+  }
+
   function detectEnv() {
     var ua = navigator.userAgent || "";
     if (/MicroMessenger|QQ\/|Weibo|ByteLocale|Aweme|XiaoHongShu/i.test(ua)) {
       return "inapp-webview";
     }
-    var isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    var platform = detectPlatform();
     var isStandalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
       window.navigator.standalone === true;
-    if (isIOS && !isStandalone) {
+    if (platform === "ios" && !isStandalone) {
       return "ios-need-install";
     }
     if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
@@ -141,26 +150,65 @@
   }
 
   function envBannerHtml(env, name) {
+    var platform = detectPlatform();
     if (env === "inapp-webview") {
-      return '<div class="proactive-env-banner"><strong>当前在应用内置浏览器中</strong>' +
-        "微信 / 小红书 / 抖音内置页面不支持系统通知栏。请点右上角「···」，选择「在浏览器中打开」后再开启 " + esc(name) + " 的消息提醒。</div>";
+      return '<div class="proactive-env-banner"><strong>当前在应用内置浏览器中，无法直接弹系统通知</strong>' +
+        "请点右上角「···」选择「在浏览器中打开」：" +
+        '<ul class="proactive-steps">' +
+        "<li><b>安卓手机</b>：用 Chrome、Edge 或手机自带浏览器打开，点允许即可。</li>" +
+        "<li><b>iPhone / iPad</b>：用 Safari 打开，添加到主屏幕后再从桌面打开。</li>" +
+        "</ul></div>";
     }
     if (env === "ios-need-install") {
       return '<div class="proactive-env-banner"><strong>iPhone / iPad 开启通知只需两步</strong>' +
         '<ol class="proactive-steps">' +
         "<li>点击 Safari 底部的 <b>分享图标</b>（方框向上箭头）</li>" +
-        "<li>选择「<b>添加到主屏幕</b>」，然后从桌面图标重新打开跨领域，即可开启 " + esc(name) + " 的锁屏推送。</li>" +
+        "<li>选择「<b>添加到主屏幕</b>」，再从桌面图标打开跨领域，即可接收 " + esc(name) + " 的锁屏推送。</li>" +
         "</ol></div>";
     }
     if (env === "denied") {
-      return '<div class="proactive-env-banner"><strong>浏览器已拦截本站通知</strong>' +
-        "之前拒绝过系统通知，网页无法再次自动弹窗。请点击浏览器地址栏左侧的锁形/设置图标，将「通知」改为「允许」后刷新页面。</div>";
+      if (platform === "android") {
+        return '<div class="proactive-env-banner"><strong>浏览器已拦截本站通知（安卓）</strong>' +
+          "请点击浏览器地址栏左侧图标 →「权限 / 网站设置」→「通知」改为<b>允许</b>，并确认手机系统设置里已允许该浏览器发通知，然后刷新页面。</div>";
+      }
+      if (platform === "ios") {
+        return '<div class="proactive-env-banner"><strong>系统已关闭本站通知（iPhone / iPad）</strong>' +
+          "请打开手机「设置 → 通知 → 跨领域」，打开「允许通知」后返回刷新。</div>";
+      }
+      return '<div class="proactive-env-banner"><strong>浏览器已拦截本站通知（电脑）</strong>' +
+        "请点击浏览器地址栏左侧的锁形/设置图标，将「通知」改为<b>允许</b>后刷新页面。</div>";
     }
     if (env === "unsupported") {
-      return '<div class="proactive-env-banner"><strong>当前浏览器不支持系统通知栏</strong>' +
-        "建议使用 Chrome、Edge 或最新版 Safari（iOS 需添加到主屏幕）。</div>";
+      if (platform === "android") {
+        return '<div class="proactive-env-banner"><strong>当前安卓浏览器暂不支持网页通知栏推送</strong>' +
+          "部分精简/厂商自带浏览器会屏蔽网页推送，建议复制本站链接到 <b>Chrome、Edge 或 Firefox</b> 打开，点允许即可直接收到通知栏消息（无需装 App）。</div>";
+      }
+      return '<div class="proactive-env-banner"><strong>当前浏览器不支持网页通知推送</strong>' +
+        "请更换为最新版 <b>Chrome、Edge、Firefox 或 Safari</b> 打开本站。</div>";
+    }
+    if (env === "ready") {
+      if (platform === "android") {
+        return '<div class="proactive-env-banner"><strong>安卓手机直接开启（无需下载 App）</strong>' +
+          "点下方按钮并在弹出框选择「<b>允许</b>」即可；如果收不到锁屏提醒，请在手机「设置 → 通知」确认已允许当前浏览器发通知，也可把本站「添加到主屏幕」更稳。</div>";
+      }
+      if (platform === "desktop") {
+        return '<div class="proactive-env-banner"><strong>电脑浏览器直接开启（Windows / Mac 通用）</strong>' +
+          "点下方按钮并在浏览器弹窗选择「<b>允许</b>」即可收到桌面通知（请确保系统勿扰/专注模式未静音浏览器）。</div>";
+      }
     }
     return "";
+  }
+
+  function allDeviceGuideHtml() {
+    return '<details class="proactive-guide">' +
+      "<summary>不同设备怎么开启通知栏？（安卓 / 电脑 / iPhone）</summary>" +
+      '<div class="proactive-guide-body">' +
+        "<p><b>安卓手机（华为 / 小米 / OPPO / vivo / 三星等）</b>：无需装 App。用 <b>Chrome、Edge 或支持推送的系统浏览器</b>打开本站，点上方开启并选择「允许」即可；建议在手机「设置 → 通知」打开该浏览器的锁屏与横幅通知。</p>" +
+        "<p><b>Windows / Mac 电脑</b>：用 Chrome、Edge、Firefox 或 Safari 打开本站，点开启并允许通知即可在电脑右上/右下角收到提醒。</p>" +
+        "<p><b>iPhone / iPad（iOS 16.4+）</b>：用 Safari 打开 → 点底部分享 →「添加到主屏幕」→ 从桌面图标进入后再点开启。</p>" +
+        "<p><b>微信 / QQ / 小红书内打开</b>：内置网页不支持推送，需先点右上角「···」→「在浏览器中打开」。</p>" +
+      "</div>" +
+    "</details>";
   }
 
   function isDismissedRecently(pid) {
@@ -223,7 +271,8 @@
           ? '<button type="button" class="btn btn-ink" id="proactive-accept">' + esc(sp.accept_label || "好，开着吧") + "</button>"
           : '<button type="button" class="btn btn-ink" data-proactive-close>我知道了</button>') +
       "</div>" +
-      '<p class="proactive-footer-note">随时可在聊天顶栏「主动消息」里关闭、调低频率或开启「锁屏隐藏正文」。</p>';
+      '<p class="proactive-footer-note">随时可在聊天顶栏「主动消息」里关闭、调低频率或开启「锁屏隐藏正文」。</p>' +
+      allDeviceGuideHtml();
 
     var box = renderBackdrop(html);
     var declineBtn = box.querySelector("#proactive-decline");
@@ -352,7 +401,8 @@
           '<button type="button" class="btn btn-ghost" id="proactive-test-btn">让 ' + esc(persona.name) + ' 现在发一条试试</button>' +
         "</div>" +
       "</div>" +
-      '<p class="proactive-footer-note">所有主动消息均同步写入聊天记录，点开通知即可自然接话。AI 角色生成内容仅供成年人娱乐陪伴。</p>';
+      '<p class="proactive-footer-note">所有主动消息均同步写入聊天记录，点开通知即可自然接话。AI 角色生成内容仅供成年人娱乐陪伴。</p>' +
+      allDeviceGuideHtml();
 
     var box = renderBackdrop(html);
 

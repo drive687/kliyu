@@ -264,3 +264,27 @@
   margin: 12px 0 0;
   line-height: 1.5;
 }
+
+.proactive-guide {
+  margin-top: 12px;
+  border-top: 1px solid rgba(24, 26, 23, 0.08);
+  padding-top: 10px;
+  font-size: 12.5px;
+  color: #4f554d;
+}
+
+.proactive-guide summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: #2b302a;
+  user-select: none;
+}
+
+.proactive-guide-body {
+  margin-top: 8px;
+  line-height: 1.6;
+}
+
+.proactive-guide-body p {
+  margin: 6px 0;
+}
