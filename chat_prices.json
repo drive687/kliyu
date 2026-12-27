@@ -1,5 +1,5 @@
 {
-  "source": "2026-12-28 0.12.131 (staging): 上游大客户组 partner 价；按用户确认的口径重定：老非破甲 16 个 + 新3个（非破甲）按大客户成本 ×2.4；破甲组 4 个别 ×2.5；向上取整到分。 例：claude-sonnet-5-5 100/497、grok-4.7 184/550、grok-4.6 314/943、qwen3.8-flash 95/124、glm-5.3-abliterated 2576/8740（+4.5%，用户确认接受涨）、glm-5.3-flash-uncensored 474/1578、deepseek-v4.1-flash-abliterated 529/1801。 gemini-4-argon 按次 36/55 不动（成本没变）；qwen3.7-plus(不鸣) 445/1769 不动。",
+  "source": "2026-12-28 0.12.131 (staging): 上游大客户组 partner 价。定价按用户确认：老非破甲16个 大客户成本×2.4（毛利率58.3%）；破甲组4个×2.5（60%）；**新模型3个按60%档×2.5**：grok-4.7 191/573、grok-4.6 327/983、qwen3.8-flash 99/129（用户纠正：新模型不跟老模型×2.4，按之前说的60%）；向上取整到分。例：claude-sonnet-5-5 100/497、glm-5.3-abliterated 2576/8740（+4.5%，用户确认涨）、glm-5.3-flash-uncensored 474/1578、deepseek-v4.1-flash-abliterated 529/1801。 gemini-4-argon 按次 36/55 不动；qwen3.7-plus(不鸣) 445/1769 不动。",
   "unit": "cents per 1,000,000 tokens for token models; cents per call for mode=per_call models",
   "chat": {
     "claude-sonnet-5-5": {
@@ -93,16 +93,16 @@
       "out": 2572
     },
     "grok-4.7": {
-      "in": 184,
-      "out": 550
+      "in": 191,
+      "out": 573
     },
     "grok-4.6": {
-      "in": 314,
-      "out": 943
+      "in": 327,
+      "out": 983
     },
     "qwen3.8-flash": {
-      "in": 95,
-      "out": 124
+      "in": 99,
+      "out": 129
     }
   }
 }
