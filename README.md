@@ -132,6 +132,59 @@
   - **轻点带回主聊天**：点击横幅调用 `POST /api/personas/<pid>/phone/reactions/<rid>/handoff`（幂等防重插），将吐槽写入主线 `messages` 并附带 `来自 <角色> 的手机 · <查看内容>` 胶囊，自动跳回 `#/chat/<pid>` 聚焦输入框，仅在接下来一轮对话中携带单句瞬态语境锚点，平时普通聊天零额外 token 负担。
 - **数据一致性**：主线消息编辑、重生成、截断、多选删除或删除角色时，同事务内通过 `phone_item_sources` 级联清理引用该消息的手机条目、标记 `needs_refresh=1`，并对任何在途预扣 100% 退款。
 - **版本**：BUILD `0.12.115-2026-12-27`；`?v=0.12.115`；SW `kliyu-v65-character-phone`（**仅 staging 测试环境，未合 main / 未上正式**）。
+## 0.12.125 三个收费入口接幂等 + 旧页面兜底（**待审，未上线**）
+
+**状态：只改了本地工作区（未 commit / 未 push / 未部署，正式站仍 0.12.124）。**
+
+- 用户同意「只本地改，先给你看，不部署」后补的：
+  - **重新生成** `/chat` + `regenerate_message_id`：成功后原来那条 assistant 已被删，重放靠新表 `idempotent_requests(user_id, scope, request_id, result_json, created_at)` 里 scope=`regen` 的记录（`{regenerate_message_id, message_id}`）找新的回复，走 `_send_chat_replay`；同一个 request_id 换目标 → 400；新 request_id 正常重新生成。
+  - **手动插画** `/personas/<pid>/images`：scope=`image`，存 `{prompt, size, response:{message_id, image_id, cost, ...}}`；同 id 同 prompt/size → 直接回放原 JSON（余额字段用当前余额）；同 id 换 prompt → 400；零余额也能回放；新 id 同 prompt 仍是正常新一张。
+  - **整理人设** `/personas/parse`：scope=`parse`，存 `{text_sha, response}`（整包响应）；同 id 同原文 → 回放原响应（不再走免单/预扣/扣费）；同 id 换原文 → 400；失败（422/502）不写记录，同 id 重试可正常再来。
+  - 三个入口都认 `request_id`（`request_id_from_body` 也认 `client_msg_id`，`normalize_client_msg_id` 同一格式）。
+- **前端**：`regenerateMessage`、`openImageDialog` 的确认生成、`renderNew` 的解析按钮，各带一个 `newClientMessageId()` 生成的 `request_id`；失败后以**同一个 key** 重试（同一段文字/同一个 prompt/同一个目标），成功后清掉（再发同句是新 id）。`static/app.js` 改了，所以版本一起升：`BUILD=0.12.125-2026-12-28`、index 5 处 `?v=0.12.125`、SW `kliyu-v74-idempotent-all`。
+- **旧页面兜底**（没有 `client_msg_id` 的老前端）：`api_chat` 里如果最后一条是 assistant、它前面那条 user 文字/图片与新请求完全一样、且距离这条 assistant 的时间 ≤**45 秒**、文字长度 ≥**6** → 返回 **409 `duplicate_suspect`**（「这句话刚才已经发过、也有回复了…这次没有再扣费…过 45 秒后再试」），不插消息不调上游不扣费。短句（如「继续」）不拦（避免误伤正常连发）；新页面带 key 永远走精确幂等；超过 45 秒照样可发。
+- 测试：`_test/test_012125_idempotent_all.py` **26 项 PASS**（regen/image/parse 回放不插、不扣、不调上游；同 id 换内容 400；新 id 同内容正常；零余额回放；旧页面 409 且不扣；短句不拦；过窗可发）；`_test/browser/check-012125-idempotent-requests.mjs` **7 项 PASS**（真 Chrome：regenerate / 手动插画 / parse 的请求体都带 request_id）。既有 012123 幂等/站点异常、012107、012105、01289、012124、012123 浏览器回归 PASS；`test_012110_chat_retry.py` 的「答完后同句再发是新消息」改成发新 `client_msg_id`（旧页面那条已改为期望 409 兜底）。
+- 只改 `app.py / static/app.js / static/index.html / static/sw.js / README.md`；没动数据库、没重启、没 push、没上线。
+
+## 0.12.124 超时 / 传输失败不重试 / 每次 502 留账（已上线）
+
+**用户要求（2026-12-28 00:10）**：流式请求超时至少 300 秒、生图 600 秒，别用默认短超时；渠道健康检查别用真实生成测，用模型列表接口；客户端断开别重试同一请求（会重复扣费），失败重试只对明确报错的；慢模型排队几十秒正常，面板别按响应时间标异常；记录每次 502 的时间、模型、请求 ID，再来对日志。
+
+- **超时**：新增 `CHAT_STREAM_TIMEOUT=300`（api_chat 的 SSE 显式传它）、`IMAGE_GENERATE_TIMEOUT=600`（generate_image 的 requests 读超时 `(10,600)`、urllib、图片 URL 下载都 600；原来 300/180）、`UPSTREAM_TEXT_TIMEOUT=300`（`upstream_open` 默认 240→300、`upstream_text` 默认 120→300，识图/兜底等没传 timeout 的地方不再踩短默认）；`MEMORY_TIMEOUT` 240→300。主动消息那两处 14/18 秒是快捷「现在发一条试试」，保留。
+- **重试**：新 `UpstreamTransportError(UpstreamError)` 区分「传输失败（超时/连接断开/读中断，结果未知）」与「明确报错（HTTP 4xx/5xx、空回复）」。`looks_like_transport_failure()` 认 Timeout/Connection/ChunkedEncoding/SSL 类与常见文案。api_chat 的 `model_chain` 遇到传输失败 → `transport_abort=True` 立刻 `break`，**不重试同一模型也不换下一模型**；明确的 HTTP 报错 / 空回复照旧重试。整理/创意链、聊天兜底生图、主动消息的循环遇传输失败也 `break`。
+- **502 留账**：新 `log_upstream_502(stage, models, error_text, extra)` 写 `data/upstream_502.log`（JSON 一行一条）+ 打 journal：`at/time/stage/models/request_id/error/user_id/persona_id/requested/transport_abort/size`。`request_id_from_text()` 从上游报错文本抠 `request id: …`；传输超时没有 request id 就留空并带 `transport_abort: true`。挂到 chat 502、parse 502、插画 502、识图 502、记忆导入 502（422 内容安全拒绝不进这个日志，仍走 parse_failures.log / photo_generation_failures.log）。
+- **渠道健康检查**：核对 `upstream_check.py` 没有 `/v1/chat/completions`、`/v1/images/generations` 调用——只用 `/api/pricing`、`/api/service-status`、三把 key 的 `/v1/models`；没有按响应时间判异常的逻辑。未改。
+- 只改 `app.py`，没动前端（`?v=` 仍 0.12.123 / SW 仍 `kliyu-v73-chat-idempotency`，`frontend_version` 仍 0.12.123，backend-only 不弹更新）。
+- 验证：`_test/test_012124_timeout_retry_log.py` 22 项 PASS（常量/默认值、request id 提取、`upstream_502.log` 字段、真 Handler：传输超时只调 1 次 upstream 且 502；明确 500 报错调 2 次；空回 2 次；正常 1 次）；既有 012123 幂等/站点异常、012110、012107、012105、01289 回归仍 PASS。
+- 上线记录：main / origin/main `67173ba`；**2026-12-28 00:21:33** 正式 `/opt/kliyu` fast-forward 并重启 `kliyu.service`（active），`health_check.py --json` → `[]`；公网 `/api/health` → build `0.12.124-2026-12-28` / frontend_version `0.12.123`；首页 5 处 `?v=0.12.123`、SW 仍 `kliyu-v73-chat-idempotency`（只有后端改，不触发更新弹窗）；线上 app.py sha256 与本地一致。
+
+## 0.12.123 卡顿后重复发送 / 重复计费 · 今晚两条 502 告警 · 已上线
+
+**玩家反馈**（user 578，角色 6344 Alex，2026-12-27 22:44）：「这个卡了的时候 会自己重复发送我的消息 然后重复计费，没有切屏也没有点击。」
+
+- 查库：22:44:16 用户消息 #24318 → 22:44:34 回复 #24321（3 分；截图里的「本轮花费 ¥0.03 · 余额剩余 ¥0.07」）；22:44:54 又一条同文用户消息 #24322 → 22:45:01 回复 #24323（1 分）。ledger 8683(-3) / 8684(-1)：余额 10→7→6。服务端日志确实收到两次一模一样的 `POST /api/personas/6344/chat`：22:44:16→22:44:34、22:44:54→22:45:01，中间没有 interrupt。app.js 没有「自动重发」的代码；0.12.110 的同文重试去重只在「最后一条是还没人回的同文用户消息」时生效——上一轮已经答完，第二次 POST 就被当成新的消息：插一行 user + 重新调上游 + 重新计费。
+- **修（0.12.123）聊天发送幂等键**：`static/app.js` 每次发送生成 `client_msg_id`（同一次发送失败后重试沿用同一个 key；成功之后清掉，再发同句就是新 key）；`POST /api/personas/<pid>/chat` 读 `client_msg_id`，新表 `chat_send_ids(user_id, persona_id, request_id, message_id, reply_message_id, created_at)` 记下 user 消息与最终 assistant 消息 id。**同一个 id、同一段文字的重复 POST 在余额检查之前就回放第一次的 SSE**（`duplicate: true`，同 message_id / user_message_id）：不插消息、不调上游、不扣费，余额为 0 时也能拿到原回复。同 id 异文 → 400；上次失败没回、同 id 重试 → 复用原 user 行（不新增）。前端 `applyFinalReply` 按 assistant 消息 id 去重，幂等回放不会把回复画成两条。
+- 验证：`_test/test_012123_chat_idempotency.py` **32 项 PASS**（回放不插行不扣费 / 0 余额也能回放 / 新 id 同文仍是新的一轮 / 同 id 异文 400 / 失败后同 id 复用同一条 user / 无 id 老客户端照旧 / 并发同 id 409 …）；`_test/browser/check-012123-chat-idempotency.mjs` **14 项 PASS**（请求体带 `client_msg_id`；把同一 POST 原样重放后消息数、余额不变；刷新后只有一条气泡；成功后再发同句用新 key）；`test_012110_chat_retry.py` / `test_012107_chat_billing.py` / `test_012105_parse_guard.py` / `test_01289_free_parse.py` 仍 PASS。
+
+**今晚（20:30 之后）推送的两条站点 5xx**
+
+- 20:55:25 `POST /api/personas/parse -> 502`：`parse_failures.log` 三条记录（glm-5.3-flashx 20:54:30、gpt-6.2-sol 20:54:54、deepseek-flash 20:55:25）的每次 attempt 都是合法 JSON 但 `name/age/personality…` 全空（全空角色卡，0.12.105 的守门会拒）→ 整条链失败 → 502。是「模型没给出任何角色信息 / 内容限制」，不是服务挂了；免单名额已退回、没扣费。**修：** 整条链所有 attempt 都是全空卡 → 抛 `ParseRefused` → `api_parse` 返回 **422**「这次没整理出来…本次不扣费」；其它上游故障仍 502。`parse_failures.log` 补 `user_id`（thread-local，不改调用签名）。
+- 21:45:50 `POST /api/personas/6919/images -> 502`：ledger 8573 image -43 / 8576 image_refund +43（钱已退）。上游 400 是内容安全拒绝（同 persona 21:41:37 / 21:51:04 两次自动发图的 photo_generation_failures.log 也写着「上游渠道因内容政策拒绝了该图片请求…内容安全规则」）→ 手动插画 502 时原始错误没落盘。**修：** `api_generate_image` 失败现在也写 `data/photo_generation_failures.log`（带 `user_id/persona_id/size/source=manual` 和原始 error）；内容安全拒绝 → **422**「被上游的内容安全规则拒绝了…已退回」不再算 5xx；其它生图失败仍 502。自动发图失败也区分内容安全文案，并在日志补 `user_id/source`。
+- 验证：`_test/test_012123_site_anomaly.py` **21 项 PASS**（全空卡链路 → 422、免单退回来、不扣费；普通上游故障仍 502；生图内容安全拒绝 → 422 + 退款 + 原始错误落盘；非内容安全失败仍 502；自动发图内容安全文案）。
+
+**退款**：user 578（2402953913@qq.com）重复那一轮 ledger 8684 的 -1 分原路退回（`refund`，ledger 8815，`ref=refund-578-duplicate-chat-20261227`，`+1` 分，余额 254 → 255）。此间站长 23:27:59 已手动加过 100 分补偿（ledger 8763）、用户 23:30:44 又充值 200 分并继续聊了几轮，所以退款时余额不是截图里的 7 分。退款前备份 `/opt/kliyu/data/kuayulingyu.db.pre-0.12.123-refund-578-20261227.db`；没动任何消息。见 `跨领域-0.12.123-重复发送重复计费与今晚502-2026-12-27.md`。
+
+**上线记录**：main / origin/main `e912e9f`（0.12.123 主体）+ `af45535`（幂等表 upsert 收尾），之后只有 README 小提交；2026-12-27 23:43:28 正式 `/opt/kliyu` fast-forward 到 `e912e9f` 并重启 `kliyu.service`，23:46:38 再拉 `af45535` 重启（active）；`health_check.py --json` → `[]`；公网 `/api/health` → build `0.12.123-2026-12-27` / frontend_version `0.12.123`；首页 5 处 `?v=0.12.123`、`app.js` 含 `client_msg_id`、`sw.js` = `kliyu-v73-chat-idempotency`；prod 库已建 `chat_send_ids`（上线后新发送已写入，如 user 882 的 `reply_message_id` 已回填）。
+
+## 0.12.122 更新公告：角色主动发消息 + 通知栏提醒（已上线）
+
+- 0.12.121 正式版已经上线「角色主动发消息」与 Web Push 通知栏提醒（提交 `62b117f`）。本次只把公告区「更新公告」卡片原来那段「上新自动翻译功能」的文案换成这次新功能：
+  **上新「角色主动发消息」与通知栏提醒！聊天页右上角点「主动消息」，开启通知栏提醒后，TA 会在你离开时主动来找你。可按角色开关、选「克制 / 自然 / 粘人」频率、设免打扰时段、锁屏隐藏正文，还能让 TA 现在发一条试试。连续 2 条未回会自动暂停。安卓 / 电脑浏览器直接开启，iPhone 用 Safari 添加到主屏幕后再开启。**
+- 公告 ID 从 `2026-12-26-auto-translate` 改为 `2026-12-27-proactive-push`；只读过旧更新公告或旧活动公告的用户，仍会看到新更新公告的红点。「已阅，取消提醒」只清这一张，展开侧栏「公告」仍一键全读。活动公告 `2026-12-25-free-parse`、欢迎公告、顶部成年声明都没动。
+- 为了让已装 PWA / 缓存旧静态资源的用户也拿到新公告：`BUILD = 0.12.122-2026-12-27`，index 里 5 处 `?v=0.12.122`（styles.css / square-v3.css / proactive.css / app.js / proactive.js），SW `kliyu-v72-proactive-notice`。前端比 `frontend_version` 会弹「页面需要刷新一下」；**功能代码没改**（proactive_engine.py / proactive.js / proactive.css 原样）。
+- 验证：`_test/browser/check-012122-proactive-notice.mjs` 25 项 PASS（三张公告卡、新文案、新 ID、旧读者重新未读、单卡已阅、刷新持久、侧栏展开全读、390 不横向溢出、0 console/page error）；`_test/browser/check-012122-proactive-notice-prod.mjs` 14 项 PASS（正式站 1440 / 390）。日志：`_test/012122-notice.log`、`_test/012122-notice-prod.log`；截图：`_test/screens/012122-login-proactive-notice-1440.png` / `-390.png`、`012122-prod-login-proactive-notice-1440.png` / `-390.png`。
+- 已上线：main / origin/main `923f9c4`；正式 `/opt/kliyu` 已从 `62b117f` fast-forward 到 `923f9c4` 并重启 `kliyu.service`（active），`health_check.py --json` → `[]`；公网 `/api/health` → build `0.12.122-2026-12-27`、frontend_version `0.12.122`；线上首页 5 处 `?v=0.12.122`、`app.js` 含新公告与新 ID、`sw.js` 为 `kliyu-v72-proactive-notice`。
+- 分支说明：`dev`（`29cb1e9`）另有未上线的「角色手机」等提交，本次没有动它；正式这次从 main 单独发公告版本。
 
 ## 0.12.112 充值不再加尾数 · 订单号一键复制 · 付款备注写订单号 · 已上线
 

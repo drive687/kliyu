@@ -16,7 +16,7 @@
   var TOP_NOTICE_ID = "2026-12-25-adult-only";
   var ANNOUNCEMENT_SEEN_KEY = "ky_announcement_seen_v1";
   var ACTIVITY_NOTICE_ID = "2026-12-25-free-parse";
-  var UPDATE_NOTICE_ID = "2026-12-26-auto-translate";
+  var UPDATE_NOTICE_ID = "2026-12-27-proactive-push";
   var ANNOUNCEMENT_IDS = [ACTIVITY_NOTICE_ID, UPDATE_NOTICE_ID];
 
   var state = {
@@ -527,8 +527,10 @@
     "</section>" +
     '<section class="site-notice update-notice" role="note" aria-label="更新公告">' +
       '<span class="notice-tag">更新公告' + (updateUnread ? announcementDotHTML(UPDATE_NOTICE_ID) : "") + "</span>" +
-      "<p>上新自动翻译功能！角色回复里，非中文句子后会直接附上「（中文译文）」，原文不变；" +
-        "聊天页右上角可一键「取消语言转换」。" +
+      "<p>上新「角色主动发消息」与通知栏提醒！聊天页右上角点「主动消息」，开启通知栏提醒后，" +
+        "TA 会在你离开时主动来找你。可按角色开关、选「克制 / 自然 / 粘人」频率、设免打扰时段、" +
+        "锁屏隐藏正文，还能让 TA 现在发一条试试。连续 2 条未回会自动暂停。" +
+        "安卓 / 电脑浏览器直接开启，iPhone 用 Safari 添加到主屏幕后再开启。" +
         (updateUnread
           ? ' <button type="button" class="notice-read-btn" data-announcement-read="' + UPDATE_NOTICE_ID + '">已阅，取消提醒</button>'
           : "") +
@@ -1201,13 +1203,17 @@
       var text = ta.value.trim();
       if (text.length < 10) { showToast("再多写几句，AI 才整理得出来。"); return; }
       if (text.length > MAX_SOURCE_CHARS) { showToast("太长了（最多 2097152 字）。"); return; }
+      if (!state.newParseIdem || state.newParseIdem.key !== text) {
+        state.newParseIdem = { key: text, id: newClientMessageId() };
+      }
       parseBtn.disabled = true;
       parseBtn.textContent = "正在整理…";
       api("/api/personas/parse", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: text })
+        body: JSON.stringify({ text: text, request_id: state.newParseIdem.id })
       }).then(function (data) {
+        state.newParseIdem = null;
         state.newSource = ta.value;
         state.newDraft = data.card;
         if (typeof data.balance_cents === "number" && state.user) {
@@ -1528,6 +1534,7 @@
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="proactive">主动消息与通知</button>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-contact-open>售后 QQ 群 467086608</button>' +
         '<a class="chat-menu-item" role="menuitem" href="#/feedback">意见收集箱</a>' +
+        '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="proactive">主动消息与通知</button>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="model">切换聊天模型</button>' +
         '<a class="chat-menu-item" role="menuitem" href="#/appearance/' + persona.id + '">更改外观</a>' +
         '<a class="chat-menu-item" role="menuitem" href="#/memory/' + persona.id + '">导入旧对话</a>' +
@@ -1950,16 +1957,21 @@
     $("#image-close").addEventListener("click", function () { dialog.close(); });
     $("#image-cancel").addEventListener("click", function () { dialog.close(); });
     dialog.onclick = function (ev) { if (ev.target === dialog) dialog.close(); };
+    var imageIdem = null;
     go.addEventListener("click", function () {
       var prompt = $("#image-prompt").value.trim();
       if (prompt.length < 2) { showToast("先写一下要画什么。"); return; }
+      var imageKey = prompt + "\u0000" + chosen;
+      if (!imageIdem || imageIdem.key !== imageKey) {
+        imageIdem = { key: imageKey, id: newClientMessageId() };
+      }
       go.disabled = true;
       sizeButtons.forEach(function (b) { b.disabled = true; });
       stateText.textContent = "正在画图，可能要等 20–60 秒……";
       api("/api/personas/" + chat.personaId + "/images", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: prompt, size: chosen })
+        body: JSON.stringify({ prompt: prompt, size: chosen, request_id: imageIdem.id })
       }).then(function (d) {
         if (state.user && typeof d.balance_cents === "number") state.user.balance_cents = d.balance_cents;
         dialog.close();
@@ -3418,7 +3430,13 @@
     setChatTyping(true);
     scrollBottom(scroller);
     var assistantContent = "";
-    postChatStream(chat.personaId, { regenerate_message_id: m.id, max_tokens: hasDiagramBlock(m.content || "") ? 2048 : 900 }, null).then(function (result) {
+    var regenReqKey = "regen:" + m.id;
+    if (!chat.regenIdem || chat.regenIdem.key !== regenReqKey) {
+      chat.regenIdem = { key: regenReqKey, id: newClientMessageId() };
+    }
+    var regenRequestId = chat.regenIdem.id;
+    postChatStream(chat.personaId, { regenerate_message_id: m.id, max_tokens: hasDiagramBlock(m.content || "") ? 2048 : 900, request_id: regenRequestId }, null).then(function (result) {
+      if (chat.regenIdem && chat.regenIdem.id === regenRequestId) chat.regenIdem = null;
       var doneEvent = result.doneEvent || {};
       assistantContent = result.content;
       if (typeof doneEvent.content === "string") assistantContent = doneEvent.content;
@@ -3838,6 +3856,21 @@
     }
   }
 
+  function newClientMessageId() {
+    // 0.12.123：每条「玩家发出的这条消息」一个稳定的幂等键。同一个键的重复
+    // POST（浏览器重放 / 断线重试）由服务端回放第一次的结果，不再插消息、不再扣费。
+    var rnd = "";
+    try {
+      if (window.crypto && window.crypto.getRandomValues) {
+        var a = new Uint8Array(8);
+        window.crypto.getRandomValues(a);
+        for (var i = 0; i < a.length; i++) rnd += ("0" + a[i].toString(16)).slice(-2);
+      }
+    } catch (e) { rnd = ""; }
+    if (!rnd) rnd = Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
+    return "cm-" + Date.now().toString(36) + "-" + rnd;
+  }
+
   function sendChat(queuedText, imageId, attachment) {
     var chat = state.chat;
     if (!chat) return;
@@ -3872,6 +3905,14 @@
       showToast("已排好，TA 回完这条就接着发。", 2600);
       return;
     }
+
+    // 同一次发送（含失败后把原文放回输入框、再点一次重试）沿用同一个幂等键；
+    // 换了文字 / 成功之后再发同句，就是新的 key，正常算新消息。
+    var sendKey = text + "\u0000" + imgId;
+    if (!chat.sendIdem || chat.sendIdem.key !== sendKey) {
+      chat.sendIdem = { key: sendKey, id: newClientMessageId() };
+    }
+    var clientMsgId = chat.sendIdem.id;
 
     invalidateChatCache(chat.personaId);
     state.chatSending[String(chat.personaId)] = chat;
@@ -3984,6 +4025,7 @@
 
     var sendPayload = { message: text, max_tokens: chatTokenBudget(text) };
     if (imgId) sendPayload.image_id = imgId;
+    sendPayload.client_msg_id = clientMsgId;
     fetch("/api/personas/" + chat.personaId + "/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -4045,17 +4087,22 @@
                     edited_at: 0
                   });
                 }
-                chat.messages.push({
-                  id: doneEvent && doneEvent.message_id ? doneEvent.message_id : undefined,
-                  role: "assistant",
-                  content: assistantContent,
-                  translated_content: assistantDisplayFinal !== assistantContent ? assistantDisplayFinal : "",
-                  cost_cents: doneEvent && typeof doneEvent.cost === "number" ? doneEvent.cost : 0,
-                  balance_after_cents: doneEvent && typeof doneEvent.balance_cents === "number" ? doneEvent.balance_cents : null,
-                  phone_card: !!(doneEvent && doneEvent.phone_card),
-                  edited_at: 0,
-                  image_id: doneEvent && doneEvent.image_id ? doneEvent.image_id : 0
-                });
+                // 幂等回放（同一个 client_msg_id 的重复响应）可能把已经画过的
+                // assistant 再带一次；按消息 id 去重，不要把回复画成两条。
+                if (!doneEvent || !doneEvent.message_id ||
+                    !findChatMessage(doneEvent.message_id)) {
+                  chat.messages.push({
+                    id: doneEvent && doneEvent.message_id ? doneEvent.message_id : undefined,
+                    role: "assistant",
+                    content: assistantContent,
+                    translated_content: assistantDisplayFinal !== assistantContent ? assistantDisplayFinal : "",
+                    cost_cents: doneEvent && typeof doneEvent.cost === "number" ? doneEvent.cost : 0,
+                    balance_after_cents: doneEvent && typeof doneEvent.balance_cents === "number" ? doneEvent.balance_cents : null,
+                    phone_card: !!(doneEvent && doneEvent.phone_card),
+                    edited_at: 0,
+                    image_id: doneEvent && doneEvent.image_id ? doneEvent.image_id : 0
+                  });
+                }
               }
               if (doneEvent && typeof doneEvent.balance_cents === "number" && state.user) {
                 state.user.balance_cents = doneEvent.balance_cents;
@@ -4159,6 +4206,7 @@
       }
     }).then(function () {
       chat.streaming = false;
+      if (!failed) chat.sendIdem = null;
       var key = String(chat.personaId);
       if (state.chatSending[key] === chat) delete state.chatSending[key];
       // 会话数据在服务端变过了：旧内存缓存和之前发出的详情读取都不可信。

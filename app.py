@@ -56,6 +56,7 @@ import phone_engine  # noqa: E402
 import proactive_engine  # noqa: E402
 import world_engine  # noqa: E402
 STATIC_DIR = HERE / "static"
+import proactive_engine  # noqa: E402
 DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
@@ -357,13 +358,20 @@ MAX_DOCX_REQUEST_BYTES = 16_000_000
 MAX_SOURCE_REQUEST_BYTES = 8_000_000
 PARSE_MAX_TOKENS = 2600
 PARSE_TIMEOUT = 300
+# 0.12.124（待审，未上线）：慢模型排队几十秒是正常的，别用默认短超时。
+# - 聊天 SSE：至少 300 秒（等首包 + 两片之间的读超时）
+# - 生图：600 秒（排队 + 生成）
+# - 普通上游文本调用（整理/创意/识图/兜底）默认也给 300 秒，不要 120 秒的默认值
+CHAT_STREAM_TIMEOUT = 300
+IMAGE_GENERATE_TIMEOUT = 600
+UPSTREAM_TEXT_TIMEOUT = 300
 # 0.12.69：记忆整理不能再用会「长考」的 DeepSeek Flash。导入稍长（或稍复杂）
 # 的旧对话时，reasoning_tokens 会把 max_tokens 全部吃掉，正文被截断成空串，
 # 导入就报「记忆整理失败」。GLM 5.3 FlashX 同价位（¥0.17 / ¥0.63 每百万 token），
 # 实测 10 万字导入也能在 30 秒内稳定返回完整 JSON。
 MEMORY_MODEL = os.environ.get("KY_MEMORY_MODEL") or "glm-5.3-flashx"
 MEMORY_MAX_TOKENS = 2400
-MEMORY_TIMEOUT = 240
+MEMORY_TIMEOUT = 300
 MEMORY_UPDATE_EVERY = 8
 IMAGE_MODEL = "gpt-image-2.5"
 IMAGE_PRICES_CENTS = {"1K": 43}
@@ -1063,6 +1071,23 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS chat_send_ids (
+    user_id INTEGER NOT NULL,
+    persona_id INTEGER NOT NULL,
+    request_id TEXT NOT NULL,
+    message_id INTEGER NOT NULL,
+    reply_message_id INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, persona_id, request_id)
+);
+CREATE TABLE IF NOT EXISTS idempotent_requests (
+    user_id INTEGER NOT NULL,
+    scope TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    result_json TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, scope, request_id)
+);
 """
 
 
@@ -1205,6 +1230,11 @@ def init_db() -> None:
             conn.execute("ALTER TABLE messages ADD COLUMN translated_content TEXT NOT NULL DEFAULT ''")
         if "meta_json" not in mcols:
             conn.execute("ALTER TABLE messages ADD COLUMN meta_json TEXT NOT NULL DEFAULT ''")
+        csicols = {r[1] for r in conn.execute("PRAGMA table_info(chat_send_ids)").fetchall()}
+        if csicols and "reply_message_id" not in csicols:
+            conn.execute(
+                "ALTER TABLE chat_send_ids ADD COLUMN reply_message_id INTEGER NOT NULL DEFAULT 0"
+            )
         fcols = {r[1] for r in conn.execute("PRAGMA table_info(feedback)").fetchall()}
         if "reply" not in fcols:
             conn.execute("ALTER TABLE feedback ADD COLUMN reply TEXT NOT NULL DEFAULT ''")
@@ -1218,6 +1248,7 @@ def init_db() -> None:
         seed_admin(conn)
         conn.execute("PRAGMA journal_mode = WAL")
     _ensure_phone_reaper_thread()
+    _ensure_proactive_scheduler_thread()
     _ensure_proactive_scheduler_thread()
 
 
@@ -2523,6 +2554,81 @@ class UpstreamError(RuntimeError):
     pass
 
 
+class UpstreamTransportError(UpstreamError):
+    """连接超时 / 断开 / 读取中断：上游是否已经处理过不确定。
+
+    这种失败**不能**把同一个请求再发一次——上游可能已经计费，重试就是
+    重复扣费。只有明确的 HTTP 报错 / 空回复才允许重试。
+    """
+
+
+class ParseRefused(UpstreamError):
+    """整理人设时，模型全都返回了「全空角色卡」。
+
+    这不是服务故障，通常是原文触发了模型的内容限制、或者模型没给出任何
+    可用信息。已经重试过整条模型链，最终按 422（不是 5xx）告诉玩家。
+    """
+
+
+def looks_like_transport_failure(err: Any) -> bool:
+    """判断一个已经抛出来的异常是否属于「结果未知」的传输失败。"""
+    if isinstance(err, UpstreamTransportError):
+        return True
+    name = type(err).__name__.lower()
+    if any(k in name for k in ("timeout", "connection", "chunkedencoding", "ssl")):
+        return True
+    s = str(err).lower()
+    return any(k in s for k in (
+        "timed out", "timeout", "connection reset", "connection aborted",
+        "connection refused", "remote end closed", "broken pipe",
+        "connection closed", "connectionerror", "read error",
+    ))
+
+
+_REQUEST_ID_RE = re.compile(r"request[-_ ]?id\s*[:：]?\s*([A-Za-z0-9_.:-]{6,})", re.I)
+
+
+def request_id_from_text(text: Any) -> str:
+    """从上游报错文本里抠 request id（领域上游的报错基本都带）。"""
+    m = _REQUEST_ID_RE.search(str(text or ""))
+    return m.group(1) if m else ""
+
+
+def log_upstream_502(stage: str, models: Any, error_text: Any,
+                     extra: Optional[Dict[str, Any]] = None) -> None:
+    """每次 502 都留一条可对账的记录：时间、模型、request id、完整报错。
+
+    写 data/upstream_502.log（JSON 一行一条），同时打到 journal，方便拿时间、
+    模型、请求 ID 去和上游的日志对。
+    """
+    try:
+        model_list = [str(x) for x in (models or []) if str(x)]
+    except TypeError:
+        model_list = [str(models)]
+    err = str(error_text or "")
+    rec: Dict[str, Any] = {
+        "at": now_ts(),
+        "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "stage": stage,
+        "models": model_list,
+        "request_id": request_id_from_text(err),
+        "error": err[:800],
+    }
+    if extra:
+        for k, v in extra.items():
+            if k not in rec:
+                rec[k] = v
+    try:
+        with (DATA_DIR / "upstream_502.log").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+    try:
+        print("502 log:", json.dumps(rec, ensure_ascii=False)[:800], flush=True)
+    except Exception:
+        pass
+
+
 _UPSTREAM_SESSION = None
 _UPSTREAM_SESSION_LOCK = threading.Lock()
 
@@ -2572,7 +2678,7 @@ def upstream_open(
     max_tokens: int = 900,
     temperature: float = 0.9,
     stream: bool = False,
-    timeout: int = 240,
+    timeout: int = UPSTREAM_TEXT_TIMEOUT,
 ):
     upstream_model = model
     if str(model).lower() in BUMING_CHAT_MODELS:
@@ -2612,7 +2718,8 @@ def upstream_open(
         try:
             resp = sess.post(url, data=body, headers=headers, stream=stream, timeout=(10, timeout))
         except Exception as e:
-            raise UpstreamError("上游连接失败：%s" % str(e)[:160])
+            # 超时 / 连接断开：这个请求可能已被上游接单，结果未知，不能再发一次。
+            raise UpstreamTransportError("上游连接失败：%s" % str(e)[:160])
         if resp.status_code >= 400:
             text = resp.text
             resp.close()
@@ -2624,7 +2731,7 @@ def upstream_open(
     except urllib.error.HTTPError as e:
         raise UpstreamError("上游 %s：%s" % (e.code, _upstream_message_from_error(e)))
     except Exception as e:
-        raise UpstreamError("上游连接失败：%s" % str(e)[:160])
+        raise UpstreamTransportError("上游连接失败：%s" % str(e)[:160])
 
 
 def upstream_text(
@@ -2634,7 +2741,7 @@ def upstream_text(
     temperature: float = 0.2,
     usage: Optional[Dict[str, int]] = None,
     meta: Optional[Dict[str, Any]] = None,
-    timeout: int = 120,
+    timeout: int = UPSTREAM_TEXT_TIMEOUT,
 ) -> str:
     resp = upstream_open(
         messages, model, max_tokens=max_tokens, temperature=temperature, stream=False, timeout=timeout
@@ -2735,7 +2842,7 @@ def generate_image(prompt: str, size: str) -> Tuple[bytes, str]:
     try:
         if requests is not None:
             r = requests.post(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                              headers=headers, timeout=(10, 300))
+                              headers=headers, timeout=(10, IMAGE_GENERATE_TIMEOUT))
             if r.status_code >= 400:
                 raise UpstreamError("生图上游 %s：%s" % (
                     r.status_code, _upstream_message_from_text(r.text[:800])))
@@ -2743,7 +2850,7 @@ def generate_image(prompt: str, size: str) -> Tuple[bytes, str]:
         else:
             req = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                                          headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=300) as r:
+            with urllib.request.urlopen(req, timeout=IMAGE_GENERATE_TIMEOUT) as r:
                 data = json.loads(r.read().decode("utf-8", "replace"))
     except UpstreamError:
         raise
@@ -2765,13 +2872,13 @@ def generate_image(prompt: str, size: str) -> Tuple[bytes, str]:
                 raw = base64.b64decode(payload)
                 mime = head[5:].split(";")[0]
             elif requests is not None:
-                rr = requests.get(image_url, timeout=180)
+                rr = requests.get(image_url, timeout=IMAGE_GENERATE_TIMEOUT)
                 if rr.status_code >= 400:
                     raise UpstreamError("图片下载失败（%s）。" % rr.status_code)
                 raw = rr.content
                 mime = (rr.headers.get("Content-Type") or "").split(";")[0].strip()
             else:
-                with urllib.request.urlopen(image_url, timeout=180) as rr:
+                with urllib.request.urlopen(image_url, timeout=IMAGE_GENERATE_TIMEOUT) as rr:
                     raw = rr.read()
                     mime = (rr.headers.get("Content-Type") or "").split(";")[0].strip()
         elif b64:
@@ -2960,16 +3067,20 @@ def auto_character_image(uid: int, pid: int, photo: Dict[str, str]) -> Dict[str,
         try:
             raw, mime = generate_image(prompt, "1K")
         except Exception as e:
+            err_text = str(e)
             with _db_lock, db() as conn:
                 conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (cost, uid))
                 bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
                 add_ledger(conn, uid, "image_refund", cost, bal, "角色发图失败退回 · 1K", "")
             try:
                 with (DATA_DIR / "photo_generation_failures.log").open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps({"at": now_ts(), "persona_id": pid, "error": str(e)[:500]},
+                    fh.write(json.dumps({"at": now_ts(), "user_id": uid, "persona_id": pid,
+                                         "source": "auto", "error": err_text[:500]},
                                         ensure_ascii=False) + "\n")
             except OSError:
                 pass
+            if image_error_is_content_policy(err_text):
+                return {"ok": False, "error": "这张图被上游的内容安全规则拒绝了，%d 分已退回。" % cost}
             return {"ok": False, "error": "这张图没发出来，%d 分已退回。" % cost}
         try:
             with _db_lock, db() as conn:
@@ -3010,6 +3121,15 @@ def _card_from_parse_reply(raw: str) -> Optional[Dict[str, Any]]:
     return card
 
 
+def _is_empty_card_reply(raw: str) -> bool:
+    """模型给了合法 JSON 但整张卡全是空字段（多半是被内容限制/没有可用信息）。"""
+    data = extract_json_object(raw)
+    return bool(looks_like_card_json(data) and not card_has_parse_details(normalize_card(data)))
+
+
+_PARSE_LOG_CTX = threading.local()
+
+
 def parse_once_with_model(text: str, model: str,
                           usage: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
     messages = [
@@ -3017,12 +3137,14 @@ def parse_once_with_model(text: str, model: str,
         {"role": "user", "content": "请整理下面的人设：\n\n" + text},
     ]
     attempts: List[Dict[str, Any]] = []
+    raws: List[str] = []
 
     def ask(msgs: List[Dict[str, str]], temperature: float) -> str:
         meta: Dict[str, Any] = {}
         raw = upstream_text(msgs, model, max_tokens=PARSE_MAX_TOKENS, temperature=temperature,
                             usage=usage, timeout=PARSE_TIMEOUT, meta=meta)
         attempts.append(_parse_attempt_record(raw, meta))
+        raws.append(raw)
         return raw
 
     card = _card_from_parse_reply(ask(messages, 0.2))
@@ -3040,10 +3162,14 @@ def parse_once_with_model(text: str, model: str,
             with (DATA_DIR / "parse_failures.log").open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps({
                     "at": now_ts(), "model": model,
+                    "user_id": int(getattr(_PARSE_LOG_CTX, "user_id", 0) or 0),
                     "attempts": attempts,
                 }, ensure_ascii=False) + "\n")
         except OSError:
             pass
+        # 三次（两个模型 x 两次）都只回全空角色卡 → 内容被拒/无从整理，不是 5xx。
+        if raws and all(_is_empty_card_reply(r) for r in raws):
+            raise ParseRefused("模型没有给出任何角色信息（可能触发了内容限制）")
         raise UpstreamError("模型没有返回可解析的角色卡")
     return card
 
@@ -3053,17 +3179,28 @@ def parse_persona_with_chain(
 ) -> Tuple[Dict[str, Any], str]:
     """Claude 整理；Claude 打不开 / 没回合法 JSON 时，换 DeepSeek。"""
     errors: List[str] = []
-    for model in pipeline_chain_for(PARSE_MODEL, PARSE_FALLBACK_MODEL):
+    chain = list(pipeline_chain_for(PARSE_MODEL, PARSE_FALLBACK_MODEL))
+    refused = 0
+    for model in chain:
         try:
             call_usage: Dict[str, int] = {}
             card = parse_once_with_model(text, model, usage=call_usage)
             if usage is not None:
                 usage.update(call_usage)
             return card, model
+        except ParseRefused as e:
+            refused += 1
+            errors.append("%s：%s" % (model, str(e)[:120]))
+        except UpstreamTransportError as e:
+            # 超时/断线结果未知，换下一个模型再发也算重复下单；停在这里。
+            errors.append("%s：%s" % (model, str(e)[:120]))
+            break
         except UpstreamError as e:
             errors.append("%s：%s" % (model, str(e)[:120]))
         except Exception as e:
             errors.append("%s：%s" % (model, str(e)[:120]))
+    if chain and refused == len(chain):
+        raise ParseRefused("整理失败（" + "；".join(errors)[:240] + "）")
     raise UpstreamError("整理失败（" + "；".join(errors)[:240] + "）")
 
 
@@ -3142,6 +3279,9 @@ def creative_fill(
                     usage.update(call_usage)
                 return card, filled, model, ""
             errors.append("%s：没有可用补全" % model)
+        except UpstreamTransportError as e:
+            errors.append("%s：%s" % (model, str(e)[:120]))
+            break
         except UpstreamError as e:
             errors.append("%s：%s" % (model, str(e)[:120]))
         except Exception as e:
@@ -3657,6 +3797,94 @@ def _run_phone_job_worker(job_id: int) -> None:
                         )
         except Exception:
             pass
+
+# 0.12.123：聊天发送加幂等键。0.12.110 的同文重试去重只看「最后一条是
+# 还没人回的同文用户消息」，一旦上一轮已经答完，重复 POST 就会被当成新的
+# 一条消息（再一次扣费）。玩家反馈的「卡了会自己重发 + 重复计费」就是
+# 22:44:16 和 22:44:54 相隔 38 秒收到的两次一模一样的 /chat POST。
+# 前端给每次发送一个 client_msg_id，服务端用它把重复请求回放到第一次的
+# 结果（不再插消息、不再调上游、不再扣费）。
+CLIENT_MSG_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{6,80}$")
+
+
+def normalize_client_msg_id(raw: Any) -> str:
+    s = str(raw or "").strip()
+    return s if CLIENT_MSG_ID_RE.match(s) else ""
+
+
+def request_id_from_body(body: Dict[str, Any]) -> str:
+    """0.12.125：所有收费入口统一认 `client_msg_id` / `request_id` 两种字段名。"""
+    return normalize_client_msg_id(body.get("client_msg_id") or body.get("request_id"))
+
+
+def get_idempotent_result(conn: sqlite3.Connection, uid: int, scope: str,
+                          request_id: str) -> Optional[Dict[str, Any]]:
+    row = conn.execute(
+        "SELECT result_json FROM idempotent_requests "
+        "WHERE user_id = ? AND scope = ? AND request_id = ?",
+        (uid, scope, request_id),
+    ).fetchone()
+    if not row:
+        return None
+    try:
+        d = json.loads(row["result_json"] or "{}")
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_idempotent_result(conn: sqlite3.Connection, uid: int, scope: str,
+                           request_id: str, result: Dict[str, Any]) -> None:
+    conn.execute(
+        "INSERT INTO idempotent_requests(user_id, scope, request_id, result_json, created_at) "
+        "VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT(user_id, scope, request_id) DO UPDATE SET "
+        "result_json = excluded.result_json, created_at = excluded.created_at",
+        (uid, scope, request_id, json.dumps(result, ensure_ascii=False), now_ts()),
+    )
+
+
+# 旧页面（0.12.123 之前，不带 client_msg_id）的兜底：上一轮已经答完、同一句
+# 又在很短时间里发过来 → 当作重复提交，409 让玩家确认，不插消息不扣费。
+# 只对「没带幂等键的老页面」生效，新页面永远走 client_msg_id 的精确幂等。
+LEGACY_DUP_WINDOW_SECONDS = 45
+LEGACY_DUP_MIN_CHARS = 6
+
+
+def find_chat_send(conn: sqlite3.Connection, uid: int, pid: int,
+                   client_msg_id: str):
+    """按幂等键找上一次发送：返回 (用户消息行, 它后面的第一条 assistant 行)。"""
+    hit = conn.execute(
+        "SELECT message_id, reply_message_id FROM chat_send_ids "
+        "WHERE user_id = ? AND persona_id = ? AND request_id = ?",
+        (uid, pid, client_msg_id),
+    ).fetchone()
+    if not hit:
+        return None, None
+    um = conn.execute(
+        "SELECT id, role, content, image_id FROM messages WHERE id = ? AND persona_id = ?",
+        (int(hit["message_id"]), pid),
+    ).fetchone()
+    if um is None or um["role"] != "user":
+        return None, None
+    reply_id = int(hit["reply_message_id"] or 0)
+    if not reply_id:
+        return um, None
+    rep = conn.execute(
+        "SELECT id, role, content, model, cost_cents, image_id, translated_content "
+        "FROM messages WHERE id = ? AND persona_id = ? AND role = 'assistant'",
+        (reply_id, pid),
+    ).fetchone()
+    return um, rep
+
+
+def image_error_is_content_policy(err_text: str) -> bool:
+    """生图上游的内容安全拒绝（这是玩家输入的问题，不是站点 5xx 故障）。"""
+    s = str(err_text or "").lower()
+    return any(x in s for x in (
+        "content_policy", "content policy", "content safety",
+        "内容安全", "内容政策", "安全规则", "违反安全",
+    ))
 
 
 def iter_sse_pieces(resp, usage: Optional[Dict[str, int]] = None) -> Iterator[str]:
@@ -5034,6 +5262,21 @@ class Handler(BaseHTTPRequestHandler):
         if not (UPSTREAM_KEY or POJIA_KEY):
             raise ApiError(500, "服务器还没有配置上游 key。")
         uid = int(u["id"])
+        request_id = request_id_from_body(body)
+        if request_id:
+            with db() as conn:
+                prior = get_idempotent_result(conn, uid, "parse", request_id)
+                prior_bal = int(conn.execute(
+                    "SELECT balance_cents FROM users WHERE id = ?", (uid,)
+                ).fetchone()[0])
+            if prior is not None:
+                text_sha = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+                if prior.get("text_sha") != text_sha:
+                    raise ApiError(400, "这个请求编号已经用过了，请刷新页面后再试。")
+                resp = dict(prior.get("response") or {})
+                if resp:
+                    resp["balance_cents"] = prior_bal
+                    return self.send_json(200, resp)
         parse_est = token_cost_cents(
             PARSE_MODEL,
             approx_tokens(CARD_PARSE_PROMPT) + approx_tokens(text) + 100,
@@ -5064,6 +5307,7 @@ class Handler(BaseHTTPRequestHandler):
             ).fetchone()[0])
 
         p_usage: Dict[str, int] = {}
+        _PARSE_LOG_CTX.user_id = uid
         try:
             card, parse_used = parse_persona_with_chain(text, p_usage)
         except UpstreamError as e:
@@ -5073,6 +5317,13 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
                                  (parse_est, uid))
+            if isinstance(e, ParseRefused):
+                raise ApiError(422, "这次没整理出来：%s。原文还在，可以改一改再试；本次不扣费。"
+                               % (e.args[0] if e.args else "模型没有给出任何角色信息"))
+            log_upstream_502(
+                "parse", pipeline_chain_for(PARSE_MODEL, PARSE_FALLBACK_MODEL),
+                e.args[0] if e.args else str(e), {"user_id": uid},
+            )
             raise ApiError(502, e.args[0] if e.args else "整理失败，请再试一次。")
         except Exception:
             with _db_lock, db() as conn:
@@ -5166,21 +5417,25 @@ class Handler(BaseHTTPRequestHandler):
             filled, creative_used, creative_error = [], None, "余额不足，未做创意补全。"
         else:
             filled, creative_used, creative_error = [], None, ""
-        return self.send_json(
-            200,
-            {
-                "card": card,
-                "filled": filled,
-                "parse_model": parse_used,
-                "creative_model": creative_used,
-                "creative_error": creative_error,
-                "balance_cents": bal,
-                "charged_cents": 0 if free_parse else p_actual + c_actual,
-                "saved_cents": p_actual + c_actual if free_parse else 0,
-                "free_parse": free_parse,
-                "free_parse_available": False,
-            },
-        )
+        resp_payload = {
+            "card": card,
+            "filled": filled,
+            "parse_model": parse_used,
+            "creative_model": creative_used,
+            "creative_error": creative_error,
+            "balance_cents": bal,
+            "charged_cents": 0 if free_parse else p_actual + c_actual,
+            "saved_cents": p_actual + c_actual if free_parse else 0,
+            "free_parse": free_parse,
+            "free_parse_available": False,
+        }
+        if request_id:
+            with _db_lock, db() as conn:
+                save_idempotent_result(conn, uid, "parse", request_id, {
+                    "text_sha": hashlib.sha256(text.encode("utf-8")).hexdigest()[:16],
+                    "response": resp_payload,
+                })
+        return self.send_json(200, resp_payload)
 
     def api_create(self) -> None:
         u = self.require_verified()
@@ -5377,6 +5632,9 @@ class Handler(BaseHTTPRequestHandler):
         transcript = "\n\n".join(parts)
         new_memory = _summarize_memory(name, old_memory, transcript, imported=True)
         if not new_memory:
+            log_upstream_502("memory_import", [MEMORY_MODEL],
+                             "记忆整理没有返回可用结果（memory_failures.log 有明细）",
+                             {"user_id": int(u["id"]), "persona_id": pid})
             raise ApiError(502, "记忆整理失败，请稍后再试。")
         with _db_lock, db() as conn:
             save_memory(conn, pid, new_memory, current_max)
@@ -5432,6 +5690,21 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "先写一下要画什么。")
         if size not in IMAGE_PRICES_CENTS:
             raise ApiError(400, "这个出图尺寸不对。")
+        request_id = request_id_from_body(body)
+        if request_id:
+            with db() as conn:
+                prior = get_idempotent_result(conn, uid, "image", request_id)
+                cur_bal = int(conn.execute(
+                    "SELECT balance_cents FROM users WHERE id = ?", (uid,)
+                ).fetchone()[0])
+            if prior is not None:
+                if prior.get("prompt") != prompt or prior.get("size") != size:
+                    raise ApiError(400, "这个请求编号已经用过了，请刷新页面后再试。")
+                resp = dict(prior.get("response") or {})
+                if not resp:
+                    raise ApiError(409, "这张插画还在生成，请稍等。")
+                resp["balance_cents"] = cur_bal
+                return self.send_json(200, resp)
         cost = int(IMAGE_PRICES_CENTS[size])
         if int(u["balance_cents"] or 0) < cost:
             raise ApiError(402, "余额不足：这张插画需要 ¥%.2f，当前余额 ¥%.2f。请先去充值。" % (
@@ -5462,7 +5735,22 @@ class Handler(BaseHTTPRequestHandler):
                     bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
                     add_ledger(conn, uid, "image_refund", cost, bal,
                                "插画失败退回 · %s" % size, "")
-                raise ApiError(502, "插画没画出来，费用已退回。%s" % str(e)[:120])
+                err_text = str(e)
+                try:
+                    with (DATA_DIR / "photo_generation_failures.log").open("a", encoding="utf-8") as fh:
+                        fh.write(json.dumps({
+                            "at": now_ts(), "user_id": uid, "persona_id": pid,
+                            "source": "manual", "size": size, "error": err_text[:500],
+                        }, ensure_ascii=False) + "\n")
+                except OSError:
+                    pass
+                # 上游内容安全拒绝是玩家提示词的问题，不是站点 5xx：退钱 + 422（不再触发告警）。
+                if image_error_is_content_policy(err_text):
+                    raise ApiError(422, "这张插画被上游的内容安全规则拒绝了，%d 分已退回。"
+                                        "换个说法或换段提示词再试。" % cost)
+                log_upstream_502("image", [IMAGE_MODEL], err_text,
+                                 {"user_id": uid, "persona_id": pid, "size": size})
+                raise ApiError(502, "插画没画出来，费用已退回。%s" % err_text[:120])
 
             now = now_ts()
             try:
@@ -5481,6 +5769,12 @@ class Handler(BaseHTTPRequestHandler):
                     mid = int(cur.lastrowid)
                     conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now, pid))
                     bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                    if request_id:
+                        save_idempotent_result(conn, uid, "image", request_id, {
+                            "prompt": prompt, "size": size,
+                            "response": {"ok": True, "message_id": mid, "image_id": iid,
+                                         "cost": cost, "balance_cents": bal, "size": size},
+                        })
                 saved = True
             except Exception:
                 with _db_lock, db() as conn:
@@ -5681,6 +5975,53 @@ class Handler(BaseHTTPRequestHandler):
         got = cancel_active_chat(pid)
         return self.send_json(200, {"ok": True, "interrupted": bool(got)})
 
+    def _send_chat_replay(self, uid: int, user_msg_id: int, rep: sqlite3.Row) -> None:
+        """同一个 client_msg_id 的重复 POST：回放第一次已经完成的回复。
+
+        不再调上游、不再插消息、不再扣费；返回和正常流一样的 SSE，前端
+        的流式解析不用改。
+        """
+        with db() as conn:
+            bal = int(conn.execute(
+                "SELECT balance_cents FROM users WHERE id = ?", (uid,)
+            ).fetchone()[0])
+        content = str(rep["content"] or "")
+        done = {
+            "done": True, "message_id": int(rep["id"]),
+            "model": str(rep["model"] or ""),
+            "cost": int(rep["cost_cents"] or 0), "balance_cents": bal,
+            "image_id": int(rep["image_id"] or 0), "image_cost": 0, "image_error": "",
+            "vision_cost": 0, "user_message_id": int(user_msg_id),
+            "photo_fallback_model": "", "usage": {},
+            "content": content,
+            "translated_content": str(rep["translated_content"] or ""),
+            "duplicate": True,
+        }
+        try:
+            with (DATA_DIR / "chat_duplicate_replays.log").open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({
+                    "at": now_ts(), "user_id": uid, "user_message_id": int(user_msg_id),
+                    "message_id": int(rep["id"]),
+                }, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+        self.protocol_version = "HTTP/1.0"
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        try:
+            self.wfile.write(("data: " + json.dumps({"delta": content}, ensure_ascii=False)
+                              + "\n\n").encode("utf-8"))
+            self.wfile.write(("data: " + json.dumps(done, ensure_ascii=False)
+                              + "\n\n").encode("utf-8"))
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
     def api_chat(self, pid: int) -> None:
         u = self.require_verified()
         uid = int(u["id"])
@@ -5698,6 +6039,36 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "重新生成不用再带图片。")
         if not regenerate_id and not text and not upload_image_id:
             raise ApiError(400, "先说点什么吧，或者上传一张图片。")
+        # 0.12.123 幂等键：同一 client_msg_id 的重复 POST 直接回放上一次的结果，
+        # 不再插消息 / 调上游 / 扣费。要在余额检查之前做：上一轮已经扣过费，
+        # 余额可能只剩 0，重复请求也必须能拿到原回复。
+        client_msg_id = request_id_from_body(body)
+        if client_msg_id and not regenerate_id:
+            with db() as conn:
+                prev_um, prev_rep = find_chat_send(conn, uid, pid, client_msg_id)
+            if prev_um is not None:
+                if (str(prev_um["content"] or "") != text
+                        or int(prev_um["image_id"] or 0) != upload_image_id):
+                    raise ApiError(400, "这个消息编号已经用过了，请刷新页面后再发一次。")
+                if prev_rep is not None:
+                    return self._send_chat_replay(uid, int(prev_um["id"]), prev_rep)
+        # 0.12.125：重新生成（regenerate_message_id）也接同一套幂等。成功后
+        # 原来的 assistant 已经被删掉，重放必须靠这个记录找新的那条回复。
+        if client_msg_id and regenerate_id:
+            with db() as conn:
+                prior_regen = get_idempotent_result(conn, uid, "regen", client_msg_id)
+            if prior_regen is not None:
+                if int(prior_regen.get("regenerate_message_id") or 0) != regenerate_id:
+                    raise ApiError(400, "这个请求编号已经用过了，请刷新页面后再试。")
+                regen_mid = int(prior_regen.get("message_id") or 0)
+                with db() as conn:
+                    regen_rep = conn.execute(
+                        "SELECT id, content, model, cost_cents, image_id, translated_content "
+                        "FROM messages WHERE id = ? AND persona_id = ? AND role = 'assistant'",
+                        (regen_mid, pid),
+                    ).fetchone()
+                if regen_rep is not None:
+                    return self._send_chat_replay(uid, 0, regen_rep)
         if not (UPSTREAM_KEY or POJIA_KEY):
             raise ApiError(500, "服务器还没有配置上游 key。")
         if int(u["balance_cents"] or 0) < 1:
@@ -5753,6 +6124,8 @@ class Handler(BaseHTTPRequestHandler):
                             bytes(image_row["image"]), str(image_row["mime"] or ""), text
                         )
                     except Exception as e:
+                        log_upstream_502("describe_image", [IMAGE_DESCRIBE_MODEL], str(e),
+                                         {"user_id": uid, "persona_id": pid})
                         raise ApiError(502, "图片识别失败：%s" % str(e)[:160])
                     vision_cost = token_cost_cents(
                         IMAGE_DESCRIBE_MODEL,
@@ -5788,6 +6161,14 @@ class Handler(BaseHTTPRequestHandler):
                     # 上一轮如果只有一条「还没人回」的同文用户消息（上游失败 /
                     # 被连发打断 / 刷新后重发），这条就是重试它：复用原行，
                     # 不再多插一条。正常聊完时最后一条是 assistant，不会命中。
+                    prev_um = None
+                    if client_msg_id:
+                        prev_um, _prev_rep = find_chat_send(conn, uid, pid, client_msg_id)
+                        if prev_um is not None and (
+                            str(prev_um["content"] or "") != text
+                            or int(prev_um["image_id"] or 0) != upload_image_id
+                        ):
+                            prev_um = None
                     last_msg = conn.execute(
                         "SELECT id, role, content, image_id, created_at FROM messages "
                         "WHERE persona_id = ? ORDER BY id DESC LIMIT 1",
@@ -5800,7 +6181,35 @@ class Handler(BaseHTTPRequestHandler):
                         and int(last_msg["image_id"] or 0) == upload_image_id
                         and 0 <= ts - int(last_msg["created_at"] or 0) <= UNANSWERED_RETRY_TTL_SECONDS
                     )
-                    if reuse_last:
+                    # 旧页面兜底（没有 client_msg_id 的老前端）：上一轮已经答完，
+                    # 同一句又在 45 秒内发过来 —— 当作卡顿重发，409 不扣费。
+                    legacy_dup = False
+                    if (not client_msg_id and last_msg
+                            and last_msg["role"] == "assistant"
+                            and len(text) >= LEGACY_DUP_MIN_CHARS
+                            and 0 <= ts - int(last_msg["created_at"] or 0) <= LEGACY_DUP_WINDOW_SECONDS):
+                        prev_user = conn.execute(
+                            "SELECT id, role, content, image_id FROM messages "
+                            "WHERE persona_id = ? AND id < ? ORDER BY id DESC LIMIT 1",
+                            (pid, int(last_msg["id"])),
+                        ).fetchone()
+                        legacy_dup = bool(
+                            prev_user and prev_user["role"] == "user"
+                            and str(prev_user["content"] or "") == text
+                            and int(prev_user["image_id"] or 0) == upload_image_id
+                        )
+                    if legacy_dup:
+                        raise ApiError(
+                            409,
+                            "这句话刚才已经发过、也有回复了（可能是卡顿时的重复提交），"
+                            "这次没有再扣费。确实要再发一遍，请等 %d 秒后再试。"
+                            % LEGACY_DUP_WINDOW_SECONDS,
+                            "duplicate_suspect",
+                        )
+                    if prev_um is not None:
+                        # 同一个幂等键上次没来得及回（上游失败/断线）：复用这一条用户消息。
+                        user_msg_id = int(prev_um["id"])
+                    elif reuse_last:
                         user_msg_id = int(last_msg["id"])
                     else:
                         cur = conn.execute(
@@ -5809,6 +6218,16 @@ class Handler(BaseHTTPRequestHandler):
                             (pid, text, ts, upload_image_id, upload_desc),
                         )
                         user_msg_id = cur.lastrowid
+                    if client_msg_id and user_msg_id:
+                        conn.execute(
+                            "INSERT INTO chat_send_ids"
+                            "(user_id, persona_id, request_id, message_id, created_at) "
+                            "VALUES (?, ?, ?, ?, ?) "
+                            "ON CONFLICT(user_id, persona_id, request_id) DO UPDATE SET "
+                            "message_id = excluded.message_id, reply_message_id = 0, "
+                            "created_at = excluded.created_at",
+                            (uid, pid, client_msg_id, int(user_msg_id), ts),
+                        )
                     conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (ts, pid))
                     proactive_engine.on_user_active(conn, pid, uid, ts)
                     all_rows = conn.execute(
@@ -5876,6 +6295,7 @@ class Handler(BaseHTTPRequestHandler):
             for _m in base_chain:
                 model_chain.append(_m)
                 model_chain.append(_m)
+            transport_abort = False
             for attempt_i, model in enumerate(model_chain):
                 if attempt_i > 0 and chat_tries and model == model_chain[attempt_i - 1]:
                     time.sleep(0.4)
@@ -5892,12 +6312,17 @@ class Handler(BaseHTTPRequestHandler):
                         max_tokens=max_tokens,
                         temperature=0.9,
                         stream=True,
-                        timeout=300,
+                        timeout=CHAT_STREAM_TIMEOUT,
                     )
                 except Exception as e:
                     last_error = str(e)[:200]
                     chat_tries.append({"model": model, "error": last_error})
                     resp = None
+                    # 连接超时 / 断线：上游可能已经接单，绝不能重试同一个请求
+                    # （也不会换模型再发一次，避免结果未知时重复扣费）。
+                    if looks_like_transport_failure(e):
+                        transport_abort = True
+                        break
                     continue
                 try:
                     usage_box.clear()
@@ -5912,12 +6337,16 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     last_error = "%s：%s" % (model, str(e)[:150])
                     chat_tries.append({"model": model, "error": last_error})
+                    if looks_like_transport_failure(e):
+                        transport_abort = True
                 try:
                     resp.close()
                 except Exception:
                     pass
                 resp = None
                 stream_iter = None
+                if transport_abort:
+                    break
 
             if chat_tries:
                 try:
@@ -5935,6 +6364,16 @@ class Handler(BaseHTTPRequestHandler):
             if resp is None or stream_iter is None:
                 # 用户已经发出的消息不能因为上游没回就消失。保留它，下一次
                 # 同文重发会复用同一行，继续让 TA 回答。
+                tried_models = list(dict.fromkeys(
+                    str(t.get("model") or "") for t in chat_tries if t.get("model")
+                ))
+                log_upstream_502(
+                    "chat", tried_models or [chat_primary],
+                    " | ".join("%s: %s" % (t.get("model", ""), t.get("error", "")) for t in chat_tries)
+                    or last_error,
+                    {"user_id": uid, "persona_id": pid, "requested": chat_primary,
+                     "transport_abort": transport_abort},
+                )
                 raise ApiError(502, "TA 这次没能回答（%s）。你的这条消息已经保留，再发一次同样的话会接着回。"
                                % (last_error or "上游不可用"))
 
@@ -6070,6 +6509,9 @@ class Handler(BaseHTTPRequestHandler):
                             payload_messages, fb_model, max_tokens=600,
                             temperature=0.9, usage=fb_usage,
                         )
+                    except UpstreamTransportError:
+                        traceback.print_exc()
+                        break
                     except Exception:
                         traceback.print_exc()
                         continue
@@ -6167,6 +6609,17 @@ class Handler(BaseHTTPRequestHandler):
                      translated_content, assistant_meta_json),
                 )
                 aid = cur.lastrowid
+                if client_msg_id and not regenerate_id:
+                    conn.execute(
+                        "UPDATE chat_send_ids SET reply_message_id = ? "
+                        "WHERE user_id = ? AND persona_id = ? AND request_id = ?",
+                        (int(aid), uid, pid, client_msg_id),
+                    )
+                if client_msg_id and regenerate_id:
+                    save_idempotent_result(
+                        conn, uid, "regen", client_msg_id,
+                        {"regenerate_message_id": regenerate_id, "message_id": int(aid)},
+                    )
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
                 bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
                 detail = ("重新生成 · " if regenerate_id else "对话 · ") + chosen_model
@@ -7781,6 +8234,9 @@ def _trigger_proactive_message(
                     content = cleaned
                     used_model = model
                     break
+        # 优先使用轻量快速解析模型或角色当前模型，避免高延迟
+            except UpstreamTransportError:
+                break
             except Exception:
                 continue
 
