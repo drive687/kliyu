@@ -74,7 +74,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.119-2026-12-27"
+BUILD = "0.12.120-2026-12-27"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -4039,6 +4039,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, get_chat_models())
         if path == "/api/push/config":
             return self.api_push_config()
+        m = re.fullmatch(r"/api/push/avatar/(\d+)", path)
+        if m:
+            return self.api_push_avatar(int(m.group(1)))
         m = re.fullmatch(r"/api/images/(\d+)", path)
         if m:
             return self.api_image(int(m.group(1)))
@@ -6833,6 +6836,22 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return fallback
 
+    def api_push_avatar(self, pid: int) -> None:
+        qs = parse_qs(urlparse(self.path).query)
+        sig = (qs.get("sig") or [""])[0]
+        expect = _sign_push_avatar(pid)
+        if not sig or not hmac.compare_digest(sig, expect):
+            raise ApiError(403, "无效的头像签名。")
+        with db() as conn:
+            row = conn.execute("SELECT appearance FROM personas WHERE id = ?", (pid,)).fetchone()
+        if not row:
+            return self.send_static("icon-192.png")
+        app_obj = parse_appearance(row["appearance"])
+        data = app_obj.get("avatar") or ""
+        if not data:
+            return self.send_static("icon-192.png")
+        return self.send_image_data(data)
+
     def api_push_config(self) -> None:
         u = self.require_user()
         uid = int(u["id"])
@@ -6895,10 +6914,11 @@ class Handler(BaseHTTPRequestHandler):
                     ok, _, _ = proactive_engine.dispatch_push_to_user(
                         conn,
                         user_id=uid,
-                        title=str(row["name"]),
+                        title=f"{row['name']} from 跨领域",
                         body=soft.get("confirm_push") or "这边能收到消息啦。",
                         url=f"/#/chat/{persona_id}?from=push",
                         tag=f"kliyu-persona-{persona_id}",
+                        icon=push_avatar_url(persona_id, str(row["appearance"] or "")),
                         ttl=1800,
                     )
                     confirm_sent = ok
@@ -7020,6 +7040,20 @@ _proactive_scheduler_started = False
 _proactive_scheduler_lock = threading.Lock()
 
 
+def _sign_push_avatar(pid: int) -> str:
+    return hmac.new(COOKIE_SECRET.encode(), f"push-avatar:{pid}".encode(), hashlib.sha256).hexdigest()[:24]
+
+
+def push_avatar_url(pid: int, appearance_raw: str) -> str:
+    try:
+        app_obj = parse_appearance(appearance_raw)
+        if app_obj.get("avatar"):
+            return f"/api/push/avatar/{pid}?sig={_sign_push_avatar(pid)}"
+    except Exception:
+        pass
+    return "/static/icon-192.png"
+
+
 def _trigger_proactive_message(
     pid: int,
     uid: int,
@@ -7107,10 +7141,11 @@ def _trigger_proactive_message(
         push_ok, push_status, delivered = proactive_engine.dispatch_push_to_user(
             conn,
             user_id=uid,
-            title=str(row["name"]),
+            title=f"{row['name']} from 跨领域",
             body=content,
             url=f"/#/chat/{pid}?from=push&mid={msg_id}",
             tag=f"kliyu-persona-{pid}",
+            icon=push_avatar_url(pid, str(row["appearance"] or "")),
             ttl=proactive_engine.DEFAULT_PUSH_TTL_SEC,
         )
         proactive_engine.record_proactive_sent(

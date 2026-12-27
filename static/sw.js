@@ -5,7 +5,7 @@
  * 0.12.68：安装时只拉当前 index 里的带版本资源，不再把无 ?v= 的 CSS/JS 重复下一次；
  *          导航改缓存优先，打开过的用户下次不用先等跨境 TTFB。
  */
-const VERSION = "kliyu-v69-proactive-all-devices";
+const VERSION = "kliyu-v70-proactive-avatar";
 const EXTRA_SHELL = ["/manifest.webmanifest"];
 
 self.addEventListener("install", function (e) {
@@ -119,9 +119,9 @@ self.addEventListener("push", function (e) {
   try {
     data = e.data.json();
   } catch (err) {
-    data = { title: "跨领域", body: e.data.text() || "发来一条新消息" };
+    data = { title: "新消息", body: e.data.text() || "发来一条新消息" };
   }
-  var title = data.title || "跨领域";
+  var title = data.title || "新消息";
   var opts = {
     body: data.body || "发来一条新消息",
     icon: data.icon || "/static/icon-192.png",

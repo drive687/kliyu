@@ -163,7 +163,7 @@
       return '<div class="proactive-env-banner"><strong>iPhone / iPad 开启通知只需两步</strong>' +
         '<ol class="proactive-steps">' +
         "<li>点击 Safari 底部的 <b>分享图标</b>（方框向上箭头）</li>" +
-        "<li>选择「<b>添加到主屏幕</b>」，再从桌面图标打开跨领域，即可接收 " + esc(name) + " 的锁屏推送。</li>" +
+        "<li>选择「<b>添加到主屏幕</b>」，再从桌面图标打开，即可接收 " + esc(name) + " 的锁屏推送。</li>" +
         "</ol></div>";
     }
     if (env === "denied") {
@@ -249,8 +249,7 @@
     var canDirectAsk = (env === "ready");
     var html =
       '<div class="proactive-head">' +
-        '<div><p class="proactive-eyebrow">来自 ' + esc(name) + " 的提醒请求</p>" +
-        '<h2 class="proactive-title">让 ' + esc(name) + " 主动找你？</h2></div>" +
+        '<div><h2 class="proactive-title">' + esc(name) + "</h2></div>" +
         '<button type="button" class="proactive-close" data-proactive-close aria-label="关闭">×</button>' +
       "</div>" +
       '<p class="proactive-quote">「' + esc(sp.ask_line || "把通知栏提醒开一下吧，我有空会直接发你。") + "」</p>" +
@@ -258,7 +257,7 @@
         avatarNodeHtml(persona) +
         '<div class="proactive-lock-body">' +
           '<div class="proactive-lock-top">' +
-            '<span class="proactive-lock-name">' + esc(name) + "</span>" +
+            '<span class="proactive-lock-name">' + esc(name) + " from 跨领域</span>" +
             '<span class="proactive-lock-time">刚刚</span>' +
           "</div>" +
           '<div class="proactive-lock-msg">' + esc(sp.preview_text || "忙完了没，回我一句。") + "</div>" +
@@ -271,7 +270,7 @@
           ? '<button type="button" class="btn btn-ink" id="proactive-accept">' + esc(sp.accept_label || "好，开着吧") + "</button>"
           : '<button type="button" class="btn btn-ink" data-proactive-close>我知道了</button>') +
       "</div>" +
-      '<p class="proactive-footer-note">随时可在聊天顶栏「主动消息」里关闭、调低频率或开启「锁屏隐藏正文」。</p>' +
+      '<p class="proactive-footer-note">随时可在顶栏「主动消息」里关闭、调频率或开启锁屏隐藏正文。</p>' +
       allDeviceGuideHtml();
 
     var box = renderBackdrop(html);
@@ -359,7 +358,7 @@
         avatarNodeHtml(persona) +
         '<div class="proactive-lock-body">' +
           '<div class="proactive-lock-top">' +
-            '<span class="proactive-lock-name">' + esc(persona.name) + "</span>" +
+            '<span class="proactive-lock-name">' + esc(persona.name) + " from 跨领域</span>" +
             '<span class="proactive-lock-time">预览</span>' +
           "</div>" +
           '<div class="proactive-lock-msg" id="proactive-preview-line">' +
@@ -401,7 +400,7 @@
           '<button type="button" class="btn btn-ghost" id="proactive-test-btn">让 ' + esc(persona.name) + ' 现在发一条试试</button>' +
         "</div>" +
       "</div>" +
-      '<p class="proactive-footer-note">所有主动消息均同步写入聊天记录，点开通知即可自然接话。AI 角色生成内容仅供成年人娱乐陪伴。</p>' +
+      '<p class="proactive-footer-note">主动发来的消息会直接留在聊天记录里，点开就能接着聊。</p>' +
       allDeviceGuideHtml();
 
     var box = renderBackdrop(html);
