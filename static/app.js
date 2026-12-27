@@ -16,7 +16,7 @@
   var TOP_NOTICE_ID = "2026-12-25-adult-only";
   var ANNOUNCEMENT_SEEN_KEY = "ky_announcement_seen_v1";
   var ACTIVITY_NOTICE_ID = "2026-12-25-free-parse";
-  var UPDATE_NOTICE_ID = "2026-12-26-auto-translate";
+  var UPDATE_NOTICE_ID = "2026-12-27-proactive-push";
   var ANNOUNCEMENT_IDS = [ACTIVITY_NOTICE_ID, UPDATE_NOTICE_ID];
 
   var state = {
@@ -522,8 +522,10 @@
     "</section>" +
     '<section class="site-notice update-notice" role="note" aria-label="更新公告">' +
       '<span class="notice-tag">更新公告' + (updateUnread ? announcementDotHTML(UPDATE_NOTICE_ID) : "") + "</span>" +
-      "<p>上新自动翻译功能！角色回复里，非中文句子后会直接附上「（中文译文）」，原文不变；" +
-        "聊天页右上角可一键「取消语言转换」。" +
+      "<p>上新「角色主动发消息」与通知栏提醒！聊天页右上角点「主动消息」，开启通知栏提醒后，" +
+        "TA 会在你离开时主动来找你。可按角色开关、选「克制 / 自然 / 粘人」频率、设免打扰时段、" +
+        "锁屏隐藏正文，还能让 TA 现在发一条试试。连续 2 条未回会自动暂停。" +
+        "安卓 / 电脑浏览器直接开启，iPhone 用 Safari 添加到主屏幕后再开启。" +
         (updateUnread
           ? ' <button type="button" class="notice-read-btn" data-announcement-read="' + UPDATE_NOTICE_ID + '">已阅，取消提醒</button>'
           : "") +
