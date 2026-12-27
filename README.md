@@ -118,7 +118,7 @@
 
 **退款**：user 578（2402953913@qq.com）重复那一轮 ledger 8684 的 -1 分原路退回（`refund`，ledger 8815，`ref=refund-578-duplicate-chat-20261227`，`+1` 分，余额 254 → 255）。此间站长 23:27:59 已手动加过 100 分补偿（ledger 8763）、用户 23:30:44 又充值 200 分并继续聊了几轮，所以退款时余额不是截图里的 7 分。退款前备份 `/opt/kliyu/data/kuayulingyu.db.pre-0.12.123-refund-578-20261227.db`；没动任何消息。见 `跨领域-0.12.123-重复发送重复计费与今晚502-2026-12-27.md`。
 
-**上线记录**：final main / origin/main `af45535`（`e912e9f` 0.12.123 主体 + `52a3d89` README + `af45535` 幂等表 upsert 收尾）；2026-12-27 23:43:28 正式 `/opt/kliyu` fast-forward 到 `e912e9f` 并重启 `kliyu.service`，23:46:38 再拉 `af45535` 重启（active）；`health_check.py --json` → `[]`；公网 `/api/health` → build `0.12.123-2026-12-27` / frontend_version `0.12.123`；首页 5 处 `?v=0.12.123`、`app.js` 含 `client_msg_id`、`sw.js` = `kliyu-v73-chat-idempotency`；prod 库已建 `chat_send_ids`（上线后新发送已写入，如 user 882 的 `reply_message_id` 已回填）。
+**上线记录**：main / origin/main `e912e9f`（0.12.123 主体）+ `af45535`（幂等表 upsert 收尾），之后只有 README 小提交；2026-12-27 23:43:28 正式 `/opt/kliyu` fast-forward 到 `e912e9f` 并重启 `kliyu.service`，23:46:38 再拉 `af45535` 重启（active）；`health_check.py --json` → `[]`；公网 `/api/health` → build `0.12.123-2026-12-27` / frontend_version `0.12.123`；首页 5 处 `?v=0.12.123`、`app.js` 含 `client_msg_id`、`sw.js` = `kliyu-v73-chat-idempotency`；prod 库已建 `chat_send_ids`（上线后新发送已写入，如 user 882 的 `reply_message_id` 已回填）。
 
 ## 0.12.122 更新公告：角色主动发消息 + 通知栏提醒（已上线）
 
