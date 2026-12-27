@@ -102,9 +102,11 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
-## 0.12.125 三个收费入口接幂等 + 旧页面兜底（**待审，未上线**）
+## 0.12.125 三个收费入口接幂等 + 旧页面兜底（已上线）
 
-**状态：只改了本地工作区（未 commit / 未 push / 未部署，正式站仍 0.12.124）。**
+**已上线：2026-12-28 01:33:34（Asia/Shanghai）正式 `/opt/kliyu` 从 `5f45d4d` fast-forward 到 `cd3f941` 并重启 `kliyu.service`（active）；`health_check.py --json → []`；公网 `/api/health` → build `0.12.125-2026-12-28` / frontend_version `0.12.125`；首页 5 处 `?v=0.12.125`、SW `kliyu-v74-idempotent-all`；线上 app.py / app.js / index.html / sw.js 的 sha256 与 main 一致。**
+
+（以下是上线前写的改动记录。）
 
 - 用户同意「只本地改，先给你看，不部署」后补的：
   - **重新生成** `/chat` + `regenerate_message_id`：成功后原来那条 assistant 已被删，重放靠新表 `idempotent_requests(user_id, scope, request_id, result_json, created_at)` 里 scope=`regen` 的记录（`{regenerate_message_id, message_id}`）找新的回复，走 `_send_chat_replay`；同一个 request_id 换目标 → 400；新 request_id 正常重新生成。
