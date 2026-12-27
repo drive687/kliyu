@@ -30,10 +30,13 @@
     function warmRoute() {
       var hash = location.hash || "";
       var chat = /^#\/chat\/(\d+)$/.exec(hash);
+      var phone = /^#\/phone\/(\d+)$/.exec(hash);
       if (chat) {
         warm("/api/personas");
         warm("/api/personas/" + chat[1]);
         warm("/api/models");
+      } else if (phone) {
+        warm("/api/personas/" + phone[1] + "/phone");
       } else if (hash === "" || hash === "#" || hash === "#/") {
         warm("/api/personas");
         warm("/api/models");
@@ -56,8 +59,9 @@
     warmRoute();
   })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=0.12.114">
-  <link rel="stylesheet" href="/static/square-v3.css?v=0.12.114">
+  <link rel="stylesheet" href="/static/styles.css?v=0.12.115">
+  <link rel="stylesheet" href="/static/square-v3.css?v=0.12.115">
+  <link rel="stylesheet" href="/static/phone.css?v=0.12.115">
 </head>
 <body>
   <div id="top-notice" class="top-notice" role="note" aria-label="置顶公告" hidden>
@@ -151,7 +155,8 @@
     <div class="loading">跨领域需要启用 JavaScript 才能使用。</div>
   </noscript>
 
-  <script src="/static/app.js?v=0.12.114"></script>
+  <script src="/static/app.js?v=0.12.115"></script>
+  <script src="/static/phone.js?v=0.12.115"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", function () {

@@ -204,6 +204,7 @@
           var err = new Error(message);
           err.status = res.status;
           err.code = (data && data.code) || "";
+          err.data = data || null;
           throw err;
         }
         return data;
@@ -388,7 +389,8 @@
     compose: '<path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/>',
     person: '<circle cx="12" cy="7.5" r="3.8"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M19 12c0-.4 0-.8-.1-1.2l2-1.5-2-3.4-2.4 1c-.6-.5-1.3-.9-2-1.2L14 3h-4l-.5 2.7c-.7.3-1.4.7-2 1.2l-2.4-1-2 3.4 2 1.5c-.1.4-.1.8-.1 1.2s0 .8.1 1.2l-2 1.5 2 3.4 2.4-1c.6.5 1.3.9 2 1.2L10 21h4l.5-2.7c.7-.3 1.4-.7 2-1.2l2.4 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z"/>',
-    translate: '<path d="M3.5 19 7.5 7.5 11.5 19M4.8 15.3h5.4M13.5 7h6M16.5 5v3M13.5 10c1.2 4 3.4 6.3 6 8M19.5 10c-1.2 4-3.5 6.3-6 8"/>'
+    translate: '<path d="M3.5 19 7.5 7.5 11.5 19M4.8 15.3h5.4M13.5 7h6M16.5 5v3M13.5 10c1.2 4 3.4 6.3 6 8M19.5 10c-1.2 4-3.5 6.3-6 8"/>',
+    phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><path d="M10.5 18.2h3"/>'
   };
 
   function sqIcon(name, cls) {
@@ -1378,6 +1380,8 @@
           "</span>" +
         "</button>" +
         '<div class="sq-header-actions">' +
+          '<a class="sq-header-link" href="#/phone/' + persona.id + '" aria-label="TA 的手机" title="TA 的手机">' +
+            sqIcon("phone") + "<span>TA 的手机</span></a>" +
           '<a class="sq-header-link" href="#/memory/' + persona.id + '" aria-label="共同记录" title="共同记录">' +
             sqIcon("book") + "<span>共同记录</span></a>" +
           '<button type="button" class="translate-btn is-on" id="translate-btn" role="switch" aria-checked="false" aria-label="取消语言转换" title="取消语言转换：关">' +
@@ -1393,6 +1397,7 @@
         "</div>" +
       "</div>" +
       '<div class="chat-menu" id="chat-menu" role="menu" hidden>' +
+        '<a class="chat-menu-item" role="menuitem" href="#/phone/' + persona.id + '">TA 的手机</a>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-contact-open>售后 QQ 群 467086608</button>' +
         '<a class="chat-menu-item" role="menuitem" href="#/feedback">意见收集箱</a>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="model">切换聊天模型</button>' +
@@ -1487,6 +1492,12 @@
       ai.textContent = "AI";
       who.appendChild(ai);
       body.appendChild(who);
+    }
+    if (isA && m.phone_context) {
+      var pctx = document.createElement("div");
+      pctx.className = "msg-phone-ctx";
+      pctx.textContent = "来自 " + (persona.name || "TA") + " 的手机 · " + m.phone_context;
+      body.appendChild(pctx);
     }
     var shownContent = messageDisplayText(m);
     var diagramParts = splitDiagramBlocks(shownContent);
@@ -4233,7 +4244,7 @@
   }
 
   function ledgerRowsHTML(items) {
-      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", parse_free: "整理免单", image: "生成插画", image_refund: "插画失败退回", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", refund: "计费异常退款", admin_grant: "站长加余额", penalty: "违规扣款" };
+      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", parse_free: "整理免单", image: "生成插画", image_refund: "插画失败退回", phone: "补写角色手机", phone_live: "查手机实时反应", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", refund: "计费异常退款", admin_grant: "站长加余额", penalty: "违规扣款" };
     if (!items || !items.length) return '<div class="empty">还没有账单。</div>';
     return items.map(function (x) {
       var amt = Number(x.amount_cents || 0);
@@ -5532,6 +5543,16 @@
     } catch (e) {}
   }
 
+  function renderPhone(pid) {
+    var seq = ++state.renderSeq;
+    state.chat = null;
+    if (window.KYPhone && typeof window.KYPhone.mount === "function") {
+      window.KYPhone.mount(app, pid, seq);
+    } else {
+      app.innerHTML = errorPageHTML("手机模块还没加载完成，请刷新页面再试。");
+    }
+  }
+
   function route() {
     rememberSessionHint();
     var parsed = parseHash(location.hash || "#/");
@@ -5574,8 +5595,26 @@
     if (hash === "#/admin") { renderAdmin(); return; }
     var ap = hash.match(/^#\/appearance\/(\d+)$/);
     if (ap) { renderAppearance(Number(ap[1])); return; }
+    var ph = hash.match(/^#\/phone\/(\d+)$/);
+    if (ph) { renderPhone(Number(ph[1])); return; }
     var m = hash.match(/^#\/chat\/(\d+)$/);
-    if (m) { renderChat(Number(m[1])); return; }
+    if (m) {
+      renderChat(Number(m[1]));
+      if (parsed.query.from_phone === "1") {
+        // 从手机弹窗带回：聊天页可能还在异步拉取，等输入框真正出现再聚焦（最多约 4 秒）。
+        var focusSeq = state.renderSeq;
+        var focusTries = 0;
+        var tryFocus = function () {
+          if (focusSeq !== state.renderSeq) return;
+          var inp = document.getElementById("chat-input");
+          if (inp && document.querySelector("#chat-thread .msg")) { inp.focus(); return; }
+          if (++focusTries < 25) setTimeout(tryFocus, 160);
+          else if (inp) inp.focus();
+        };
+        setTimeout(tryFocus, 160);
+      }
+      return;
+    }
     var mm = hash.match(/^#\/memory\/(\d+)$/);
     if (mm) { renderMemory(Number(mm[1])); return; }
     location.replace("#/");
@@ -5768,6 +5807,14 @@
       });
     }
     window.addEventListener("hashchange", route);
+    window.KYPhoneHost = {
+      api: api,
+      esc: esc,
+      money: money,
+      showToast: showToast,
+      invalidateChatCache: invalidateChatCache,
+      getState: function () { return state; }
+    };
     setInterval(refreshRosterQuietly, 15000);
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden) refreshRosterQuietly();

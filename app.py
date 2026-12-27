@@ -47,9 +47,12 @@ except Exception:  # 本地精简运行时可能没有 requests；线上用它�
 
 
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 VENDOR_DIR = HERE / "vendor"
 if VENDOR_DIR.is_dir() and str(VENDOR_DIR) not in sys.path:
     sys.path.insert(0, str(VENDOR_DIR))
+import phone_engine  # noqa: E402
 STATIC_DIR = HERE / "static"
 DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
@@ -70,7 +73,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.114-2026-12-27"
+BUILD = "0.12.115-2026-12-27"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -660,11 +663,12 @@ COOKIE_SECRET = _cookie_secret()
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, message: str, code: str = ""):
+    def __init__(self, status: int, message: str, code: str = "", extra: Optional[Dict[str, Any]] = None):
         super().__init__(message)
         self.status = status
         self.message = message
         self.code = code
+        self.extra = extra or {}
 
 
 def now_ts() -> int:
@@ -1197,13 +1201,18 @@ def init_db() -> None:
             conn.execute("ALTER TABLE messages ADD COLUMN translation_lang TEXT NOT NULL DEFAULT ''")
         if "translated_content" not in mcols:
             conn.execute("ALTER TABLE messages ADD COLUMN translated_content TEXT NOT NULL DEFAULT ''")
+        if "meta_json" not in mcols:
+            conn.execute("ALTER TABLE messages ADD COLUMN meta_json TEXT NOT NULL DEFAULT ''")
         fcols = {r[1] for r in conn.execute("PRAGMA table_info(feedback)").fetchall()}
         if "reply" not in fcols:
             conn.execute("ALTER TABLE feedback ADD COLUMN reply TEXT NOT NULL DEFAULT ''")
         if "reply_at" not in fcols:
             conn.execute("ALTER TABLE feedback ADD COLUMN reply_at INTEGER NOT NULL DEFAULT 0")
+        phone_engine.init_phone_schema(conn)
+        phone_engine.reap_expired_phone_holds(conn)
         seed_admin(conn)
         conn.execute("PRAGMA journal_mode = WAL")
+    _ensure_phone_reaper_thread()
 
 
 def seed_admin(conn: sqlite3.Connection) -> None:
@@ -1479,11 +1488,24 @@ def message_balance_after_map(conn: sqlite3.Connection, rows) -> Dict[str, int]:
 def messages_for(conn: sqlite3.Connection, persona_id: int) -> List[Dict[str, Any]]:
     rows = conn.execute(
         "SELECT id, role, content, created_at, cost_cents, edited_at, image_id, "
-        "translated_content FROM messages "
+        "translated_content, meta_json FROM messages "
         "WHERE persona_id = ? ORDER BY id",
         (persona_id,),
     ).fetchall()
-    out = [dict(x) for x in rows]
+    out = []
+    for x in rows:
+        d = dict(x)
+        meta_raw = str(d.pop("meta_json", "") or "").strip()
+        phone_ctx = ""
+        if meta_raw:
+            try:
+                meta = json.loads(meta_raw)
+                if isinstance(meta, dict) and meta.get("source") == "phone_reaction":
+                    phone_ctx = clean_text(meta.get("target_summary"), 60)
+            except Exception:
+                pass
+        d["phone_context"] = phone_ctx
+        out.append(d)
     bals = message_balance_after_map(conn, rows)
     for x in out:
         x["balance_after_cents"] = bals.get(str(x["id"]))
@@ -2045,8 +2067,24 @@ def pick_history(rows: Iterable[sqlite3.Row]) -> List[Dict[str, str]]:
     items = list(rows)
     chosen: List[Dict[str, str]] = []
     total = 0
-    for r in reversed(items):
+    n_total = len(items)
+    for rev_idx, r in enumerate(reversed(items)):
         content = _message_text_with_image(r)
+        # 仅当最近 6 条内包含玩家点击手机反应弹窗带回主聊天的消息时，附上单句语境锚点；
+        # 普通手机条目绝不进入日常聊天上下文，旧轮次也自动褪去该临时前缀。
+        if rev_idx < 6:
+            try:
+                meta_raw = str(r["meta_json"] or "").strip()
+            except (KeyError, IndexError):
+                meta_raw = ""
+            if meta_raw:
+                try:
+                    meta = json.loads(meta_raw)
+                    if isinstance(meta, dict) and meta.get("source") == "phone_reaction":
+                        tsum = clean_text(meta.get("target_summary"), 60) or "翻看了你的手机"
+                        content = f"（语境：玩家刚刚在你的手机里{tsum}，你主动发消息对玩家说：）\n{content}"
+                except Exception:
+                    pass
         t = approx_tokens(content)
         if chosen and total + t > HISTORY_TOKEN_BUDGET:
             break
@@ -3162,6 +3200,451 @@ def chat_in_progress(pid: int) -> bool:
     return bool(lock is not None and lock.locked())
 
 
+_phone_reaper_guard = threading.Lock()
+_phone_reaper_started = False
+
+
+def _ensure_phone_reaper_thread() -> None:
+    global _phone_reaper_started
+    with _phone_reaper_guard:
+        if _phone_reaper_started:
+            return
+        _phone_reaper_started = True
+
+    def _loop() -> None:
+        while True:
+            time.sleep(15.0)
+            try:
+                with _db_lock, db() as conn:
+                    phone_engine.reap_expired_phone_holds(conn)
+            except Exception:
+                pass
+
+    threading.Thread(target=_loop, daemon=True, name="ky-phone-reaper").start()
+
+
+def _run_phone_job_worker(job_id: int) -> None:
+    """后台执行整机一键补写：原子领取 → 无锁调模型 + JSON 校验 → 单事务写库并只退不补结算。"""
+    claim_token = secrets.token_hex(16)
+    now = now_ts()
+    lease_until = now + phone_engine.PHONE_JOB_LEASE_SEC
+    try:
+        with _db_lock, db() as conn:
+            job = conn.execute(
+                "SELECT * FROM phone_jobs WHERE id = ? AND state = 'pending'",
+                (job_id,),
+            ).fetchone()
+            if not job:
+                return
+            if int(job["expires_at"] or 0) <= now:
+                phone_engine.reap_expired_phone_holds(conn, now)
+                return
+            cur = conn.execute(
+                "UPDATE phone_jobs SET state = 'running', stage = 'context', "
+                "attempt = attempt + 1, token = ?, lease_until = ?, started_at = ? "
+                "WHERE id = ? AND state = 'pending'",
+                (claim_token, lease_until, now, job_id),
+            )
+            if cur.rowcount != 1:
+                return
+            pid = int(job["persona_id"])
+            uid = int(job["owner_id"])
+            hold_cents = int(job["hold_cents"] or 0)
+            base_msg_id = int(job["base_message_id"] or 0)
+            base_evt_id = int(job["base_event_id"] or 0)
+            job_created_at = int(job["created_at"] or now)
+
+            prow = conn.execute(
+                "SELECT * FROM personas WHERE id = ? AND owner_id = ?",
+                (pid, uid),
+            ).fetchone()
+            if not prow:
+                conn.execute(
+                    "UPDATE phone_jobs SET state = 'void', error_code = 'persona_deleted', "
+                    "charged_cents = 0, refunded_cents = hold_cents, finished_at = ? WHERE id = ?",
+                    (now, job_id),
+                )
+                if hold_cents > 0:
+                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (hold_cents, uid))
+                return
+
+            persona_name = str(prow["name"] or "角色")
+            card = card_from_row(prow)
+            source_text = str(prow["source_text"] or "")
+            chat_primary = effective_chat_model(prow)
+            mem = memory_for(conn, pid)
+            is_initial = not phone_engine.is_phone_initialized(conn, pid)
+
+            snap_rows = conn.execute(
+                "SELECT id, role, content, created_at, edited_at, meta_json FROM messages "
+                "WHERE persona_id = ? AND id <= ? ORDER BY id",
+                (pid, base_msg_id),
+            ).fetchall()
+            snap_msgs: List[Dict[str, Any]] = []
+            allowed_msg_ids: set = set()
+            min_msg_ts = 0
+            for r in snap_rows:
+                mraw = str(r["meta_json"] or "").strip()
+                if mraw and '"phone_reaction"' in mraw:
+                    continue
+                mid_val = int(r["id"])
+                allowed_msg_ids.add(mid_val)
+                cts = int(r["created_at"] or 0)
+                if cts > 0 and (min_msg_ts == 0 or cts < min_msg_ts):
+                    min_msg_ts = cts
+                snap_msgs.append({
+                    "id": mid_val,
+                    "role": str(r["role"]),
+                    "content": str(r["content"] or ""),
+                    "created_at": cts,
+                })
+
+            events = phone_engine._contact_events_for_prompt(conn, pid, base_evt_id)
+            allowed_events = {int(e["id"]): int(e["current_rev"]) for e in events}
+            existing_prof = phone_engine.profile_payload(conn, pid, uid, card) if not is_initial else None
+            existing_contacts = phone_engine.list_contacts_payload(conn, pid) if not is_initial else []
+            existing_titles: Dict[str, List[str]] = {"memo": [], "search": [], "bank_tx": [], "shop_item": []}
+            if not is_initial:
+                for it_row in conn.execute(
+                    "SELECT module, title FROM phone_items WHERE persona_id = ? ORDER BY id DESC LIMIT 40",
+                    (pid,),
+                ).fetchall():
+                    existing_titles.setdefault(str(it_row["module"]), []).append(str(it_row["title"]))
+
+        # 释放 DB 锁后构造提示词并调用上游模型
+        prompt_msgs = phone_engine.build_phone_generation_messages(
+            persona_name=persona_name,
+            card=card,
+            source_text=source_text,
+            memory=mem,
+            snapshot_messages=snap_msgs,
+            events=events,
+            existing_profile=existing_prof,
+            existing_contacts=existing_contacts,
+            existing_titles=existing_titles,
+            is_initial=is_initial,
+        )
+
+        with _db_lock, db() as conn:
+            conn.execute(
+                "UPDATE phone_jobs SET stage = 'generating' WHERE id = ? AND state = 'running' AND token = ?",
+                (job_id, claim_token),
+            )
+
+        out_budget = phone_engine.PHONE_JOB_OUTPUT_TOKENS if is_initial else 1900
+        bundle: Optional[Dict[str, Any]] = None
+        actual_cents = 0
+        last_err = ""
+        models_to_try = chain_for(chat_primary)
+
+        for model in models_to_try:
+            real_max_tokens = apply_model_max_tokens_floor(model, out_budget)
+            call_msgs = list(prompt_msgs)
+            for try_idx in range(2):
+                u_box: Dict[str, int] = {}
+                try:
+                    raw_text = upstream_text(
+                        call_msgs,
+                        model,
+                        max_tokens=real_max_tokens,
+                        temperature=0.72,
+                        usage=u_box,
+                        timeout=min(110, max(20, phone_engine.PHONE_JOB_LEASE_SEC - 8)),
+                    )
+                except Exception as e:
+                    last_err = str(e)[:160]
+                    continue
+                parsed = extract_json_object(raw_text)
+                checked = phone_engine.validate_and_normalize_bundle(
+                    raw=parsed,
+                    persona_id=pid,
+                    card=card,
+                    allowed_msg_ids=allowed_msg_ids,
+                    allowed_events=allowed_events,
+                    base_ts=now_ts(),
+                    min_msg_ts=min_msg_ts,
+                    is_initial=is_initial,
+                )
+                if checked is not None:
+                    pt = int(u_box.get("prompt_tokens") or 0) or sum(approx_tokens(m["content"]) for m in call_msgs)
+                    ct = int(u_box.get("completion_tokens") or 0) or approx_tokens(raw_text)
+                    cached_t = int(u_box.get("cached_tokens") or 0)
+                    actual_cents = token_cost_cents(model, pt, ct, cached_t)
+                    bundle = checked
+                    break
+                last_err = "schema_invalid"
+                if try_idx == 0:
+                    call_msgs = list(prompt_msgs) + [
+                        {"role": "assistant", "content": (raw_text or "")[:600]},
+                        {"role": "user", "content": "上一次输出的 JSON 结构不完整或无法解析。请只输出一个完整的合法 JSON 对象，包含 profile、memos、searches、bank_transactions、shop_items、contacts、reactions。"},
+                    ]
+            if bundle is not None:
+                break
+
+        finish_ts = now_ts()
+        with _db_lock, db() as conn:
+            cur_job = conn.execute(
+                "SELECT * FROM phone_jobs WHERE id = ?", (job_id,)
+            ).fetchone()
+            if not cur_job or cur_job["state"] != "running" or cur_job["token"] != claim_token:
+                return
+            if int(cur_job["lease_until"] or 0) <= finish_ts:
+                phone_engine.reap_expired_phone_holds(conn, finish_ts)
+                return
+
+            if bundle is None:
+                conn.execute(
+                    "UPDATE phone_jobs SET state = 'failed', stage = 'failed', error_code = ?, "
+                    "charged_cents = 0, refunded_cents = hold_cents, finished_at = ? "
+                    "WHERE id = ? AND state = 'running' AND token = ?",
+                    ((last_err or "upstream_failed")[:60], finish_ts, job_id, claim_token),
+                )
+                if hold_cents > 0:
+                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (hold_cents, uid))
+                return
+
+            # 提交前复核：角色仍在，且快照内的源消息未被编辑或删除
+            still_persona = conn.execute(
+                "SELECT id FROM personas WHERE id = ? AND owner_id = ?", (pid, uid)
+            ).fetchone()
+            snapshot_mutated = False
+            if not still_persona:
+                snapshot_mutated = True
+            elif allowed_msg_ids:
+                cur_rows = conn.execute(
+                    "SELECT id, edited_at FROM messages WHERE persona_id = ? AND id <= ?",
+                    (pid, base_msg_id),
+                ).fetchall()
+                cur_map = {int(r["id"]): int(r["edited_at"] or 0) for r in cur_rows}
+                for amid in allowed_msg_ids:
+                    if amid not in cur_map or cur_map[amid] > job_created_at:
+                        snapshot_mutated = True
+                        break
+
+            if snapshot_mutated:
+                conn.execute(
+                    "UPDATE phone_jobs SET state = 'void', stage = 'void', error_code = 'source_mutated', "
+                    "charged_cents = 0, refunded_cents = hold_cents, finished_at = ? "
+                    "WHERE id = ? AND state = 'running' AND token = ?",
+                    (finish_ts, job_id, claim_token),
+                )
+                if hold_cents > 0:
+                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (hold_cents, uid))
+                return
+
+            # 1. 写入 / 更新 phone_profiles（增量更新保留已手动切换过的主题与聊天背景）
+            bp = bundle["profile"]
+            old_prof = conn.execute(
+                "SELECT theme_preset, chat_wallpaper, pinned_chat_wall FROM phone_profiles WHERE persona_id = ?",
+                (pid,),
+            ).fetchone()
+            if old_prof:
+                conn.execute(
+                    """
+                    UPDATE phone_profiles
+                       SET city_weather = ?,
+                           lock_tagline = ?,
+                           bank_name = ?,
+                           bank_balance_minor = ?,
+                           updated_at = ?
+                     WHERE persona_id = ?
+                    """,
+                    (bp["city_weather"], bp["lock_tagline"], bp["bank_name"], bp["bank_balance_minor"], finish_ts, pid),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO phone_profiles(
+                        owner_id, persona_id, theme_preset, chat_wallpaper, pinned_chat_wall,
+                        color_mode, clock_weight, card_finish, city_weather, lock_tagline,
+                        bank_name, bank_card_last4, bank_currency, bank_balance_minor,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        uid, pid, bp["theme_preset"], bp["chat_wallpaper"],
+                        bp["color_mode"], bp["clock_weight"], bp["card_finish"],
+                        bp["city_weather"], bp["lock_tagline"], bp["bank_name"],
+                        bp["bank_card_last4"], bp["bank_currency"], bp["bank_balance_minor"],
+                        finish_ts, finish_ts,
+                    ),
+                )
+
+            # 2. 写入 phone_items（memo / search / bank_tx / shop_item）及源消息索引
+            def _insert_items(mod_name: str, items_list: List[Dict[str, Any]]) -> None:
+                for seq_i, it in enumerate(items_list):
+                    cur_i = conn.execute(
+                        """
+                        INSERT INTO phone_items(
+                            owner_id, persona_id, module, job_id, seq, title, body,
+                            meta_json, display_at, event_id, event_rev, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            uid, pid, mod_name, job_id, seq_i, it["title"], it["body"],
+                            json.dumps(it.get("meta") or {}, ensure_ascii=False),
+                            int(it["display_at"]), it.get("event_id"), it.get("event_rev"), finish_ts,
+                        ),
+                    )
+                    iid = int(cur_i.lastrowid)
+                    for smid in it.get("source_ids") or []:
+                        conn.execute(
+                            "INSERT OR IGNORE INTO phone_item_sources(entity_type, entity_id, message_id) VALUES ('item', ?, ?)",
+                            (iid, int(smid)),
+                        )
+
+            _insert_items("memo", bundle["memos"])
+            _insert_items("search", bundle["searches"])
+            _insert_items("bank_tx", bundle["bank_txs"])
+            _insert_items("shop_item", bundle["shop_items"])
+
+            # 3. 写入 / 增量更新 phone_contacts 与 phone_chat_messages
+            contact_key_to_id: Dict[str, int] = {}
+            for r_c in conn.execute("SELECT id, contact_key FROM phone_contacts WHERE persona_id = ?", (pid,)).fetchall():
+                contact_key_to_id[str(r_c["contact_key"])] = int(r_c["id"])
+
+            for c in bundle["contacts"]:
+                ckey = c["contact_key"]
+                last_msg = c["messages"][-1]
+                cid = contact_key_to_id.get(ckey)
+                if cid is None:
+                    cur_c = conn.execute(
+                        """
+                        INSERT INTO phone_contacts(
+                            owner_id, persona_id, contact_key, name, relation_tag,
+                            is_group, avatar_tone, last_message_at, last_preview,
+                            unread_count, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            uid, pid, ckey, c["name"], c["relation_tag"],
+                            1 if c["is_group"] else 0, c["avatar_tone"],
+                            int(last_msg["display_at"]), last_msg["content"][:80],
+                            int(c["unread_count"]), finish_ts,
+                        ),
+                    )
+                    cid = int(cur_c.lastrowid)
+                    contact_key_to_id[ckey] = cid
+                else:
+                    conn.execute(
+                        """
+                        UPDATE phone_contacts
+                           SET last_message_at = MAX(last_message_at, ?),
+                               last_preview = ?,
+                               unread_count = MIN(9, unread_count + ?)
+                         WHERE id = ?
+                        """,
+                        (int(last_msg["display_at"]), last_msg["content"][:80], max(1, int(c["unread_count"])), cid),
+                    )
+                for seq_m, cm in enumerate(c["messages"]):
+                    cur_m = conn.execute(
+                        """
+                        INSERT INTO phone_chat_messages(
+                            owner_id, persona_id, contact_id, job_id, seq,
+                            sender_role, sender_name, msg_type, content, display_at, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'text', ?, ?, ?)
+                        """,
+                        (
+                            uid, pid, cid, job_id, seq_m,
+                            cm["sender_role"], cm["sender_name"], cm["content"],
+                            int(cm["display_at"]), finish_ts,
+                        ),
+                    )
+                    cmid = int(cur_m.lastrowid)
+                    for smid in c.get("source_ids") or []:
+                        conn.execute(
+                            "INSERT OR IGNORE INTO phone_item_sources(entity_type, entity_id, message_id) VALUES ('chat_msg', ?, ?)",
+                            (cmid, int(smid)),
+                        )
+
+            # 4. 写入预埋反应池（0 额外扣费兜底池）
+            for r_item in bundle["reactions"]:
+                tid = contact_key_to_id.get(r_item["contact_key"]) if r_item.get("contact_key") else None
+                cur_r = conn.execute(
+                    """
+                    INSERT INTO phone_reactions(
+                        owner_id, persona_id, source_mode, job_id, state,
+                        trigger_type, target_module, target_id, target_summary,
+                        popup_text, tone_tag, hold_cents, actual_cents,
+                        charged_cents, refunded_cents, created_at
+                    ) VALUES (?, ?, 'prebaked', ?, 'ready', ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?)
+                    """,
+                    (
+                        uid, pid, job_id, r_item["trigger_type"], r_item["target_module"],
+                        tid, r_item["target_summary"], r_item["popup_text"],
+                        r_item["tone_tag"], finish_ts,
+                    ),
+                )
+                rid = int(cur_r.lastrowid)
+                for smid in r_item.get("source_ids") or []:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO phone_item_sources(entity_type, entity_id, message_id) VALUES ('reaction', ?, ?)",
+                        (rid, int(smid)),
+                    )
+
+            # 5. 推进 phone_state 水位并清零 needs_refresh
+            conn.execute(
+                """
+                INSERT INTO phone_state(owner_id, persona_id, through_message_id, through_event_id, needs_refresh, updated_at)
+                VALUES (?, ?, ?, ?, 0, ?)
+                ON CONFLICT(persona_id) DO UPDATE SET
+                    through_message_id = MAX(phone_state.through_message_id, excluded.through_message_id),
+                    through_event_id = MAX(phone_state.through_event_id, excluded.through_event_id),
+                    needs_refresh = 0,
+                    updated_at = excluded.updated_at
+                """,
+                (uid, pid, base_msg_id, base_evt_id, finish_ts),
+            )
+
+            # 6. 严格「只退不补」结算：实付 = MIN(actual_cents, hold_cents)
+            charged = max(0, min(int(actual_cents), hold_cents))
+            refund = max(0, hold_cents - charged)
+            if refund > 0:
+                conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (refund, uid))
+            bal_now = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+            if charged > 0:
+                add_ledger(
+                    conn, uid, "phone", -charged, bal_now,
+                    "补写角色手机 · %s" % persona_name,
+                    "phone_job:%d" % job_id,
+                )
+            conn.execute(
+                """
+                UPDATE phone_jobs
+                   SET state = 'done',
+                       stage = 'done',
+                       actual_cents = ?,
+                       charged_cents = ?,
+                       refunded_cents = ?,
+                       finished_at = ?
+                 WHERE id = ? AND state = 'running' AND token = ?
+                """,
+                (int(actual_cents), charged, refund, finish_ts, job_id, claim_token),
+            )
+    except Exception:
+        traceback.print_exc()
+        try:
+            with _db_lock, db() as conn:
+                row_err = conn.execute(
+                    "SELECT owner_id, hold_cents FROM phone_jobs WHERE id = ? AND state = 'running' AND token = ?",
+                    (job_id, claim_token),
+                ).fetchone()
+                if row_err:
+                    hold_e = max(0, int(row_err["hold_cents"] or 0))
+                    conn.execute(
+                        "UPDATE phone_jobs SET state = 'failed', stage = 'failed', error_code = 'internal_error', "
+                        "charged_cents = 0, refunded_cents = hold_cents, finished_at = ? WHERE id = ?",
+                        (now_ts(), job_id),
+                    )
+                    if hold_e > 0:
+                        conn.execute(
+                            "UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                            (hold_e, int(row_err["owner_id"])),
+                        )
+        except Exception:
+            pass
+
+
 def iter_sse_pieces(resp, usage: Optional[Dict[str, int]] = None) -> Iterator[str]:
     """从上游的 OpenAI 风格 SSE 流里逐个吐出正文片段。"""
     # requests 的 iter_lines 默认 chunk_size=512：SSE 小包会被攒到 512 字节才吐出来，
@@ -3397,6 +3880,8 @@ class Handler(BaseHTTPRequestHandler):
             payload = {"error": e.message}
             if e.code:
                 payload["code"] = e.code
+            if e.extra:
+                payload.update(e.extra)
             self.send_json(e.status, payload)
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -3413,6 +3898,8 @@ class Handler(BaseHTTPRequestHandler):
             payload = {"error": e.message}
             if e.code:
                 payload["code"] = e.code
+            if e.extra:
+                payload.update(e.extra)
             self.send_json(e.status, payload)
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -3428,6 +3915,8 @@ class Handler(BaseHTTPRequestHandler):
             payload = {"error": e.message}
             if e.code:
                 payload["code"] = e.code
+            if e.extra:
+                payload.update(e.extra)
             self.send_json(e.status, payload)
         except Exception:
             traceback.print_exc()
@@ -3442,6 +3931,8 @@ class Handler(BaseHTTPRequestHandler):
             payload = {"error": e.message}
             if e.code:
                 payload["code"] = e.code
+            if e.extra:
+                payload.update(e.extra)
             self.send_json(e.status, payload)
         except Exception:
             self._close_if_body_unread()
@@ -3595,6 +4086,24 @@ class Handler(BaseHTTPRequestHandler):
                 "pending_messages": pending,
                 "update_every": MEMORY_UPDATE_EVERY,
             })
+        m = re.fullmatch(r"/api/personas/(\d+)/phone", path)
+        if m:
+            return self.api_phone_overview(int(m.group(1)))
+        m = re.fullmatch(r"/api/personas/(\d+)/phone/jobs/(\d+)", path)
+        if m:
+            return self.api_phone_job_status(int(m.group(1)), int(m.group(2)))
+        m = re.fullmatch(r"/api/personas/(\d+)/phone/modules/(memo|search|bank_tx|shop_item)/items", path)
+        if m:
+            return self.api_phone_module_items(int(m.group(1)), m.group(2))
+        m = re.fullmatch(r"/api/personas/(\d+)/phone/modules/(memo|search|bank_tx|shop_item)/items/(\d+)", path)
+        if m:
+            return self.api_phone_single_item(int(m.group(1)), m.group(2), int(m.group(3)))
+        m = re.fullmatch(r"/api/personas/(\d+)/phone/contacts", path)
+        if m:
+            return self.api_phone_contacts(int(m.group(1)))
+        m = re.fullmatch(r"/api/personas/(\d+)/phone/contacts/(\d+)/messages", path)
+        if m:
+            return self.api_phone_contact_messages(int(m.group(1)), int(m.group(2)))
         if path.startswith("/api/"):
             raise ApiError(404, "接口不存在。")
         raise ApiError(404, "页面不存在。")
@@ -3662,6 +4171,18 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/personas/(\d+)/chat", path)
         if m:
             return self.api_chat(int(m.group(1)))
+        m = re.fullmatch(r"/api/personas/(\d+)/phone/jobs", path)
+        if m:
+            return self.api_phone_create_job(int(m.group(1)))
+        m = re.fullmatch(r"/api/personas/(\d+)/phone/sessions", path)
+        if m:
+            return self.api_phone_create_session(int(m.group(1)))
+        m = re.fullmatch(r"/api/personas/(\d+)/phone/reactions/live", path)
+        if m:
+            return self.api_phone_live_reaction(int(m.group(1)))
+        m = re.fullmatch(r"/api/personas/(\d+)/phone/reactions/(\d+)/handoff", path)
+        if m:
+            return self.api_phone_reaction_handoff(int(m.group(1)), int(m.group(2)))
         raise ApiError(404, "接口不存在。")
 
     def _delete(self) -> None:
@@ -3671,9 +4192,11 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "接口不存在。")
         pid = int(m.group(1))
         u = self.require_user()
-        with db() as conn:
-            get_persona(conn, pid, int(u["id"]))
-            conn.execute("DELETE FROM personas WHERE id = ? AND owner_id = ?", (pid, u["id"]))
+        uid = int(u["id"])
+        with _db_lock, db() as conn:
+            get_persona(conn, pid, uid)
+            phone_engine.on_persona_deleting(conn, pid, uid)
+            conn.execute("DELETE FROM personas WHERE id = ? AND owner_id = ?", (pid, uid))
         return self.send_json(200, {"ok": True})
 
     def _patch(self) -> None:
@@ -3683,6 +4206,9 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/personas/(\d+)/appearance", path)
         if m:
             return self.api_patch_persona_appearance(int(m.group(1)))
+        m = re.fullmatch(r"/api/personas/(\d+)/phone/profile", path)
+        if m:
+            return self.api_phone_patch_profile(int(m.group(1)))
         m = re.fullmatch(r"/api/messages/(\d+)", path)
         if m:
             return self.api_edit_message(int(m.group(1)))
@@ -4963,15 +5489,18 @@ class Handler(BaseHTTPRequestHandler):
                 m = get_message(conn, mid, uid)
                 if int(m["persona_id"]) != pid:
                     raise ApiError(400, "这条消息不属于这个角色。")
-                after = conn.execute(
-                    "SELECT COUNT(*) FROM messages WHERE persona_id = ? AND id > ?", (pid, mid)
-                ).fetchone()[0]
+                after_rows = conn.execute(
+                    "SELECT id FROM messages WHERE persona_id = ? AND id > ?", (pid, mid)
+                ).fetchall()
+                after_ids = [int(r[0]) for r in after_rows]
+                after = len(after_ids)
                 conn.execute(
                     "UPDATE messages SET content = ?, edited_at = ?, "
                     "translated_content = '', translation = '', translation_lang = '' WHERE id = ?",
                     (content, now_ts(), mid),
                 )
                 conn.execute("DELETE FROM messages WHERE persona_id = ? AND id > ?", (pid, mid))
+                phone_engine.on_messages_mutated(conn, pid, uid, [mid] + after_ids)
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
                 changed = dict(conn.execute(
                     "SELECT id, role, content, created_at, cost_cents, edited_at, image_id, "
@@ -5006,9 +5535,14 @@ class Handler(BaseHTTPRequestHandler):
                 m = get_message(conn, from_id, uid)
                 if int(m["persona_id"]) != pid:
                     raise ApiError(400, "这条消息不属于这个角色。")
+                del_rows = conn.execute(
+                    "SELECT id FROM messages WHERE persona_id = ? AND id >= ?", (pid, from_id)
+                ).fetchall()
+                del_ids = [int(r[0]) for r in del_rows]
                 deleted = conn.execute(
                     "DELETE FROM messages WHERE persona_id = ? AND id >= ?", (pid, from_id)
                 ).rowcount
+                phone_engine.on_messages_mutated(conn, pid, uid, del_ids)
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
                 msgs = messages_for(conn, pid)
             schedule_memory_rebuild(pid)
@@ -5052,6 +5586,7 @@ class Handler(BaseHTTPRequestHandler):
                     "DELETE FROM messages WHERE persona_id = ? AND id IN (" + marks + ")",
                     [pid] + ids,
                 ).rowcount
+                phone_engine.on_messages_mutated(conn, pid, uid, ids)
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
                 msgs = messages_for(conn, pid)
             schedule_memory_rebuild(pid)
@@ -5172,7 +5707,7 @@ class Handler(BaseHTTPRequestHandler):
                     if target["role"] != "assistant":
                         raise ApiError(400, "只能重新生成角色的回复。")
                     all_rows = conn.execute(
-                        "SELECT role, content, image_desc FROM messages "
+                        "SELECT role, content, image_desc, meta_json FROM messages "
                         "WHERE persona_id = ? AND id < ? ORDER BY id",
                         (pid, regenerate_id),
                     ).fetchall()
@@ -5204,7 +5739,7 @@ class Handler(BaseHTTPRequestHandler):
                         user_msg_id = cur.lastrowid
                     conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (ts, pid))
                     all_rows = conn.execute(
-                        "SELECT role, content, image_desc FROM messages WHERE persona_id = ? ORDER BY id",
+                        "SELECT role, content, image_desc, meta_json FROM messages WHERE persona_id = ? ORDER BY id",
                         (pid,),
                     ).fetchall()
                     memory = memory_for(conn, pid)
@@ -5517,7 +6052,14 @@ class Handler(BaseHTTPRequestHandler):
 
             with _db_lock, db() as conn:
                 if regenerate_id:
+                    regen_rows = conn.execute(
+                        "SELECT id FROM messages WHERE persona_id = ? AND id >= ?",
+                        (pid, regenerate_id),
+                    ).fetchall()
                     conn.execute("DELETE FROM messages WHERE persona_id = ? AND id >= ?", (pid, regenerate_id))
+                    phone_engine.on_messages_mutated(
+                        conn, pid, uid, [int(r[0]) for r in regen_rows]
+                    )
                 cur = conn.execute(
                     "INSERT INTO messages (persona_id, role, content, model, created_at, cost_cents, "
                     "image_id, translated_content) "
@@ -5567,6 +6109,633 @@ class Handler(BaseHTTPRequestHandler):
                 if _chat_cancel_events.get(pid) is cancel_evt:
                     _chat_cancel_events.pop(pid, None)
             lock.release()
+
+    # ---------- 角色手机（查 TA 的手机 v1.0） ----------
+
+    def api_phone_overview(self, pid: int) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        with _db_lock, db() as conn:
+            row = get_persona(conn, pid, uid)
+            phone_engine.reap_expired_phone_holds(conn)
+            card = card_from_row(row)
+            model = effective_chat_model(row)
+            overview = phone_engine.build_phone_overview(
+                conn, row, card, model, approx_tokens, token_cost_cents, apply_model_max_tokens_floor
+            )
+            bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+            overview["balance_cents"] = bal
+        return self.send_json(200, overview)
+
+    def api_phone_create_job(self, pid: int) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json()
+        try:
+            accept_max = int(body.get("accept_max_cents"))
+        except (TypeError, ValueError):
+            raise ApiError(400, "缺少确认的价格上限。")
+        if accept_max < 0:
+            raise ApiError(400, "确认的价格上限不对。")
+        if not (UPSTREAM_KEY or POJIA_KEY):
+            raise ApiError(500, "服务器还没有配置上游 key。")
+
+        spawn_job_id: Optional[int] = None
+        early_resp: Optional[Tuple[int, Dict[str, Any]]] = None
+        with _db_lock, db() as conn:
+            row = get_persona(conn, pid, uid)
+            phone_engine.reap_expired_phone_holds(conn)
+            existing = conn.execute(
+                "SELECT * FROM phone_jobs WHERE persona_id = ? AND state IN ('pending', 'running') LIMIT 1",
+                (pid,),
+            ).fetchone()
+            if existing:
+                bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                early_resp = (200, {
+                    "ok": True,
+                    "reused": True,
+                    "job": phone_engine.job_payload(existing),
+                    "balance_cents": bal,
+                })
+            else:
+                card = card_from_row(row)
+                model = effective_chat_model(row)
+                initialized = phone_engine.is_phone_initialized(conn, pid)
+                fresh_quote, _, has_updates = phone_engine.compute_phone_quotes(
+                    conn, row, card, model, approx_tokens, token_cost_cents, apply_model_max_tokens_floor
+                )
+                if initialized and not has_updates:
+                    raise ApiError(
+                        409,
+                        "目前还没有新内容需要补写。",
+                        "no_updates",
+                        {"fresh_quote": fresh_quote},
+                    )
+                need_cents = int(fresh_quote["max_cents"])
+                if need_cents > accept_max:
+                    raise ApiError(
+                        409,
+                        "刚才新增了对话内容，本次上限更新为 ¥%.2f，请重新确认。" % (need_cents / 100.0),
+                        "quote_changed",
+                        {"fresh_quote": fresh_quote},
+                    )
+
+                have_cents = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                if have_cents < need_cents:
+                    shortfall = need_cents - have_cents
+                    raise ApiError(
+                        402,
+                        "余额还差 ¥%.2f，未预扣、未创建任务。" % (shortfall / 100.0),
+                        "insufficient_balance",
+                        {"shortfall_cents": shortfall, "required_cents": need_cents, "balance_cents": have_cents},
+                    )
+
+                cur_bal = conn.execute(
+                    "UPDATE users SET balance_cents = balance_cents - ? WHERE id = ? AND balance_cents >= ?",
+                    (need_cents, uid, need_cents),
+                )
+                if cur_bal.rowcount != 1:
+                    raise ApiError(402, "余额不足，请先去充值。", "insufficient_balance")
+
+                ts = now_ts()
+                cur_job = conn.execute(
+                    """
+                    INSERT INTO phone_jobs(
+                        owner_id, persona_id, state, stage, attempt, expires_at,
+                        quote_hash, quote_cents, hold_cents, base_message_id, base_event_id, created_at
+                    ) VALUES (?, ?, 'pending', 'queued', 0, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        uid, pid, ts + phone_engine.PHONE_JOB_TTL_SEC,
+                        fresh_quote["quote_hash"], need_cents, need_cents,
+                        int(fresh_quote["base_message_id"]), int(fresh_quote["base_event_id"]), ts,
+                    ),
+                )
+                spawn_job_id = int(cur_job.lastrowid)
+                created_row = conn.execute("SELECT * FROM phone_jobs WHERE id = ?", (spawn_job_id,)).fetchone()
+                bal_after = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+
+        if early_resp is not None:
+            return self.send_json(early_resp[0], early_resp[1])
+
+        if spawn_job_id:
+            threading.Thread(
+                target=_run_phone_job_worker,
+                args=(spawn_job_id,),
+                daemon=True,
+                name="ky-phone-job-%d" % spawn_job_id,
+            ).start()
+        return self.send_json(201, {
+            "ok": True,
+            "reused": False,
+            "job": phone_engine.job_payload(created_row),
+            "balance_cents": bal_after,
+        })
+
+    def api_phone_job_status(self, pid: int, jid: int) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        with _db_lock, db() as conn:
+            get_persona(conn, pid, uid)
+            phone_engine.reap_expired_phone_holds(conn)
+            row = conn.execute(
+                "SELECT * FROM phone_jobs WHERE id = ? AND persona_id = ? AND owner_id = ?",
+                (jid, pid, uid),
+            ).fetchone()
+            if not row:
+                raise ApiError(404, "没有找到这个补写任务。")
+            bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+        return self.send_json(200, {
+            "job": phone_engine.job_payload(row),
+            "balance_cents": bal,
+        })
+
+    def api_phone_module_items(self, pid: int, module: str) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        qs = parse_qs(urlparse(self.path).query)
+        try:
+            limit = int((qs.get("limit") or ["30"])[0])
+        except (TypeError, ValueError):
+            limit = 30
+        try:
+            before_id = int((qs.get("before_id") or ["0"])[0])
+        except (TypeError, ValueError):
+            before_id = 0
+        with db() as conn:
+            get_persona(conn, pid, uid)
+            items = phone_engine.list_module_items(conn, pid, module, limit=limit, before_id=before_id)
+        return self.send_json(200, {"module": module, "items": items})
+
+    def api_phone_single_item(self, pid: int, module: str, iid: int) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        with db() as conn:
+            get_persona(conn, pid, uid)
+            item = phone_engine.get_single_item(conn, pid, module, iid)
+        if not item:
+            raise ApiError(404, "没有找到这条记录。")
+        return self.send_json(200, {"item": item})
+
+    def api_phone_contacts(self, pid: int) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        with db() as conn:
+            get_persona(conn, pid, uid)
+            contacts = phone_engine.list_contacts_payload(conn, pid)
+        return self.send_json(200, {"contacts": contacts})
+
+    def api_phone_contact_messages(self, pid: int, cid: int) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        with _db_lock, db() as conn:
+            get_persona(conn, pid, uid)
+            payload = phone_engine.contact_messages_payload(conn, pid, cid, mark_read=True)
+        if not payload:
+            raise ApiError(404, "没有找到这位联系人。")
+        return self.send_json(200, payload)
+
+    def api_phone_patch_profile(self, pid: int) -> None:
+        """切换该角色手机的审美聊天背景或主题预设（纯配置写入，不调用模型、不扣费）。"""
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json()
+        with _db_lock, db() as conn:
+            row = get_persona(conn, pid, uid)
+            card = card_from_row(row)
+            cur_prof = phone_engine.profile_payload(conn, pid, uid, card)
+            theme = clean_text(body.get("theme_preset"), 32) or cur_prof["theme_preset"]
+            if theme not in phone_engine.THEME_PRESETS:
+                raise ApiError(400, "不支持这个手机主题。")
+            cwall = clean_text(body.get("chat_wallpaper"), 32) or cur_prof["chat_wallpaper"]
+            if cwall not in phone_engine.VALID_CHAT_WALLPAPERS:
+                raise ApiError(400, "不支持这张聊天背景。")
+            pwall = clean_text(body.get("pinned_chat_wall"), 32) if "pinned_chat_wall" in body else cur_prof["pinned_chat_wall"]
+            if pwall and pwall not in phone_engine.VALID_CHAT_WALLPAPERS:
+                raise ApiError(400, "不支持这张专属聊天背景。")
+            preset = phone_engine.THEME_PRESETS[theme]
+            ts = now_ts()
+            exists = conn.execute("SELECT 1 FROM phone_profiles WHERE persona_id = ?", (pid,)).fetchone()
+            if exists:
+                conn.execute(
+                    """
+                    UPDATE phone_profiles
+                       SET theme_preset = ?, chat_wallpaper = ?, pinned_chat_wall = ?,
+                           color_mode = ?, clock_weight = ?, card_finish = ?, updated_at = ?
+                     WHERE persona_id = ?
+                    """,
+                    (theme, cwall, pwall, preset["color_mode"], preset["clock_weight"], preset["card_finish"], ts, pid),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO phone_profiles(
+                        owner_id, persona_id, theme_preset, chat_wallpaper, pinned_chat_wall,
+                        color_mode, clock_weight, card_finish, city_weather, lock_tagline,
+                        bank_name, bank_card_last4, bank_currency, bank_balance_minor,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        uid, pid, theme, cwall, pwall,
+                        preset["color_mode"], preset["clock_weight"], preset["card_finish"],
+                        cur_prof["city_weather"], cur_prof["lock_tagline"],
+                        cur_prof["bank_name"], cur_prof["bank_card_last4"],
+                        cur_prof["bank_currency"], cur_prof["bank_balance_minor"],
+                        ts, ts,
+                    ),
+                )
+            updated = phone_engine.profile_payload(conn, pid, uid, card)
+        return self.send_json(200, {"ok": True, "profile": updated})
+
+    def api_phone_create_session(self, pid: int) -> None:
+        """进入手机时登记实时调模型吐槽会话预算上限（不预扣，仅按实际触发结算）。"""
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json()
+        live_enabled = bool(body.get("live_enabled", True))
+        with _db_lock, db() as conn:
+            row = get_persona(conn, pid, uid)
+            card = card_from_row(row)
+            model = effective_chat_model(row)
+            _, live_quote, _ = phone_engine.compute_phone_quotes(
+                conn, row, card, model, approx_tokens, token_cost_cents, apply_model_max_tokens_floor
+            )
+            per_cap = int(live_quote["per_call_cap_cents"])
+            max_cnt = int(live_quote["max_live_count"])
+            max_bud = int(live_quote["max_budget_cents"])
+            if live_enabled and "accept_per_call_cap_cents" in body:
+                try:
+                    acc_per = int(body.get("accept_per_call_cap_cents") or 0)
+                except (TypeError, ValueError):
+                    acc_per = 0
+                if acc_per < per_cap:
+                    raise ApiError(
+                        409,
+                        "单条实时反应上限已更新为 ¥%.2f，请重新确认。" % (per_cap / 100.0),
+                        "quote_changed",
+                        {"live_reaction_quote": live_quote},
+                    )
+            ts = now_ts()
+            cur = conn.execute(
+                """
+                INSERT INTO phone_live_sessions(
+                    owner_id, persona_id, live_enabled, per_call_cap_cents,
+                    max_live_count, used_live_count, max_budget_cents, spent_cents,
+                    last_triggered_at, expires_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, 0, ?, 0, 0, ?, ?)
+                """,
+                (
+                    uid, pid, 1 if live_enabled else 0, per_cap,
+                    max_cnt, max_bud, ts + phone_engine.PHONE_LIVE_SESSION_TTL_SEC, ts,
+                ),
+            )
+            sid = int(cur.lastrowid)
+        return self.send_json(200, {
+            "ok": True,
+            "session": {
+                "id": sid,
+                "live_enabled": live_enabled,
+                "per_call_cap_cents": per_cap,
+                "max_live_count": max_cnt,
+                "used_live_count": 0,
+                "remaining_count": max_cnt if live_enabled else 0,
+                "max_budget_cents": max_bud,
+                "spent_cents": 0,
+            },
+        })
+
+    def api_phone_live_reaction(self, pid: int) -> None:
+        """实时调模型生成查手机顶部反应弹窗；冷却/超额/余额不足/超时自动全额退款并降级预埋反应（0 费）。"""
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json()
+        trigger_type = clean_text(body.get("trigger_type"), 24)
+        if trigger_type not in phone_engine.VALID_TRIGGER_TYPES:
+            raise ApiError(400, "不支持这个触发类型。")
+        target_module = clean_text(body.get("target_module"), 24)
+        target_id: Optional[int] = None
+        if body.get("target_id") not in (None, "", 0, "0"):
+            try:
+                target_id = int(body.get("target_id"))
+            except (TypeError, ValueError):
+                target_id = None
+        session_id: Optional[int] = None
+        if body.get("session_id") not in (None, "", 0, "0"):
+            try:
+                session_id = int(body.get("session_id"))
+            except (TypeError, ValueError):
+                session_id = None
+
+        ts = now_ts()
+        live_rid: Optional[int] = None
+        hold_cents = 0
+        early_payload: Optional[Dict[str, Any]] = None
+
+        with _db_lock, db() as conn:
+            row = get_persona(conn, pid, uid)
+            phone_engine.reap_expired_phone_holds(conn, ts)
+            if not phone_engine.is_phone_initialized(conn, pid):
+                early_payload = {"popup": None, "reason": "uninitialized"}
+            else:
+                # 1. 全局冷却校验（20 秒）
+                last_row = conn.execute(
+                    "SELECT MAX(COALESCE(triggered_at, 0)) FROM phone_reactions WHERE persona_id = ?",
+                    (pid,),
+                ).fetchone()
+                last_trig = int((last_row[0] if last_row else 0) or 0)
+                if last_trig > 0 and ts - last_trig < phone_engine.PHONE_REACTION_COOLDOWN_SEC:
+                    early_payload = {
+                        "popup": None,
+                        "reason": "cooldown",
+                        "retry_after": phone_engine.PHONE_REACTION_COOLDOWN_SEC - (ts - last_trig),
+                    }
+
+            if early_payload is None:
+                # 2. 同一目标去重（本轮手机内容下同一 trigger+module+id 不重复弹）
+                dup = conn.execute(
+                    """
+                    SELECT 1 FROM phone_reactions
+                     WHERE persona_id = ? AND state = 'ready' AND triggered_at IS NOT NULL
+                       AND trigger_type = ? AND target_module = ?
+                       AND COALESCE(target_id, -1) = COALESCE(?, -1)
+                     LIMIT 1
+                    """,
+                    (pid, trigger_type, target_module, target_id),
+                ).fetchone()
+                if dup:
+                    early_payload = {"popup": None, "reason": "already_triggered"}
+
+            if early_payload is None:
+                persona_name = str(row["name"] or "角色")
+                card = card_from_row(row)
+                chat_primary = effective_chat_model(row)
+
+                # 读取当前会话授权
+                if session_id:
+                    sess = conn.execute(
+                        "SELECT * FROM phone_live_sessions WHERE id = ? AND persona_id = ? AND owner_id = ? AND expires_at > ?",
+                        (session_id, pid, uid, ts),
+                    ).fetchone()
+                else:
+                    sess = conn.execute(
+                        "SELECT * FROM phone_live_sessions WHERE persona_id = ? AND owner_id = ? AND expires_at > ? "
+                        "ORDER BY id DESC LIMIT 1",
+                        (pid, uid, ts),
+                    ).fetchone()
+
+                can_use_live = False
+                if sess and int(sess["live_enabled"] or 0) == 1 and (UPSTREAM_KEY or POJIA_KEY):
+                    per_cap = int(sess["per_call_cap_cents"])
+                    rem_cnt = int(sess["max_live_count"]) - int(sess["used_live_count"])
+                    rem_bud = int(sess["max_budget_cents"]) - int(sess["spent_cents"])
+                    have_bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                    has_inflight = conn.execute(
+                        "SELECT 1 FROM phone_reactions WHERE persona_id = ? AND source_mode = 'live' AND state = 'pending' LIMIT 1",
+                        (pid,),
+                    ).fetchone()
+                    if has_inflight:
+                        early_payload = {"popup": None, "reason": "inflight"}
+                    elif rem_cnt > 0 and rem_bud >= per_cap and have_bal >= per_cap:
+                        cur_ded = conn.execute(
+                            "UPDATE users SET balance_cents = balance_cents - ? WHERE id = ? AND balance_cents >= ?",
+                            (per_cap, uid, per_cap),
+                        )
+                        if cur_ded.rowcount == 1:
+                            target_summary, target_detail = phone_engine.describe_trigger_target(
+                                conn, pid, trigger_type, target_module, target_id
+                            )
+                            try:
+                                cur_lr = conn.execute(
+                                    """
+                                    INSERT INTO phone_reactions(
+                                        owner_id, persona_id, source_mode, session_id, state,
+                                        trigger_type, target_module, target_id, target_summary,
+                                        hold_cents, created_at
+                                    ) VALUES (?, ?, 'live', ?, 'pending', ?, ?, ?, ?, ?, ?)
+                                    """,
+                                    (uid, pid, int(sess["id"]), trigger_type, target_module, target_id, target_summary, per_cap, ts),
+                                )
+                                live_rid = int(cur_lr.lastrowid)
+                                hold_cents = per_cap
+                                can_use_live = True
+                            except sqlite3.IntegrityError:
+                                conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (per_cap, uid))
+                                early_payload = {"popup": None, "reason": "inflight"}
+
+                if early_payload is None and not can_use_live:
+                    # 无缝降级 0 扣费预埋反应
+                    fb = phone_engine.match_prebaked_fallback(conn, pid, trigger_type, target_module, target_id, ts)
+                    bal_now = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                    rem_c = max(0, int(sess["max_live_count"]) - int(sess["used_live_count"])) if sess and sess["live_enabled"] else 0
+                    early_payload = {
+                        "popup": fb,
+                        "remaining_count": rem_c,
+                        "balance_cents": bal_now,
+                    }
+                elif early_payload is None:
+                    recent_chat = [
+                        {"role": str(r["role"]), "content": str(r["content"] or "")}
+                        for r in conn.execute(
+                            "SELECT role, content FROM messages WHERE persona_id = ? ORDER BY id DESC LIMIT 4",
+                            (pid,),
+                        ).fetchall()
+                    ]
+                    recent_chat.reverse()
+                    recent_popups = [
+                        str(r[0])
+                        for r in conn.execute(
+                            "SELECT popup_text FROM phone_reactions WHERE persona_id = ? AND triggered_at IS NOT NULL "
+                            "ORDER BY triggered_at DESC LIMIT 3",
+                            (pid,),
+                        ).fetchall()
+                    ]
+                    active_sess_id = int(sess["id"])
+
+        if early_payload is not None:
+            return self.send_json(200, early_payload)
+
+        # 释放 DB 锁后调用上游短上下文模型（硬超时 PHONE_LIVE_UPSTREAM_TIMEOUT_SEC）
+        live_msgs = phone_engine.build_live_reaction_messages(
+            persona_name=persona_name,
+            card=card,
+            recent_chat=recent_chat,
+            target_summary=target_summary,
+            target_detail=target_detail,
+            recent_popups=recent_popups,
+        )
+        popup_text = ""
+        actual_cents = 0
+        out_max = apply_model_max_tokens_floor(chat_primary, phone_engine.PHONE_LIVE_REACTION_OUTPUT_TOKENS)
+        u_box: Dict[str, int] = {}
+        try:
+            raw_reply = upstream_text(
+                live_msgs,
+                chat_primary,
+                max_tokens=out_max,
+                temperature=0.85,
+                usage=u_box,
+                timeout=max(1, int(round(phone_engine.PHONE_LIVE_UPSTREAM_TIMEOUT_SEC))),
+            )
+            popup_text = phone_engine.clean_live_popup_text(raw_reply)
+            if popup_text:
+                pt = int(u_box.get("prompt_tokens") or 0) or sum(approx_tokens(m["content"]) for m in live_msgs)
+                ct = int(u_box.get("completion_tokens") or 0) or approx_tokens(raw_reply)
+                cached_t = int(u_box.get("cached_tokens") or 0)
+                actual_cents = token_cost_cents(chat_primary, pt, ct, cached_t)
+        except Exception:
+            popup_text = ""
+
+        done_ts = now_ts()
+        final_payload: Dict[str, Any] = {}
+        with _db_lock, db() as conn:
+            cur_r = conn.execute(
+                "SELECT * FROM phone_reactions WHERE id = ? AND state = 'pending'",
+                (live_rid,),
+            ).fetchone()
+            if not cur_r:
+                # 已被清道夫或删角色处理
+                final_payload = {"popup": None, "reason": "reaped"}
+            elif not popup_text:
+                # 失败或超时：100% 退回预扣，并立即无缝降级匹配预埋反应（0 扣费）
+                conn.execute(
+                    "UPDATE phone_reactions SET state = 'failed', charged_cents = 0, refunded_cents = hold_cents WHERE id = ?",
+                    (live_rid,),
+                )
+                if hold_cents > 0:
+                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (hold_cents, uid))
+                fb = phone_engine.match_prebaked_fallback(conn, pid, trigger_type, target_module, target_id, done_ts)
+                bal_now = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                s_row = conn.execute("SELECT * FROM phone_live_sessions WHERE id = ?", (active_sess_id,)).fetchone()
+                rem_c = max(0, int(s_row["max_live_count"]) - int(s_row["used_live_count"])) if s_row else 0
+                final_payload = {
+                    "popup": fb,
+                    "fallback_from_live": True,
+                    "remaining_count": rem_c,
+                    "balance_cents": bal_now,
+                }
+            else:
+                # 成功：只退不补 MIN(actual, hold)
+                charged = max(0, min(int(actual_cents), hold_cents))
+                refund = max(0, hold_cents - charged)
+                if refund > 0:
+                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (refund, uid))
+                bal_now = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                if charged > 0:
+                    add_ledger(
+                        conn, uid, "phone_live", -charged, bal_now,
+                        "查手机实时反应 · %s" % persona_name,
+                        "phone_reaction:%d" % live_rid,
+                    )
+                conn.execute(
+                    """
+                    UPDATE phone_reactions
+                       SET state = 'ready',
+                           popup_text = ?,
+                           tone_tag = 'live',
+                           actual_cents = ?,
+                           charged_cents = ?,
+                           refunded_cents = ?,
+                           triggered_at = ?
+                     WHERE id = ?
+                    """,
+                    (popup_text, int(actual_cents), charged, refund, done_ts, live_rid),
+                )
+                conn.execute(
+                    """
+                    UPDATE phone_live_sessions
+                       SET used_live_count = used_live_count + 1,
+                           spent_cents = spent_cents + ?,
+                           last_triggered_at = ?
+                     WHERE id = ?
+                    """,
+                    (charged, done_ts, active_sess_id),
+                )
+                s_row = conn.execute("SELECT * FROM phone_live_sessions WHERE id = ?", (active_sess_id,)).fetchone()
+                rem_c = max(0, int(s_row["max_live_count"]) - int(s_row["used_live_count"])) if s_row else 0
+                final_payload = {
+                    "popup": {
+                        "id": live_rid,
+                        "source_mode": "live",
+                        "popup_text": popup_text,
+                        "tone_tag": "live",
+                        "target_summary": target_summary,
+                        "charged_cents": charged,
+                    },
+                    "remaining_count": rem_c,
+                    "balance_cents": bal_now,
+                }
+
+        return self.send_json(200, final_payload)
+
+    def api_phone_reaction_handoff(self, pid: int, rid: int) -> None:
+        """点顶部反应弹窗带回主聊天继续聊：幂等写入一条角色消息与语境锚点（双击不重插）。"""
+        u = self.require_verified()
+        uid = int(u["id"])
+        # 消费可选空请求体，保持 HTTP keep-alive 干净
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 0 and not getattr(self, "_body_read", False):
+                self.rfile.read(min(n, 40000))
+                self._body_read = True
+        except Exception:
+            pass
+
+        lock = chat_lock(pid)
+        if not lock.acquire(blocking=False):
+            raise ApiError(409, "TA 正在主聊天里回复上一条，稍等一下再点。")
+        handoff_payload: Dict[str, Any] = {}
+        try:
+            with _db_lock, db() as conn:
+                get_persona(conn, pid, uid)
+                reac = conn.execute(
+                    "SELECT * FROM phone_reactions WHERE id = ? AND persona_id = ? AND owner_id = ? AND state = 'ready'",
+                    (rid, pid, uid),
+                ).fetchone()
+                if not reac or not str(reac["popup_text"] or "").strip():
+                    raise ApiError(404, "这条手机弹窗记录不存在。")
+
+                existing_mid = int(reac["handoff_message_id"] or 0)
+                still_msg = None
+                if existing_mid > 0:
+                    still_msg = conn.execute(
+                        "SELECT id FROM messages WHERE id = ? AND persona_id = ?",
+                        (existing_mid, pid),
+                    ).fetchone()
+                if still_msg:
+                    handoff_payload = {
+                        "ok": True,
+                        "already_handed_off": True,
+                        "message_id": existing_mid,
+                    }
+                else:
+                    ts = now_ts()
+                    meta_obj = {
+                        "source": "phone_reaction",
+                        "reaction_id": rid,
+                        "target_module": str(reac["target_module"] or ""),
+                        "target_summary": str(reac["target_summary"] or "翻看了手机"),
+                    }
+                    cur_m = conn.execute(
+                        "INSERT INTO messages(persona_id, role, content, model, created_at, cost_cents, meta_json) "
+                        "VALUES (?, 'assistant', ?, 'phone-reaction', ?, 0, ?)",
+                        (pid, str(reac["popup_text"]), ts, json.dumps(meta_obj, ensure_ascii=False)),
+                    )
+                    new_mid = int(cur_m.lastrowid)
+                    conn.execute(
+                        "UPDATE phone_reactions SET handoff_message_id = ?, handed_off_at = ? WHERE id = ?",
+                        (new_mid, ts, rid),
+                    )
+                    conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (ts, pid))
+                    handoff_payload = {
+                        "ok": True,
+                        "already_handed_off": False,
+                        "message_id": new_mid,
+                    }
+        finally:
+            lock.release()
+
+        return self.send_json(200, handoff_payload)
 
 
 def main() -> None:
