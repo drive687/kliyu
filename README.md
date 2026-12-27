@@ -132,22 +132,20 @@
   - **轻点带回主聊天**：点击横幅调用 `POST /api/personas/<pid>/phone/reactions/<rid>/handoff`（幂等防重插），将吐槽写入主线 `messages` 并附带 `来自 <角色> 的手机 · <查看内容>` 胶囊，自动跳回 `#/chat/<pid>` 聚焦输入框，仅在接下来一轮对话中携带单句瞬态语境锚点，平时普通聊天零额外 token 负担。
 - **数据一致性**：主线消息编辑、重生成、截断、多选删除或删除角色时，同事务内通过 `phone_item_sources` 级联清理引用该消息的手机条目、标记 `needs_refresh=1`，并对任何在途预扣 100% 退款。
 - **版本**：BUILD `0.12.115-2026-12-27`；`?v=0.12.115`；SW `kliyu-v65-character-phone`（**仅 staging 测试环境，未合 main / 未上正式**）。
-## 0.12.131 大客户价落地：老非破甲 ×2.4 / 破甲 ×2.5 / 新模型 60% ×2.5（**仅 staging**）
+## 0.12.131 大客户价落地：常规老模型小降、破甲小涨、新模型 60%（**仅 staging**）
 
-- 2026-12-28 02:24 用户转领域通知：新加 grok-4.6 / grok-4.7 / qwen3.8-flash；glm-5.3-flash-uncensored 降价；“已升级到大客户组，一把 key 直接调”。用户随后说“先装进测试环境里”。
-- 实测站内 ZL_KEY 的 `/api/pricing`：`pricing_tier=partner`（大客户专属价）、`authenticated=true`、48 条 / 文本 26 条（原 23 + 3 新）；破甲 key 也 partner。原 fan 价 ≈ partner 价 ×1.0869（所有旧文本进价约 0.92×）。glm-5.3-flash-uncensored 2.49/9.04 → 1.8952/6.3112（约 0.76×，降得最多）。
-- **02:24 时 ZL_KEY 还调不了新模型**：`/v1/models` 21 个无这三只，直调 403“该令牌无权访问模型”；约 02:29 白名单放行后 `/v1/models` 24 个含三只，逐只直调 200、finish stop / content OK（grok-4.7 1.9s、grok-4.6 6.2s、qwen3.8-flash 10.3s；都有 reasoning_tokens）。DSH 的 LINGYU_API_KEY 更早就能看到 47 个、三只 200，所以当时是 token 白名单问题。
-- **定价：第一版按“大客户成本 × 原倍率 2.2”把 20 个旧模型都降了价（d363a8b），用户指出“等于把上游让利原样让掉”，已按讨论结论重定**：
-  - **老非破甲按 token 的 16 个：大客户成本 ×2.4 → 毛利率约 58.3%**。价格和 12-26 的旧价基本持平（+0.0%～1.0% 的向上取整）：claude-sonnet-5-5 99/495 → **100/497**、gemini-3.8-flash 238/1180 → **239/1184**、glm-5.3 608/1906 → **610/1913**、gemini-4-neon 2258/11273 → **2266/11314**、deepseek-v4-pro 2823/8469 → **2833/8499**。
-  - **破甲组 4 个：大客户成本 ×2.5 → 毛利率约 60.0%**：deepseek-v4.1-flash-abliterated **529/1801**（−4.2%）、deepseek-v4.1-flash-1214-abliterated **644/2572**（−4.2%）、glm-5.3-flash-uncensored **474/1578**（−20.7%/−27.3%）、glm-5.3-abliterated **2576/8740**（**+4.5%，用户确认“涨”**）。
-  - **3 个新模型按之前定的 60% 档 ×2.5**（用户纠正：老模型调价不应把新模型也按 ×2.4 带进去）：grok-4.7 **191/573**、grok-4.6 **327/983**、qwen3.8-flash **99/129**。
-  - `gemini-4-argon` 按次 0.16/0.25 没变 → **36/55 分不动**；不鸣 `qwen3.7-plus` **445/1769 不动**。
-  - 精确值用 `/api/pricing` 的 `billing_expr`（不是通知里二位小数）：grok-4.7 0.7636/2.2908、grok-4.6 1.3064/3.9284、qwen3.8-flash 0.3956/0.5152。
-  - baseline 保持上一轮 0.12.108 的 22 个价（date `2026-12-26`）→ `chat_price_changes`：**17 up（16 个非破甲微涨 + glm-5.3-abliterated +4.5%）、3 down、argon/qwen3.7 2 个不变、新 3 个无标签**。argon 的旧 billing tag 随 baseline 刷新清掉。
-- **3 个新模型展示 metadata** 在 `gemini-3.8-flash` 后：Grok 4.7 / Grok 4.6（group Grok，badge 新，注 “xAI 文本模型 · 500K 上下文 …”）、千问 3.8 Flash（group 千问，badge 新，1M 上下文）。
-- 数据-only：BUILD `0.12.131-2026-12-28`；前端 `?v=0.12.130` / SW / index 不动（不弹更新）。`chat_prices.json` 25 个、`model_catalog_fallback.json` 24 条（加 3 新）。
-- 验证：`_test/test_012131_partner_price.py` 全 PASS（最终口径价格/up-down 标签/baseline/catalog/metadata/turns/新三只 no tag）。**已部署 staging**（02:xx、build 0.12.131）；正式仍 0.12.125，没动。
-- 试错留档：d363a8b（×2.2 全表降价）→ 199ff28（加新 3 只 ×2.2）→ d7b4449（老 ×2.4/破甲 ×2.5，但误把新 3 只也乘 2.4）→ 新 3 只改回 60% ×2.5。（本条为最终）
+- 2026-12-28 02:24 用户转领域通知：新加 grok-4.6 / grok-4.7 / qwen3.8-flash；glm-5.3-flash-uncensored 降价；“已升级到大客户组，一把 key 直接调”。用户先说“先装进测试环境里”，随后明确不要按大客户成本 × 旧 2.2 倍率自动降价（“那就等于我没有变化”）。
+- 实测：站内 ZL_KEY 的 `/api/pricing` 为 `pricing_tier=partner`（大客户专属价）、authenticated；文本 26 条（原 23+3 新）。旧文本进价约 0.92× fan 价；glm-5.3-flash-uncensored 2.49/9.04 → 1.8952/6.3112（降最多）。02:24 新模型还 403，约 02:29 ZL_KEY 白名单放行，`/v1/models` 21→24，三只直调 200（grok4.7 1.9s、grok4.6 6.2s、qwen3.8 10.3s，finish stop / OK）。DSH 的 LINGYU_API_KEY 更早就能见 47 个、三只 200。
+- **多轮定价（用户逐步定稿）**：×2.2 全表降价（d363a8b，被否）→ 老非破甲 ×2.4 / 破甲 ×2.5（d7b4449）→ 新模型纠正回 60% ×2.5（400147c）→ **本轮终版：常规老模型小幅度降、破甲小幅度涨**：
+  - **常规老非破甲 16 个：大客户成本 ×2.34 → 比旧价约 −2.0%，毛利率约 57.3%～57.8%**：claude-sonnet-5-5 99/495 → **97/485**、deepseek-flash 49/194 → **48/190**、gemini-3.8-flash 238/1180 → **233/1154**、glm-5.3 608/1906 → **595/1865**、gemini-4-neon 2258/11273 → **2209/11031**、deepseek-v4-pro 2823/8469 → **2763/8287**。
+  - **破甲组 4 个：按旧价 +2.0%（向上取整到分）** → deepseek-v4.1-flash-abliterated **564/1918**、deepseek-v4.1-flash-1214-abliterated **686/2738**、glm-5.3-flash-uncensored **610/2214**、glm-5.3-abliterated **2514/8528**。毛利率分别在 62%/59%/69%/71% 左右（按输入/输出）。
+  - **新 3 个仍按 60% 档 ×2.5（不再动）**：grok-4.7 **191/573**、grok-4.6 **327/983**、qwen3.8-flash **99/129**。
+  - `gemini-4-argon` 按次 36/55、不鸣 `qwen3.7-plus` 445/1769 不动。成本精确值按 billing_expr：grok4.7 0.7636/2.2908、grok4.6 1.3064/3.9284、qwen3.8 0.3956/0.5152。
+  - baseline 仍是 0.12.108 上一轮 22 个价（date `2026-12-26`）→ `chat_price_changes`：**16 down、4 up（破甲四只）、2 个不变、新 3 个无标签**；argon 旧 billing tag 已清。
+- 展示 metadata 在 gemini-3.8-flash 后：Grok 4.7 / Grok 4.6（group Grok，badge 新）/ 千问 3.8 Flash（group 千问）。`chat_prices.json` 25 个、`model_catalog_fallback.json` 24 条。
+- 数据-only：BUILD `0.12.131-2026-12-28`；前端 ?v / SW / index 不动。
+- 验证 `_test/test_012131_partner_price.py` 全 PASS；staging `/api/pricing` 25 个、20 个 price_change（16 down / 4 up）、`/api/models` 25；正式仍 0.12.125 未动。
+- 试错留档：d363a8b（×2.2）→ 199ff28（新3×2.2）→ d7b4449（×2.4/×2.5）→ 400147c（新3回到×2.5）→ 本轮（×2.34 + 破甲旧价+2%）。
 
 ## 0.12.130 跨领域夜间主题（Graphite）+ 置顶公告每次出现 + 露骨色情生图前置拦截（**仅 staging**）
 

@@ -1,18 +1,18 @@
 {
-  "source": "2026-12-28 0.12.131 (staging): 上游大客户组 partner 价。定价按用户确认：老非破甲16个 大客户成本×2.4（毛利率58.3%）；破甲组4个×2.5（60%）；**新模型3个按60%档×2.5**：grok-4.7 191/573、grok-4.6 327/983、qwen3.8-flash 99/129（用户纠正：新模型不跟老模型×2.4，按之前说的60%）；向上取整到分。例：claude-sonnet-5-5 100/497、glm-5.3-abliterated 2576/8740（+4.5%，用户确认涨）、glm-5.3-flash-uncensored 474/1578、deepseek-v4.1-flash-abliterated 529/1801。 gemini-4-argon 按次 36/55 不动；qwen3.7-plus(不鸣) 445/1769 不动。",
+  "source": "2026-12-28 0.12.131 (staging) 第三轮：用户要求「破甲小幅度涨，常规老模型小幅度降」。 常规老非破甲16个：大客户成本 ×2.34 → 相对旧价约 −2.0%（毛利率约57.3–57.8%）； 破甲组4个：相对旧价 +2%（向上取整）→ deepseek-v4.1-flash-abliterated 564/1918、deepseek-v4.1-flash-1214-abliterated 686/2738、glm-5.3-flash-uncensored 610/2214、glm-5.3-abliterated 2514/8528。 新模型3个维持 60% 档×2.5：grok-4.7 191/573、grok-4.6 327/983、qwen3.8-flash 99/129（不再动）。 gemini-4-argon 36/55、qwen3.7-plus 445/1769 不动。",
   "unit": "cents per 1,000,000 tokens for token models; cents per call for mode=per_call models",
   "chat": {
     "claude-sonnet-5-5": {
-      "in": 100,
-      "out": 497
+      "in": 97,
+      "out": 485
     },
     "deepseek-flash": {
-      "in": 49,
-      "out": 195
+      "in": 48,
+      "out": 190
     },
     "deepseek-v4-pro": {
-      "in": 2833,
-      "out": 8499
+      "in": 2763,
+      "out": 8287
     },
     "gemini-4-argon": {
       "mode": "per_call",
@@ -21,76 +21,76 @@
       "long_context_threshold": 100000
     },
     "gemini-3.8-flash": {
-      "in": 239,
-      "out": 1184
+      "in": 233,
+      "out": 1154
     },
     "gemini-4-carbon": {
-      "in": 1855,
-      "out": 9241
+      "in": 1809,
+      "out": 9010
     },
     "gemini-4-hydrogen": {
-      "in": 570,
-      "out": 2822
+      "in": 556,
+      "out": 2752
     },
     "gemini-4-neon": {
-      "in": 2266,
-      "out": 11314
+      "in": 2209,
+      "out": 11031
     },
     "glm-5.3-flash": {
-      "in": 895,
-      "out": 2385
+      "in": 872,
+      "out": 2326
     },
     "gpt-6-astra": {
-      "in": 398,
-      "out": 1988
+      "in": 388,
+      "out": 1938
     },
     "gpt-6.2-sol": {
-      "in": 212,
-      "out": 1040
+      "in": 207,
+      "out": 1014
     },
     "gpt-6.3-astra": {
-      "in": 318,
-      "out": 1590
+      "in": 311,
+      "out": 1551
     },
     "mimo-v2.6-pro": {
-      "in": 299,
-      "out": 597
+      "in": 291,
+      "out": 582
     },
     "minimax-m4": {
-      "in": 405,
-      "out": 1562
+      "in": 394,
+      "out": 1523
     },
     "glm-5.3": {
-      "in": 610,
-      "out": 1913
+      "in": 595,
+      "out": 1865
     },
     "glm-5.3-flashx": {
-      "in": 49,
-      "out": 182
+      "in": 48,
+      "out": 177
     },
     "kimi-k3.1-pro": {
-      "in": 411,
-      "out": 2144
+      "in": 401,
+      "out": 2091
     },
     "qwen3.7-plus": {
       "in": 445,
       "out": 1769
     },
     "deepseek-v4.1-flash-abliterated": {
-      "in": 529,
-      "out": 1801
+      "in": 564,
+      "out": 1918
     },
     "glm-5.3-abliterated": {
-      "in": 2576,
-      "out": 8740
+      "in": 2514,
+      "out": 8528
     },
     "glm-5.3-flash-uncensored": {
-      "in": 474,
-      "out": 1578
+      "in": 610,
+      "out": 2214
     },
     "deepseek-v4.1-flash-1214-abliterated": {
-      "in": 644,
-      "out": 2572
+      "in": 686,
+      "out": 2738
     },
     "grok-4.7": {
       "in": 191,
