@@ -1,5 +1,5 @@
 {
-  "source": "2026-12-28 0.12.131: 上游大客户组(partner)价生效；同口径重算 21 个 token 模型售价（非破甲 ×2.20；破甲便宜档 ×2.40；glm-5.3-abliterated ×2.20; ceil to cent）。 原 fan 价 → partner 价约 ×0.92（多数模型），glm-5.3-flash-uncensored 2.49/9.04 → 1.8952/6.3112。 gemini-4-argon 按次 0.16/0.25 未变 → 36/55 分不动；qwen3.7-plus(不鸣)不动。 新模型 grok-4.6/grok-4.7/qwen3.8-flash 尚未放行 ZL_KEY（403），本轮不加价目、不上架。",
+  "source": "2026-12-28 0.12.131: 上游大客户组(partner)价生效；25 models = 21 token 旧模型 + 3 新模型 + gemini-4-argon 按次。 同口径 ×2.20 / 破甲便宜档 ×2.40 / glm-5.3-abliterated ×2.20，向上取整到分： grok-4.7 168/504（成本 0.7636/2.2908）, grok-4.6 288/865（1.3064/3.9284）, qwen3.8-flash 88/114（0.3956/0.5152）； glm-5.3-flash-uncensored 598/2170→455/1515（成本 2.49/9.04→1.8952/6.3112）。 gemini-4-argon 按次 36/55 不动；qwen3.7-plus(不鸣) 445/1769 不动。 新模型 2026-12-28 02:4x ZL_KEY /v1/models 24 个已含三只，直调 200（grok4.7 1.9s / grok4.6 6.2s / qwen3.8-flash 10.3s）。",
   "unit": "cents per 1,000,000 tokens for token models; cents per call for mode=per_call models",
   "chat": {
     "claude-sonnet-5-5": {
@@ -91,6 +91,18 @@
     "deepseek-v4.1-flash-1214-abliterated": {
       "in": 619,
       "out": 2469
+    },
+    "grok-4.7": {
+      "in": 168,
+      "out": 504
+    },
+    "grok-4.6": {
+      "in": 288,
+      "out": 865
+    },
+    "qwen3.8-flash": {
+      "in": 88,
+      "out": 114
     }
   }
 }

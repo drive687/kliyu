@@ -138,10 +138,10 @@
 - 实测站内 ZL_KEY 的 `/api/pricing`：`pricing_tier=partner`（大客户专属价）；文本 26 条（原 23 + 3 新）；`/api/service-status` 里 4 个相关模型都 healthy。原 fan 价 ≈ partner 价 ×1.0869：所有旧文本进价约 0.92×（例：claude-sonnet-5-5 0.45/2.25 → 0.414/2.07；glm-5.3-flash-uncensored 2.49/9.04 → 1.8952/6.3112）。
 - 按原口径（非破甲 ×2.20；破甲便宜档 ×2.40；glm-5.3-abliterated ×2.20；向上取整到分）重算 21 个按 token 的售价；**20 个降价**（qwen3.7-plus 不鸣不动，gemini-4-argon 按次 16/25 分没变 → 36/55 不动）。例：claude-sonnet-5-5 99/495 → **92/456**、gemini-3.8-flash 238/1180 → **219/1085**、glm-5.3-flashx 49/181 → **45/166**、glm-5.3-flash-uncensored 598/2170 → **455/1515**、deepseek-v4.1-flash-abliterated 552/1880 → **508/1729**。
 - 价格用 `/api/pricing` 的 `billing_expr` 精确值（不是通知里的二位小数）；e.g. qwen3.8-flash 实际 0.3956/0.5152，不是 0.40/0.52。`chat_prices_baseline.json` 抄 0.12.108 的现价（date 保持 `2026-12-26`）→ `chat_price_changes` 20 个 down；argon 的 per_call 基线与现价同形（不再标 billing），qwen3.7-plus 无标签。
-- **3 个新模型还没上架、没写 chat_prices**：ZL_KEY 的 `/v1/models` 仍只有 21 个（不含 grok-4.6/grok-4.7/qwen3.8-flash），直调三只都 403“该令牌无权访问模型 → 需要领域后台把这三只加入 ZL_KEY 的白名单（同上次 gemini-3.8-flash 的流程）。DSH 的 `LINGYU_API_KEY` `/v1/models` 47 个、三只直调都 200（content OK）——说明模型本身可用、是 token 白名单问题。放行后按 ×2.20 的价：grok-4.7 **168/504**、grok-4.6 **288/865**、qwen3.8-flash **88/114**。
+- **3 个新模型已上架 staging**：02:24 初次直调时 ZL_KEY 还是 403“该令牌无权访问模型”（`/v1/models` 21 个）；02:29 左右白名单已放行，`/v1/models` → **24 个**、含 grok-4.6/grok-4.7/qwen3.8-flash，逐只直调 **200**、finish stop / content OK：grok-4.7 1.9s、grok-4.6 6.2s、qwen3.8-flash 10.3s（三只都有 reasoning_tokens）。按 ×2.20 写入 chat_prices：grok-4.7 **168/504**、grok-4.6 **288/865**、qwen3.8-flash **88/114**（用 billing_expr 的 0.7636/2.2908、1.3064/3.9284、0.3956/0.5152，不是通知里四舍五入的价）。metadata 加在 gemini-3.8-flash 下面：Grok 4.7 / Grok 4.6（group Grok）/ 千问 3.8 Flash（group 千问），badge 新；都无 baseline 条目 → 不标涨降。
 - glm-5.3-flash-uncensored 用破甲 key 直调 200（实际返回 model `glm-5.3-flash-abliterated`），新价可以马上生效。
 - 数据-only：BUILD `0.12.131-2026-12-28`；前端 `?v=0.12.130` / SW / index 不动（不弹更新）。
-- 验证：`_test/test_012131_partner_price.py`（新价比对、baseline/labels、未放行的新模型不上目录、argon/qwen 不动）。**已部署 staging**（见下）；正式仍 0.12.125 没动。
+- 验证：`_test/test_012131_partner_price.py`（新价比对、baseline/labels、3 个新模型在目录里、argon/qwen 不动）。**已部署 staging**（见下）；正式仍 0.12.125 没动。
 
 ## 0.12.130 跨领域夜间主题（Graphite）+ 置顶公告每次出现 + 露骨色情生图前置拦截（**仅 staging**）
 
