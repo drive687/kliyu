@@ -102,6 +102,16 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.122 更新公告：角色主动发消息 + 通知栏提醒（已上线）
+
+- 0.12.121 正式版已经上线「角色主动发消息」与 Web Push 通知栏提醒（提交 `62b117f`）。本次只把公告区「更新公告」卡片原来那段「上新自动翻译功能」的文案换成这次新功能：
+  **上新「角色主动发消息」与通知栏提醒！聊天页右上角点「主动消息」，开启通知栏提醒后，TA 会在你离开时主动来找你。可按角色开关、选「克制 / 自然 / 粘人」频率、设免打扰时段、锁屏隐藏正文，还能让 TA 现在发一条试试。连续 2 条未回会自动暂停。安卓 / 电脑浏览器直接开启，iPhone 用 Safari 添加到主屏幕后再开启。**
+- 公告 ID 从 `2026-12-26-auto-translate` 改为 `2026-12-27-proactive-push`；只读过旧更新公告或旧活动公告的用户，仍会看到新更新公告的红点。「已阅，取消提醒」只清这一张，展开侧栏「公告」仍一键全读。活动公告 `2026-12-25-free-parse`、欢迎公告、顶部成年声明都没动。
+- 为了让已装 PWA / 缓存旧静态资源的用户也拿到新公告：`BUILD = 0.12.122-2026-12-27`，index 里 5 处 `?v=0.12.122`（styles.css / square-v3.css / proactive.css / app.js / proactive.js），SW `kliyu-v72-proactive-notice`。前端比 `frontend_version` 会弹「页面需要刷新一下」；**功能代码没改**（proactive_engine.py / proactive.js / proactive.css 原样）。
+- 验证：`_test/browser/check-012122-proactive-notice.mjs` 21 项 PASS（三张公告卡、新文案、新 ID、旧读者重新未读、单卡已阅、刷新持久、侧栏展开全读、390 不横向溢出、0 console/page error）；`_test/browser/check-012122-proactive-notice-prod.mjs` 12 项 PASS（正式站 1440 / 390）。日志：`_test/012122-notice.log`、`_test/012122-notice-prod.log`；截图：`_test/screens/012122-login-proactive-notice-1440.png` / `-390.png`、`012122-prod-login-proactive-notice-1440.png` / `-390.png`。
+- 已上线：main / origin/main `923f9c4`；正式 `/opt/kliyu` 已从 `62b117f` fast-forward 到 `923f9c4` 并重启 `kliyu.service`（active），`health_check.py --json` → `[]`；公网 `/api/health` → build `0.12.122-2026-12-27`、frontend_version `0.12.122`；线上首页 5 处 `?v=0.12.122`、`app.js` 含新公告与新 ID、`sw.js` 为 `kliyu-v72-proactive-notice`。
+- 分支说明：`dev`（`29cb1e9`）另有未上线的「角色手机」等提交，本次没有动它；正式这次从 main 单独发公告版本。
+
 ## 0.12.112 充值不再加尾数 · 订单号一键复制 · 付款备注写订单号 · 已上线
 
 - 没有支付宝 / 微信商户资质，继续用静态收款码 + 人工确认。新订单不再加 1–99 分尾数：`api_order_create()` 去掉 `used` 和 `amt + delta` 分配，新订单 `pay_cents = amount_cents`（用户选 ¥10.50 就付 ¥10.50）。旧订单的 `pay_cents` 保持原值；旧版 pending 订单被同额下单复用时仍按旧应付金额，页面会提示「这张是旧订单」。
