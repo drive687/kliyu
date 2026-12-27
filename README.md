@@ -140,7 +140,7 @@
   3. **深链刷新误报「多人世界模块还没加载完成」**：app.js 的 boot() 在 app.js 执行时立即 fetch /api/me → route() 可能早于后面顺序加载的 world.js/phone.js。修：renderWorlds/renderPhone 在 `window.KYWorld`/`window.KYPhone` 未就绪时每 50ms 重试（最多 ~6 秒），不再第一次就报错。
 - 版本：`BUILD 0.12.128-2026-12-28`；index 9 处 `?v=0.12.128`；SW `kliyu-v77-stage-mobile`。
 - 验证：Playwright 390×844 打开 staging `#/world/2`：修前 scrollWidth 498 → 修后 390；截图目视；deep-link 不再误报；已 started 的 world 直接显示群聊舞台（无 hero/stepper）；`?step=1` 仍能回向导；`goto-step` 回到 creator。`_test/test_012127_world_billing.py` 仍 PASS（计费没动）。
-- 部署：`deploy.sh staging`（仅测试环境）。正式仍 `0.12.125`，没动。
+- 部署：`deploy.sh staging` → staging `d21d7a2`，**2026-12-28 01:43:14** 重启 `kliyu-staging.service`（active），`health_check.py --json → []`；staging `/api/health` → build `0.12.128-2026-12-28` / frontend_version `0.12.128`；index 9 处 `?v=0.12.128`、SW `kliyu-v77-stage-mobile`；Playwright 390×844 实测 deep-link 首开就进群聊舞台、`scrollWidth=390`（修前 498）、`?step=2` 仍回向导、0 page error；截图 `_test/screens/012128-world-mobile-390.png` / `012128-world-stage-desktop.png`。正式仍 `0.12.125`，没动。
 
 ## 0.12.127 1vN 多人世界 · 合入 main 修复 + 计费按站内规则（**仅 staging，未上正式**）
 
