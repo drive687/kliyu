@@ -54,6 +54,7 @@ if VENDOR_DIR.is_dir() and str(VENDOR_DIR) not in sys.path:
     sys.path.insert(0, str(VENDOR_DIR))
 import phone_engine  # noqa: E402
 import proactive_engine  # noqa: E402
+import world_engine  # noqa: E402
 STATIC_DIR = HERE / "static"
 DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
@@ -74,7 +75,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.121-2026-12-27"
+BUILD = "0.12.126-2026-12-28"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -366,7 +367,7 @@ MEMORY_TIMEOUT = 240
 MEMORY_UPDATE_EVERY = 8
 IMAGE_MODEL = "gpt-image-2.5"
 IMAGE_PRICES_CENTS = {"1K": 43}
-IMAGE_SIZES = {"1K": "1024x1024"}
+IMAGE_SIZES = {"1K": "1024x1024", "PORTRAIT": "1024x1536", "LANDSCAPE": "1536x1024"}
 # 2026-12-26：不鸣AI 的 qwen3.7-plus 欠费（余额 0.01 算力，上游 402：余额不足），
 # 图片转述临时改用主上游的 glm-5.3-flashx（实测同图能看图，0.49 / 1.81 元每百万 token）。
 # 充值后想换回：设 KY_IMAGE_DESCRIBE_MODEL=qwen3.7-plus，或把这里的默认值改回去。
@@ -1213,6 +1214,7 @@ def init_db() -> None:
         phone_engine.reap_expired_phone_holds(conn)
         proactive_engine.init_proactive_schema(conn)
         proactive_engine.ensure_vapid_keys(conn)
+        world_engine.init_world_schema(conn)
         seed_admin(conn)
         conn.execute("PRAGMA journal_mode = WAL")
     _ensure_phone_reaper_thread()
@@ -1534,12 +1536,14 @@ def list_personas(conn: sqlite3.Connection, owner_id: int) -> List[Dict[str, Any
         """,
         (owner_id,),
     ).fetchall()
+    linked_map = world_engine.persona_linked_worlds_map(conn, owner_id)
     out = []
     for r in rows:
         card = card_from_row(r)
+        pid_int = int(r["id"])
         out.append(
             {
-                "id": r["id"],
+                "id": pid_int,
                 "name": r["name"],
                 "tagline": card.get("tagline") or "",
                 "type": card.get("type") or "companion",
@@ -1551,7 +1555,8 @@ def list_personas(conn: sqlite3.Connection, owner_id: int) -> List[Dict[str, Any
                 "last_content": clean_text(r["last_content"], 90),
                 "updated_at": r["updated_at"],
                 "created_at": r["created_at"],
-                "avatar": public_appearance(int(r["id"]), parse_appearance(r["appearance"])).get("avatar", ""),
+                "avatar": public_appearance(pid_int, parse_appearance(r["appearance"])).get("avatar", ""),
+                "linked_worlds": linked_map.get(pid_int, []),
             }
         )
     return out
@@ -4033,8 +4038,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_admin_grants()
         if path == "/api/personas":
             u = self.require_user()
-            with db() as conn:
-                return self.send_json(200, {"items": list_personas(conn, int(u["id"]))})
+            uid = int(u["id"])
+            with _db_lock, db() as conn:
+                world_engine.seed_sample_worlds_if_needed(conn, uid, CHAT_MODEL, normalize_card)
+                return self.send_json(200, {"items": list_personas(conn, uid)})
+        if path == "/api/worlds":
+            return self.api_worlds_list()
+        m = re.fullmatch(r"/api/worlds/images/(\d+)", path)
+        if m:
+            return self.api_world_image(int(m.group(1)))
+        m = re.fullmatch(r"/api/worlds/(\d+)", path)
+        if m:
+            return self.api_world_get(int(m.group(1)))
         if path == "/api/models":
             return self.send_json(200, get_chat_models())
         if path == "/api/push/config":
@@ -4063,10 +4078,14 @@ class Handler(BaseHTTPRequestHandler):
                 # 先读 busy 再读消息：反过来会有瞬间「消息里没回复、
                 # busy 又已经 false」的窗口，前端就不会接着等。
                 busy = chat_in_progress(pid)
+                p_payload = persona_payload(row)
+                p_payload["linked_worlds"] = world_engine.persona_linked_worlds_map(
+                    conn, int(u["id"])
+                ).get(pid, [])
                 return self.send_json(
                     200,
                     {
-                        "persona": persona_payload(row),
+                        "persona": p_payload,
                         "messages": messages_for(conn, pid),
                         "chat_busy": busy,
                     },
@@ -4167,6 +4186,19 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_parse()
         if path == "/api/personas":
             return self.api_create()
+        if path == "/api/worlds/parse":
+            return self.api_worlds_parse()
+        if path == "/api/worlds":
+            return self.api_world_create()
+        m = re.fullmatch(r"/api/worlds/(\d+)/generate-scenes", path)
+        if m:
+            return self.api_world_generate_scenes(int(m.group(1)))
+        m = re.fullmatch(r"/api/worlds/(\d+)/chat", path)
+        if m:
+            return self.api_world_chat(int(m.group(1)))
+        m = re.fullmatch(r"/api/worlds/(\d+)/reset-chat", path)
+        if m:
+            return self.api_world_reset_chat(int(m.group(1)))
         if path == "/api/push/subscribe":
             return self.api_push_subscribe()
         if path == "/api/push/unsubscribe":
@@ -4214,6 +4246,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _delete(self) -> None:
         path = urlparse(self.path).path
+        mw = re.fullmatch(r"/api/worlds/(\d+)", path)
+        if mw:
+            return self.api_world_delete(int(mw.group(1)))
         m = re.fullmatch(r"/api/personas/(\d+)", path)
         if not m:
             raise ApiError(404, "接口不存在。")
@@ -4224,6 +4259,7 @@ class Handler(BaseHTTPRequestHandler):
             get_persona(conn, pid, uid)
             phone_engine.on_persona_deleting(conn, pid, uid)
             proactive_engine.on_persona_deleting(conn, pid)
+            world_engine.on_persona_deleting(conn, pid, uid)
             conn.execute("DELETE FROM personas WHERE id = ? AND owner_id = ?", (pid, uid))
         return self.send_json(200, {"ok": True})
 
@@ -4233,6 +4269,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_patch_settings()
         if path == "/api/push/prefs":
             return self.api_push_patch_prefs()
+        mw = re.fullmatch(r"/api/worlds/(\d+)", path)
+        if mw:
+            return self.api_world_patch(int(mw.group(1)))
         m = re.fullmatch(r"/api/personas/(\d+)/proactive", path)
         if m:
             return self.api_persona_proactive_patch(int(m.group(1)))
@@ -5777,6 +5816,10 @@ class Handler(BaseHTTPRequestHandler):
                         (pid,),
                     ).fetchall()
                     memory = memory_for(conn, pid)
+                world_sync_context = (
+                    world_engine.build_persona_world_context(conn, uid, pid)
+                    if card.get("type") == "story" else ""
+                )
 
             if regenerate_id:
                 request_text = ""
@@ -5799,6 +5842,8 @@ class Handler(BaseHTTPRequestHandler):
                 prompt = build_system_prompt(
                     card, source_text, memory, history=history, **kwargs
                 )
+                if world_sync_context:
+                    prompt = prompt + "\n\n" + world_sync_context
                 if phone_inspect_instruction:
                     prompt = prompt + "\n\n" + phone_inspect_instruction
                 return (prompt + "\n\n" + translation_instruction) if translation_instruction else prompt
@@ -7034,6 +7079,617 @@ class Handler(BaseHTTPRequestHandler):
             get_persona(conn, pid, uid)
         result = _trigger_proactive_message(pid, uid, trigger_type="manual_test", bypass_guardrails=True)
         return self.send_json(200, result)
+
+    # ---------- 1vN 多人世界与剧情记忆互通 ----------
+
+    def api_worlds_list(self) -> None:
+        u = self.require_user()
+        uid = int(u["id"])
+        with _db_lock, db() as conn:
+            world_engine.seed_sample_worlds_if_needed(conn, uid, CHAT_MODEL, normalize_card)
+            items = world_engine.list_worlds(conn, uid)
+            bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+            story_personas = [
+                p for p in list_personas(conn, uid) if p.get("type") == "story"
+            ]
+        return self.send_json(200, {
+            "items": items,
+            "balance_cents": bal,
+            "scene_image_cost_cents": world_engine.SCENE_IMAGE_COST_CENTS,
+            "story_personas": story_personas,
+            "samples": {
+                "main_book": world_engine.SAMPLE_WORLDBOOK_TEXT,
+                "addon_book": world_engine.ADDON_WORLDBOOK_TEXT,
+                "tpl_images": world_engine.SAMPLE_TPL_IMAGES,
+            },
+        })
+
+    def api_world_get(self, wid: int) -> None:
+        u = self.require_user()
+        uid = int(u["id"])
+        with db() as conn:
+            detail = world_engine.world_detail(conn, wid, uid)
+            if not detail:
+                raise ApiError(404, "没有找到这座多人世界。")
+            bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+            story_personas = [
+                p for p in list_personas(conn, uid) if p.get("type") == "story"
+            ]
+        return self.send_json(200, {
+            "world": detail,
+            "balance_cents": bal,
+            "scene_image_cost_cents": world_engine.SCENE_IMAGE_COST_CENTS,
+            "story_personas": story_personas,
+        })
+
+    def api_world_create(self) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json(max_bytes=MAX_SOURCE_REQUEST_BYTES)
+        with _db_lock, db() as conn:
+            detail = world_engine.save_world_payload(
+                conn, uid, body, CHAT_MODEL, normalize_card, world_id=None
+            )
+            bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+            personas_now = list_personas(conn, uid)
+        return self.send_json(201, {
+            "world": detail,
+            "balance_cents": bal,
+            "personas": personas_now,
+        })
+
+    def api_world_patch(self, wid: int) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json(max_bytes=MAX_SOURCE_REQUEST_BYTES)
+        with _db_lock, db() as conn:
+            try:
+                detail = world_engine.save_world_payload(
+                    conn, uid, body, CHAT_MODEL, normalize_card, world_id=wid
+                )
+            except ValueError as e:
+                raise ApiError(404, str(e))
+            bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+            personas_now = list_personas(conn, uid)
+        return self.send_json(200, {
+            "world": detail,
+            "balance_cents": bal,
+            "personas": personas_now,
+        })
+
+    def api_world_delete(self, wid: int) -> None:
+        u = self.require_user()
+        uid = int(u["id"])
+        with _db_lock, db() as conn:
+            row = conn.execute(
+                "SELECT id FROM multi_worlds WHERE id = ? AND owner_id = ?",
+                (wid, uid),
+            ).fetchone()
+            if not row:
+                raise ApiError(404, "没有找到这座多人世界。")
+            conn.execute("DELETE FROM multi_worlds WHERE id = ? AND owner_id = ?", (wid, uid))
+            personas_now = list_personas(conn, uid)
+        return self.send_json(200, {"ok": True, "personas": personas_now})
+
+    def api_world_image(self, img_id: int) -> None:
+        u = self.require_user()
+        uid = int(u["id"])
+        with db() as conn:
+            row = conn.execute(
+                "SELECT image, mime FROM multi_world_images WHERE id = ? AND owner_id = ?",
+                (img_id, uid),
+            ).fetchone()
+        if not row:
+            raise ApiError(404, "没有这张空景图。")
+        data = "data:%s;base64,%s" % (
+            row["mime"] or "image/webp",
+            base64.b64encode(row["image"]).decode("ascii"),
+        )
+        return self.send_image_data(data)
+
+    def api_worlds_parse(self) -> None:
+        """多本世界书合并拆解 + 角色去重 + 阶层审美校验（幂等、按实际 token 计费、失败全退）。"""
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json(max_bytes=MAX_SOURCE_REQUEST_BYTES)
+        raw_books = body.get("books") if isinstance(body.get("books"), list) else []
+        include_embedded = bool(body.get("include_embedded", True))
+        uploaded_chars = body.get("uploaded_chars") if isinstance(body.get("uploaded_chars"), list) else []
+        req_id = clean_text(body.get("request_id"), 80)
+
+        books: List[Dict[str, Any]] = []
+        for idx, b in enumerate(raw_books[:20]):
+            if not isinstance(b, dict):
+                continue
+            tx = clean_text(b.get("text"), 300_000)
+            if not tx:
+                continue
+            is_sample = bool(b.get("is_sample")) or (
+                tx.strip() in (
+                    world_engine.SAMPLE_WORLDBOOK_TEXT.strip(),
+                    world_engine.ADDON_WORLDBOOK_TEXT.strip(),
+                    world_engine.SECOND_SAMPLE_TEXT.strip(),
+                )
+            )
+            books.append({
+                "id": clean_text(b.get("id"), 40) or f"b_{idx}",
+                "name": clean_text(b.get("name"), 80) or f"世界书_{idx + 1}.md",
+                "text": tx,
+                "is_sample": is_sample,
+                "charged": bool(b.get("charged")) or is_sample,
+            })
+
+        if not books and not uploaded_chars:
+            raise ApiError(400, "请先上传或粘贴至少一本世界书，或添加独立角色卡。")
+
+        req_hash = hashlib.sha256(
+            json.dumps({"b": [(x["name"], x["text"][:2000], len(x["text"])) for x in books], "e": include_embedded}, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()[:24]
+        if req_id:
+            with db() as conn:
+                idem = conn.execute(
+                    "SELECT req_hash, response_json FROM multi_world_idempotency "
+                    "WHERE owner_id = ? AND scope = 'world_parse' AND req_key = ?",
+                    (uid, req_id),
+                ).fetchone()
+                if idem:
+                    if idem["req_hash"] != req_hash:
+                        raise ApiError(400, "幂等请求内容不一致，请刷新重试。")
+                    cached = json.loads(idem["response_json"])
+                    bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                    cached["balance_cents"] = bal
+                    return self.send_json(200, cached)
+
+        uncharged_custom = [b for b in books if not b["charged"]]
+        parsed: Dict[str, Any]
+        charged_cents = 0
+        used_model = "sample-local"
+
+        if not uncharged_custom:
+            parsed = world_engine.fallback_parse_books(books, include_embedded)
+            with db() as conn:
+                bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+        else:
+            if not (UPSTREAM_KEY or POJIA_KEY):
+                raise ApiError(500, "服务器还没有配置上游模型 key。")
+            combined_parts = []
+            for idx, b in enumerate(books):
+                combined_parts.append(f"=== 世界书 {idx + 1}：{b['name']} ===\n{b['text'][:36000]}")
+            combined_text = "\n\n".join(combined_parts)[:90000]
+            parse_model = MEMORY_MODEL or PARSE_MODEL
+            est_cents = max(1, token_cost_cents(
+                parse_model,
+                approx_tokens(world_engine.WORLDBOOK_PARSE_PROMPT) + approx_tokens(combined_text) + 120,
+                1800,
+            ))
+            with _db_lock, db() as conn:
+                cur = conn.execute(
+                    "UPDATE users SET balance_cents = balance_cents - ? "
+                    "WHERE id = ? AND balance_cents >= ?",
+                    (est_cents, uid, est_cents),
+                )
+                if cur.rowcount != 1:
+                    cur_bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                    raise ApiError(
+                        402,
+                        "余额不足：本次拆解 %d 本世界书预计约 ¥%.2f，当前余额 ¥%.2f。请先充值。"
+                        % (len(uncharged_custom), est_cents / 100.0, cur_bal / 100.0),
+                    )
+
+            usage: Dict[str, int] = {}
+            user_msg = (
+                f"include_embedded={str(include_embedded).lower()}\n"
+                f"共 {len(books)} 本世界书，请合并去重拆解并执行阶层一致性校验：\n\n{combined_text}"
+            )
+            raw_reply = ""
+            try:
+                for cand in pipeline_chain_for(parse_model, CHAT_MODEL):
+                    try:
+                        raw_reply = upstream_text(
+                            [
+                                {"role": "system", "content": world_engine.WORLDBOOK_PARSE_PROMPT},
+                                {"role": "user", "content": user_msg},
+                            ],
+                            cand,
+                            max_tokens=2400,
+                            temperature=0.2,
+                            usage=usage,
+                            timeout=180,
+                        )
+                        if raw_reply and raw_reply.strip():
+                            used_model = cand
+                            break
+                    except UpstreamError:
+                        continue
+                if not raw_reply.strip():
+                    raise UpstreamError("上游模型未返回拆解结果，费用未扣除。")
+            except Exception as e:
+                with _db_lock, db() as conn:
+                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (est_cents, uid))
+                raise ApiError(502, str(e)[:140] if str(e) else "世界书拆解失败，预扣已全额退回。")
+
+            obj = extract_json_object(raw_reply) or {}
+            parsed = world_engine.normalize_parsed_world(obj, books, include_embedded)
+            pt = int(usage.get("prompt_tokens") or 0) or (approx_tokens(world_engine.WORLDBOOK_PARSE_PROMPT) + approx_tokens(combined_text))
+            ct = int(usage.get("completion_tokens") or 0) or max(1, approx_tokens(raw_reply))
+            actual_cents = max(1, min(est_cents * 2, token_cost_cents(used_model, pt, ct, int(usage.get("cached_tokens") or 0))))
+            charged_cents = min(est_cents, actual_cents)
+            refund_diff = est_cents - charged_cents
+            with _db_lock, db() as conn:
+                if refund_diff > 0:
+                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (refund_diff, uid))
+                bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                add_ledger(
+                    conn, uid, "world_parse", -charged_cents, bal,
+                    "1vN 世界书拆解（%d 本）· %s" % (len(uncharged_custom), used_model), "",
+                )
+
+        merged_chars = list(parsed.get("chars") or [])
+        seen_names = {c.get("name") for c in merged_chars if isinstance(c, dict)}
+        for idx, uc in enumerate(uploaded_chars[:16]):
+            if not isinstance(uc, dict):
+                continue
+            uname = clean_text(uc.get("name"), 30)
+            if not uname or uname in seen_names:
+                continue
+            seen_names.add(uname)
+            merged_chars.append({
+                "id": clean_text(uc.get("id"), 32) or f"u_{idx}",
+                "name": uname,
+                "role": clean_text(uc.get("role"), 24) or "独立导入",
+                "room": clean_text(uc.get("room"), 24) or "共享空间",
+                "trait": clean_text(uc.get("trait"), 140) or "由独立角色卡导入，拥有独立记忆分区。",
+                "origin": "uploaded",
+                "enabled": True,
+                "aff": 30,
+                "replies": uc.get("replies") if isinstance(uc.get("replies"), list) and uc.get("replies") else ["收到，按你说的来。", "我记下了，回头细聊。"],
+            })
+        parsed["chars"] = merged_chars
+
+        for b in books:
+            b["charged"] = True
+
+        resp_payload = {
+            "ok": True,
+            "parsed": parsed,
+            "books": [{"id": b["id"], "name": b["name"], "chars": len(b["text"]), "is_sample": b["is_sample"], "charged": True} for b in books],
+            "model": used_model,
+            "charged_cents": charged_cents,
+            "balance_cents": bal,
+        }
+        if req_id:
+            with _db_lock, db() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO multi_world_idempotency(owner_id, scope, req_key, req_hash, response_json, created_at) "
+                    "VALUES (?, 'world_parse', ?, ?, ?, ?)",
+                    (uid, req_id, req_hash, json.dumps(resp_payload, ensure_ascii=False), now_ts()),
+                )
+        return self.send_json(200, resp_payload)
+
+    def api_world_generate_scenes(self, wid: int) -> None:
+        """生成 9:16 / 3:4 / 16:9 无人物空景背景图：内置高级美学与阶层校验，按成功张数扣费，单张失败自动退回。"""
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json()
+        scene_ids = body.get("scene_ids") if isinstance(body.get("scene_ids"), list) else []
+        aspect_ratio = clean_text(body.get("aspect_ratio"), 10) or "9:16"
+        if aspect_ratio not in world_engine.VALID_RATIOS:
+            raise ApiError(400, "不支持这个背景图画幅比例。")
+        if not scene_ids:
+            raise ApiError(400, "请先勾选至少 1 个需要生成空景背景的场景。")
+        if not UPSTREAM_KEY:
+            raise ApiError(500, "服务器还没有配置生图上游 key。")
+
+        lock = world_engine.world_lock(wid)
+        if not lock.acquire(blocking=False):
+            raise ApiError(409, "这座世界正在处理上一项操作，请稍等片刻。")
+        try:
+            with db() as conn:
+                detail = world_engine.world_detail(conn, wid, uid)
+                if not detail:
+                    raise ApiError(404, "没有找到这座多人世界。")
+                scenes = detail.get("scenes") or []
+                aesthetic = body.get("aesthetic") if isinstance(body.get("aesthetic"), dict) else (detail.get("aesthetic") or {})
+                targets = [
+                    sc for sc in scenes
+                    if isinstance(sc, dict)
+                    and sc.get("id") in scene_ids
+                    and not (sc.get("generated") and sc.get("generatedRatio") == aspect_ratio and sc.get("imageUrl"))
+                ]
+                if not targets:
+                    bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                    return self.send_json(200, {"ok": True, "world": detail, "charged_cents": 0, "refunded_cents": 0, "balance_cents": bal, "failed": []})
+
+                blocked = [sc.get("title") for sc in targets if sc.get("mismatch") and not sc.get("overrideRisk")]
+                if blocked:
+                    raise ApiError(400, "场景「%s」存在阶层割裂警告，请先一键替换为同阶层高级场景或确认风险保留后再生成。" % "、".join(blocked))
+
+            unit_cost = world_engine.SCENE_IMAGE_COST_CENTS
+            total_hold = unit_cost * len(targets)
+            with _db_lock, db() as conn:
+                cur = conn.execute(
+                    "UPDATE users SET balance_cents = balance_cents - ? "
+                    "WHERE id = ? AND balance_cents >= ?",
+                    (total_hold, uid, total_hold),
+                )
+                if cur.rowcount != 1:
+                    cur_bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                    raise ApiError(
+                        402,
+                        "余额不足：生成 %d 张 %s 空景图需 ¥%.2f（¥%.2f/张），当前余额 ¥%.2f。请先充值或改用免费纯色背景。"
+                        % (len(targets), aspect_ratio, total_hold / 100.0, unit_cost / 100.0, cur_bal / 100.0),
+                    )
+                bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                add_ledger(
+                    conn, uid, "world_image", -total_hold, bal,
+                    "1vN 空景背景图预扣（%d 张 · %s）" % (len(targets), aspect_ratio), f"world:{wid}",
+                )
+
+            pref_size = "LANDSCAPE" if aspect_ratio == "16:9" else "PORTRAIT"
+            succeeded_ids: List[str] = []
+            failed_items: List[Dict[str, str]] = []
+            refunded_cents = 0
+
+            for sc in targets:
+                sc_id = str(sc.get("id") or "")
+                sc_title = clean_text(sc.get("title"), 40) or "场景"
+                full_prompt = world_engine.build_aesthetic_scene_prompt(sc, aesthetic, aspect_ratio)
+                try:
+                    try:
+                        raw_bytes, mime = generate_image(full_prompt, pref_size)
+                    except UpstreamError:
+                        raw_bytes, mime = generate_image(full_prompt, "1K")
+                    raw_bytes, mime = world_engine.crop_image_to_ratio(raw_bytes, mime, aspect_ratio)
+                    with _db_lock, db() as conn:
+                        cur = conn.execute(
+                            "INSERT INTO multi_world_images(world_id, owner_id, scene_id, aspect_ratio, prompt, model, cost_cents, mime, image, created_at) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (wid, uid, sc_id, aspect_ratio, full_prompt[:1000], IMAGE_MODEL, unit_cost, mime, sqlite3.Binary(raw_bytes), now_ts()),
+                        )
+                        img_id = int(cur.lastrowid)
+                    sc["generated"] = True
+                    sc["generatedRatio"] = aspect_ratio
+                    sc["imageId"] = img_id
+                    sc["imageUrl"] = f"/api/worlds/images/{img_id}"
+                    succeeded_ids.append(sc_id)
+                except Exception as e:
+                    refunded_cents += unit_cost
+                    failed_items.append({"id": sc_id, "title": sc_title, "error": str(e)[:120]})
+                    with _db_lock, db() as conn:
+                        conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (unit_cost, uid))
+                        bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                        add_ledger(
+                            conn, uid, "world_image_refund", unit_cost, bal,
+                            "1vN 空景图失败自动退回 · %s" % sc_title, f"world:{wid}",
+                        )
+
+            with _db_lock, db() as conn:
+                updated = world_engine.save_world_payload(
+                    conn, uid,
+                    {
+                        "scenes": scenes,
+                        "aesthetic": aesthetic,
+                        "bg_mode": "gen",
+                        "aspect_ratio": aspect_ratio,
+                        "step": 4 if succeeded_ids else 3,
+                        "max_step": 4 if succeeded_ids else 3,
+                        "started": bool(succeeded_ids),
+                    },
+                    CHAT_MODEL, normalize_card, world_id=wid,
+                )
+                bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+
+            if not succeeded_ids and failed_items:
+                raise ApiError(
+                    502,
+                    "空景图未能生成，预扣 ¥%.2f 已全额自动退回账户（%s）。"
+                    % (refunded_cents / 100.0, failed_items[0]["error"]),
+                )
+
+            return self.send_json(200, {
+                "ok": True,
+                "world": updated,
+                "succeeded": succeeded_ids,
+                "failed": failed_items,
+                "charged_cents": total_hold - refunded_cents,
+                "refunded_cents": refunded_cents,
+                "balance_cents": bal,
+            })
+        finally:
+            lock.release()
+
+    def api_world_reset_chat(self, wid: int) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        with _db_lock, db() as conn:
+            row = conn.execute("SELECT id FROM multi_worlds WHERE id = ? AND owner_id = ?", (wid, uid)).fetchone()
+            if not row:
+                raise ApiError(404, "没有找到这座多人世界。")
+            conn.execute("DELETE FROM multi_world_messages WHERE world_id = ?", (wid,))
+            world_engine._seed_initial_stage_greeting(conn, wid, uid)
+            detail = world_engine.world_detail(conn, wid, uid)
+        return self.send_json(200, {"ok": True, "world": detail})
+
+    def api_world_chat(self, wid: int) -> None:
+        """1vN 多人世界实时群聊调度：在场记忆隔离 + 单人剧情私聊记忆默契回流 + 同场角色接话互动。"""
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json()
+        text = clean_text(body.get("message"), MAX_MESSAGE_CHARS)
+        if not text:
+            raise ApiError(400, "先在舞台输入一句话吧。")
+        if not (UPSTREAM_KEY or POJIA_KEY):
+            raise ApiError(500, "服务器还没有配置上游 key。")
+        if int(u["balance_cents"] or 0) < 1:
+            raise ApiError(402, "余额不足，请先去充值。")
+
+        lock = world_engine.world_lock(wid)
+        if not lock.acquire(blocking=False):
+            raise ApiError(409, "舞台上的角色正在接上一句话，请稍等片刻。")
+        try:
+            with db() as conn:
+                wrow = conn.execute(
+                    "SELECT * FROM multi_worlds WHERE id = ? AND owner_id = ?",
+                    (wid, uid),
+                ).fetchone()
+                if not wrow:
+                    raise ApiError(404, "没有找到这座多人世界。")
+                enabled_chars = conn.execute(
+                    "SELECT * FROM multi_world_chars WHERE world_id = ? AND enabled = 1 ORDER BY sort_order, id",
+                    (wid,),
+                ).fetchall()
+                if not enabled_chars:
+                    raise ApiError(400, "当前舞台没有启用在场的角色，请先启用至少 1 位角色。")
+
+                schedule_mode = clean_text(body.get("schedule_mode"), 16) or wrow["schedule_mode"] or "natural"
+                active_scene_id = clean_text(body.get("active_scene_id"), 40) or wrow["active_scene_id"] or ""
+                chosen_model = clean_text(body.get("chat_model"), 80) or wrow["chat_model"] or CHAT_MODEL
+                if not is_known_chat_model(chosen_model):
+                    chosen_model = CHAT_MODEL
+
+                scenes = world_engine._loads(wrow["scenes_json"], [])
+                active_sc = next(
+                    (s for s in scenes if isinstance(s, dict) and s.get("id") == active_scene_id),
+                    scenes[0] if scenes else {},
+                )
+                sc_id = clean_text(active_sc.get("id") if isinstance(active_sc, dict) else "", 40)
+                sc_title = clean_text(active_sc.get("title") if isinstance(active_sc, dict) else "", 40) or "公共空间"
+                recent_msgs = conn.execute(
+                    "SELECT * FROM multi_world_messages WHERE world_id = ? AND msg_type IN ('user', 'char') ORDER BY id DESC LIMIT 18",
+                    (wid,),
+                ).fetchall()
+                recent_msgs = list(reversed(recent_msgs))
+                responders = world_engine.pick_turn_responders(
+                    enabled_chars, text, schedule_mode, wrow["pov_char_id"] or "", recent_msgs
+                )
+                present_keys = [c["char_key"] for c in enabled_chars]
+
+                plans = []
+                for c in responders:
+                    ck = c["char_key"]
+                    vis_hist: List[Dict[str, str]] = []
+                    for m in recent_msgs[-12:]:
+                        pkeys = world_engine._loads(m["present_keys_json"], [])
+                        if pkeys and ck not in pkeys:
+                            continue
+                        if m["msg_type"] == "user":
+                            vis_hist.append({"role": "user", "content": m["content"]})
+                        elif m["char_key"] == ck:
+                            vis_hist.append({"role": "assistant", "content": m["content"]})
+                        else:
+                            vis_hist.append({"role": "user", "content": f"（同在现场的{m['speaker_name']}说：{m['content']}）"})
+                    plans.append((c, vis_hist))
+
+            turn_replies: List[Tuple[sqlite3.Row, str, str, int]] = []
+            prior_spoken: List[Tuple[str, str]] = []
+            total_cost = 0
+            max_toks = apply_model_max_tokens_floor(chosen_model, 360)
+
+            for idx, (c, vis_hist) in enumerate(plans):
+                with db() as conn:
+                    sys_prompt = world_engine.build_stage_character_prompt(
+                        conn, wrow, c, enabled_chars, active_sc if isinstance(active_sc, dict) else {},
+                        prior_spoken, memory_for,
+                    )
+                req_messages = [{"role": "system", "content": sys_prompt}] + vis_hist + [
+                    {"role": "user", "content": text}
+                ]
+                reply_text = ""
+                used_m = chosen_model
+                usage_box: Dict[str, int] = {}
+                last_err = ""
+                for cand in chain_for(chosen_model):
+                    try:
+                        raw_out = upstream_text(
+                            req_messages, cand, max_tokens=max_toks, temperature=0.85,
+                            usage=usage_box, timeout=120,
+                        )
+                        cleaned_out = clean_text(raw_out, 400)
+                        cleaned_out = re.sub(r"^" + re.escape(c["name"]) + r"\s*[：:]\s*", "", cleaned_out).strip()
+                        if cleaned_out:
+                            reply_text = cleaned_out
+                            used_m = cand
+                            break
+                    except UpstreamError as e:
+                        last_err = str(e)
+                        continue
+                if not reply_text:
+                    if not turn_replies:
+                        raise ApiError(502, last_err[:140] or "角色暂时没有接上话，本次未扣费，请再试一次。")
+                    break
+
+                pt = int(usage_box.get("prompt_tokens") or 0) or approx_tokens(sys_prompt + text)
+                ct = int(usage_box.get("completion_tokens") or 0) or max(1, approx_tokens(reply_text))
+                step_cost = max(1, token_cost_cents(used_m, pt, ct, int(usage_box.get("cached_tokens") or 0)))
+                total_cost += step_cost
+                turn_replies.append((c, reply_text, used_m, step_cost))
+                prior_spoken.append((c["name"], reply_text))
+
+            ts = now_ts()
+            with _db_lock, db() as conn:
+                cur_bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                actual_deduct = min(cur_bal, total_cost)
+                if actual_deduct > 0:
+                    conn.execute(
+                        "UPDATE users SET balance_cents = balance_cents - ? WHERE id = ?",
+                        (actual_deduct, uid),
+                    )
+                new_bal = cur_bal - actual_deduct
+                speaker_names = " / ".join(x[0]["name"] for x in turn_replies)
+                add_ledger(
+                    conn, uid, "world_chat", -actual_deduct, new_bal,
+                    "1vN 群聊 · %s（%s）" % (wrow["name"][:24], speaker_names), f"world:{wid}",
+                )
+
+                conn.execute(
+                    "INSERT INTO multi_world_messages(world_id, owner_id, msg_type, scene_id, scene_title, content, present_keys_json, created_at) "
+                    "VALUES (?, ?, 'user', ?, ?, ?, ?, ?)",
+                    (wid, uid, sc_id, sc_title, text, json.dumps(present_keys), ts),
+                )
+                for idx, (c, rtext, used_m, scost) in enumerate(turn_replies):
+                    conn.execute(
+                        "INSERT INTO multi_world_messages(world_id, owner_id, msg_type, char_key, speaker_name, speaker_role, scene_id, scene_title, content, present_keys_json, model, cost_cents, created_at) "
+                        "VALUES (?, ?, 'char', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (wid, uid, c["char_key"], c["name"], c["role"], sc_id, sc_title, rtext, json.dumps(present_keys), used_m, scost, ts + idx),
+                    )
+                    delta = 2 if idx == 0 else 1
+                    next_aff = min(100, int(c["aff"] or 30) + delta)
+                    conn.execute(
+                        "UPDATE multi_world_chars SET aff = ? WHERE id = ?",
+                        (next_aff, int(c["id"])),
+                    )
+                    pid = int(c["persona_id"] or 0)
+                    if pid > 0 and c["sync_mode"] != "isolated":
+                        conn.execute(
+                            "UPDATE multi_world_chars SET aff = ? WHERE owner_id = ? AND persona_id = ?",
+                            (next_aff, uid, pid),
+                        )
+                        conn.execute("UPDATE personas SET updated_at = ? WHERE id = ? AND owner_id = ?", (ts, pid, uid))
+                    sync_hint = "（已同步至剧情单聊记忆）" if (pid > 0 and c["sync_mode"] != "isolated") else ""
+                    conn.execute(
+                        "INSERT INTO multi_world_messages(world_id, owner_id, msg_type, char_key, speaker_name, scene_id, scene_title, content, present_keys_json, created_at) "
+                        "VALUES (?, ?, 'delta', ?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            wid, uid, c["char_key"], c["name"], sc_id, sc_title,
+                            f"{c['name']} 好感 +{delta} → {next_aff}/100 {sync_hint}".strip(),
+                            json.dumps(present_keys), ts + idx,
+                        ),
+                    )
+                conn.execute(
+                    "UPDATE multi_worlds SET schedule_mode = ?, active_scene_id = ?, chat_model = ?, started = 1, step = 4, max_step = 4, updated_at = ? "
+                    "WHERE id = ? AND owner_id = ?",
+                    (schedule_mode, sc_id, chosen_model, ts, wid, uid),
+                )
+                detail = world_engine.world_detail(conn, wid, uid)
+
+            return self.send_json(200, {
+                "ok": True,
+                "world": detail,
+                "charged_cents": actual_deduct,
+                "balance_cents": new_bal,
+            })
+        finally:
+            lock.release()
 
 
 _proactive_scheduler_started = False

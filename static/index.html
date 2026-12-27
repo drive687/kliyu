@@ -37,6 +37,9 @@
         warm("/api/models");
       } else if (phone) {
         warm("/api/personas/" + phone[1] + "/phone");
+      } else if (hash.indexOf("#/world") === 0) {
+        warm("/api/worlds");
+        warm("/api/models");
       } else if (hash === "" || hash === "#" || hash === "#/") {
         warm("/api/personas");
         warm("/api/models");
@@ -59,10 +62,11 @@
     warmRoute();
   })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=0.12.121">
-  <link rel="stylesheet" href="/static/square-v3.css?v=0.12.121">
-  <link rel="stylesheet" href="/static/phone.css?v=0.12.121">
-  <link rel="stylesheet" href="/static/proactive.css?v=0.12.121">
+  <link rel="stylesheet" href="/static/styles.css?v=0.12.126">
+  <link rel="stylesheet" href="/static/square-v3.css?v=0.12.126">
+  <link rel="stylesheet" href="/static/phone.css?v=0.12.126">
+  <link rel="stylesheet" href="/static/proactive.css?v=0.12.126">
+  <link rel="stylesheet" href="/static/world.css?v=0.12.126">
 </head>
 <body>
   <div id="top-notice" class="top-notice" role="note" aria-label="置顶公告" hidden>
@@ -156,9 +160,10 @@
     <div class="loading">跨领域需要启用 JavaScript 才能使用。</div>
   </noscript>
 
-  <script src="/static/app.js?v=0.12.121"></script>
-  <script src="/static/phone.js?v=0.12.121"></script>
-  <script src="/static/proactive.js?v=0.12.121"></script>
+  <script src="/static/app.js?v=0.12.126"></script>
+  <script src="/static/phone.js?v=0.12.126"></script>
+  <script src="/static/proactive.js?v=0.12.126"></script>
+  <script src="/static/world.js?v=0.12.126"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", function () {

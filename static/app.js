@@ -48,6 +48,9 @@
     signupBonus: null,
     installPrompt: null,
     adminOrdersOpen: false,
+    worlds: [],
+    worldsLoaded: false,
+    keepMultiTabOnce: false,
     renderSeq: 0
   };
 
@@ -616,14 +619,36 @@
   var ROSTER_TABS = [
     { key: "story", label: "剧情" },
     { key: "companion", label: "陪伴" },
-    { key: "added", label: "已加" }
+    { key: "added", label: "已加" },
+    { key: "multi", label: "多人" }
   ];
 
   function rosterTabItems(personas, tab) {
+    if (tab === "multi") return [];
     return personas.filter(function (p) {
       if (tab === "added") return !p.is_sample;
       return (p.type === "story" ? "story" : "companion") === tab;
     });
+  }
+
+  function rosterTabCount(personas, tab) {
+    if (tab === "multi") return (state.worlds || []).length;
+    if (tab === "added") {
+      var customWorlds = (state.worlds || []).filter(function (w) { return !w.is_sample; }).length;
+      return rosterTabItems(personas, "added").length + customWorlds;
+    }
+    return rosterTabItems(personas, tab).length;
+  }
+
+  function ensureWorldsQuietly() {
+    if (!state.user || !state.user.verified) return;
+    api("/api/worlds").then(function (d) {
+      if (d && Array.isArray(d.items)) {
+        state.worlds = d.items;
+        state.worldsLoaded = true;
+        if (document.getElementById("roster-area")) renderRosterArea();
+      }
+    }).catch(function () {});
   }
 
   function rosterDesc(tab) {
@@ -659,7 +684,8 @@
 
   function sqListTitle(tab) {
     if (tab === "story") return "你的剧情角色";
-    if (tab === "added") return "你的已加角色";
+    if (tab === "added") return "已加的世界与角色";
+    if (tab === "multi") return "你的 1vN 多人世界";
     return "你的陪伴角色";
   }
 
@@ -679,19 +705,38 @@
     } catch (e) {}
   }
 
+  function worldConversationHTML(w) {
+    var activeChars = (w.chars || []).filter(function (c) { return c.enabled; });
+    var memberNames = activeChars.map(function (c) { return c.name; }).join("、");
+    var preview = w.last_preview || (memberNames ? ("在场：" + memberNames) : "进入 1vN 群聊舞台");
+    var timeLabel = convTimeText(w.updated_at) || "新";
+    return '<a class="conversation is-world" href="#/world/' + w.id + '" title="' + esc(w.name + " · " + preview) + '">' +
+      '<span class="conv-world-badge" aria-hidden="true">1vN<small>' + (w.book_count || 1) + '书</small></span>' +
+      '<span class="conversation-copy">' +
+        '<span class="conversation-top">' +
+          '<span class="conversation-name">' + esc(w.name) + "</span>" +
+          '<span class="conversation-side"><span class="conversation-time">' + esc(timeLabel) + "</span></span>" +
+        "</span>" +
+        '<span class="conversation-preview">' + esc(preview) + "</span>" +
+      "</span>" +
+    "</a>";
+  }
+
   function conversationHTML(p, activeId) {
     var selected = Number(activeId) === Number(p.id);
     var preview = p.last_content || p.tagline || "开始一段对话";
     var timeLabel = p.message_count ? convTimeText(p.updated_at) : "新";
     var read = readChatCount(p.id);
     var unread = Number(p.message_count || 0) > 0 && read >= 0 && Number(p.message_count) > read;
+    var lw = (p.linked_worlds && p.linked_worlds[0]) ? p.linked_worlds[0] : null;
+    var worldBadge = lw ? ('<span class="conv-world-tag">互通' + esc(lw.world_name) + '</span>') : "";
     return '<a class="conversation' + (selected ? " selected" : "") +
       '" href="#/chat/' + p.id + '"' + (selected ? ' aria-current="page"' : "") +
       ' title="' + esc(p.name + " · " + preview) + '">' +
       avatarHTML(p.name, p.avatar, "conv-avatar") +
       '<span class="conversation-copy">' +
         '<span class="conversation-top">' +
-          '<span class="conversation-name">' + esc(p.name) + "</span>" +
+          '<span class="conversation-name">' + esc(p.name) + worldBadge + "</span>" +
           '<span class="conversation-side">' +
             '<span class="conversation-time">' + esc(timeLabel) + "</span>" +
             (unread ? '<span class="conversation-unread">未读</span>' : "") +
@@ -704,17 +749,48 @@
 
   function sidebarRosterHTML(personas, activeId) {
     var tab = state.rosterTab;
-    if (tab !== "story" && tab !== "companion" && tab !== "added") tab = "companion";
+    if (tab !== "story" && tab !== "companion" && tab !== "added" && tab !== "multi") tab = "companion";
+    if (!state.worldsLoaded && state.user && state.user.verified) {
+      state.worldsLoaded = true;
+      ensureWorldsQuietly();
+    }
     var tabs = ROSTER_TABS.map(function (t) {
-      var n = rosterTabItems(personas, t.key).length;
+      var n = rosterTabCount(personas, t.key);
       return '<button type="button" class="sq-tab" role="tab"' +
         ' aria-selected="' + (tab === t.key ? "true" : "false") + '"' +
         ' aria-controls="conversation-list" data-roster-tab="' + t.key + '"' +
         ' id="roster-tab-' + t.key + '">' + esc(t.label) +
         "<small>" + n + "</small></button>";
     }).join("");
-    var items = rosterTabItems(personas, tab);
     var query = String(state.rosterQuery || "").trim().toLowerCase();
+
+    if (tab === "multi") {
+      var wItems = (state.worlds || []).filter(function (w) {
+        if (!query) return true;
+        var names = (w.chars || []).map(function (c) { return c.name; }).join(" ");
+        return [w.name, w.last_preview, names].some(function (part) {
+          return String(part || "").toLowerCase().indexOf(query) >= 0;
+        });
+      });
+      var wList = '<div class="sq-world-quick">' +
+        '<a class="is-primary" href="#/worlds/new">＋ 新建 1vN 世界</a>' +
+        '<a class="is-ghost" href="#/worlds">世界库总览</a>' +
+      "</div>" +
+      (wItems.length
+        ? wItems.map(worldConversationHTML).join("")
+        : '<div class="list-empty"><strong>' + (query ? "没有找到相关世界" : "还没有创建多人世界") +
+          '</strong><p>上传一本或多本世界书，搭一座不串戏且与剧情单聊互通的 1vN 世界。</p>' +
+          '<a class="text-link" href="#/worlds/new">＋ 新建 1vN 世界 →</a></div>');
+      return '<div class="sq-tabs" role="tablist" aria-label="角色分类">' + tabs + "</div>" +
+        '<div class="sq-list-head"><span id="sq-list-title">' + sqListTitle("multi") + "</span>" +
+          '<a class="text-link" style="font-size:12px;" href="#/worlds/template">《梧桐四号》示例</a>' +
+        "</div>" +
+        '<div class="conversation-list" id="conversation-list" role="tabpanel" aria-labelledby="roster-tab-multi">' +
+          wList +
+        "</div>";
+    }
+
+    var items = rosterTabItems(personas, tab);
     if (state.rosterGender) {
       items = items.filter(function (p) { return p.gender === state.rosterGender; });
     }
@@ -725,13 +801,24 @@
         });
       });
     }
+    var addedWorldsHTML = "";
+    if (tab === "added") {
+      var customWorlds = (state.worlds || []).filter(function (w) {
+        if (w.is_sample) return false;
+        if (!query) return true;
+        return String(w.name || "").toLowerCase().indexOf(query) >= 0;
+      });
+      if (customWorlds.length) {
+        addedWorldsHTML = customWorlds.map(worldConversationHTML).join("");
+      }
+    }
     var genderOptions = '<option value=""' + (!state.rosterGender ? " selected" : "") + '>全部</option>' +
       '<option value="male"' + (state.rosterGender === "male" ? " selected" : "") + '>男</option>' +
       '<option value="female"' + (state.rosterGender === "female" ? " selected" : "") + '>女</option>';
-    var list = items.length
-      ? items.map(function (p) { return conversationHTML(p, activeId); }).join("")
+    var list = (addedWorldsHTML || items.length)
+      ? (addedWorldsHTML + items.map(function (p) { return conversationHTML(p, activeId); }).join(""))
       : '<div class="list-empty"><strong>' +
-          (query ? "没有找到相关角色" : (tab === "added" ? "还没有已加的角色" : "这个分类里还没有角色")) +
+          (query ? "没有找到相关角色" : (tab === "added" ? "还没有已加的角色或世界" : "这个分类里还没有角色")) +
           "</strong><p>" + (query ? "换个名字或关键词试试。" : "从你最想见的那个人开始。") +
           '</p><a class="text-link" href="#/new">＋ 新建角色 →</a></div>';
     return '<div class="sq-tabs" role="tablist" aria-label="角色分类">' + tabs + "</div>" +
@@ -857,7 +944,18 @@
       area.addEventListener("click", function (ev) {
         var tab = ev.target.closest ? ev.target.closest("[data-roster-tab]") : null;
         if (!tab) return;
-        state.rosterTab = tab.getAttribute("data-roster-tab") || "companion";
+        var nextTab = tab.getAttribute("data-roster-tab") || "companion";
+        state.rosterTab = nextTab;
+        if (nextTab === "multi") {
+          ensureWorldsQuietly();
+          var isDesktopNow = window.matchMedia
+            ? window.matchMedia("(min-width: 761px)").matches
+            : window.innerWidth > 760;
+          if (isDesktopNow) {
+            location.hash = "#/worlds";
+            return;
+          }
+        }
         renderRosterArea();
         var fresh = document.querySelector('[data-roster-tab="' + state.rosterTab + '"]');
         if (fresh) fresh.focus();
@@ -1362,6 +1460,28 @@
   function chatShellHTML(persona) {
     var name = esc(persona.name);
     var c = persona.card || {};
+    var linkedWorlds = Array.isArray(persona.linked_worlds) ? persona.linked_worlds : [];
+    var primaryWorld = linkedWorlds[0] || null;
+    var subText = "AI 角色 · " + typeLabel(c.type) +
+      (primaryWorld ? (" · 互通" + primaryWorld.world_name + "（好感 " + primaryWorld.aff + "/100）") : "");
+    var worldSyncBarHTML = "";
+    if (primaryWorld) {
+      var peerChips = (primaryWorld.peers || []).slice(0, 6).map(function (pr) {
+        if (pr.persona_id > 0) {
+          return '<a class="ky-world-peer-chip" href="#/chat/' + pr.persona_id + '" title="切换到同世界成员 ' + esc(pr.name) + ' 的单聊">' + esc(pr.name) + '</a>';
+        }
+        return '<span class="ky-world-peer-chip">' + esc(pr.name) + '</span>';
+      }).join("");
+      worldSyncBarHTML =
+        '<div class="ky-world-sync-bar" role="region" aria-label="1vN 多人世界记忆互通">' +
+          '<div class="ky-world-sync-main">' +
+            '<strong>1vN 记忆已互通：</strong>' +
+            '<span>' + esc(linkedWorlds.map(function (w) { return w.world_name; }).join("、")) + '（群聊在场经历与私聊约定双向同步）</span>' +
+            (peerChips ? ('<span>· 同世界：</span>' + peerChips) : "") +
+          '</div>' +
+          '<a class="ky-world-goto-btn" href="#/world/' + primaryWorld.world_id + '">回群聊舞台 →</a>' +
+        '</div>';
+    }
     var modelLabel = state.models ? modelDisplayName(persona.chat_model) : "选择";
     var prefs = state.user || {};
     var pageClass = "page chat-page" +
@@ -1375,11 +1495,15 @@
           avatarHTML(persona.name, (persona.appearance || {}).avatar) +
           '<span class="who-text">' +
             "<strong>" + name + "</strong>" +
-            "<small>AI 角色 · " + esc(typeLabel(c.type)) + "</small>" +
+            "<small>" + esc(subText) + "</small>" +
             '<span class="who-typing" id="chat-typing" role="status" aria-live="polite" hidden>对方正在输入中</span>' +
           "</span>" +
         "</button>" +
         '<div class="sq-header-actions">' +
+          (primaryWorld
+            ? ('<a class="sq-header-link" href="#/world/' + primaryWorld.world_id + '" aria-label="回 1vN 群聊舞台" title="回 1vN 群聊舞台">' +
+               sqIcon("chat") + '<span>1vN 群聊</span></a>')
+            : "") +
           '<a class="sq-header-link" href="#/phone/' + persona.id + '" aria-label="TA 的手机" title="TA 的手机">' +
             sqIcon("phone") + "<span>TA 的手机</span></a>" +
           '<button type="button" class="sq-header-link" id="proactive-btn" aria-label="主动消息与通知" title="主动消息与通知">' +
@@ -1413,6 +1537,7 @@
         '<a class="chat-menu-item" role="menuitem" href="#/settings">头像与显示设置</a>' +
       "</div>" +
       "</header>" +
+      worldSyncBarHTML +
       '<main class="chat-scroll" id="chat-scroll">' +
         '<div class="chat-thread" id="chat-thread" role="log" aria-live="polite" aria-label="对话消息"></div>' +
       "</main>" +
@@ -2276,6 +2401,8 @@
     state.chatDataGen = {};
     state.personas = [];
     state.personasLoaded = false;
+    state.worlds = [];
+    state.worldsLoaded = false;
     // 换账号 / 登录 / 退出时，首屏预取里还没用掉的响应也一并丢掉，不能跨登录态复用。
     window.__kliyuBootPrefetch = {};
     cancelChatWarm();
@@ -2319,6 +2446,10 @@
   }
 
   function ensureRosterTabFor(pid) {
+    if (state.rosterTab === "multi" && state.keepMultiTabOnce) {
+      state.keepMultiTabOnce = false;
+      return;
+    }
     var item = (state.personas || []).filter(function (p) {
       return Number(p.id) === Number(pid);
     })[0];
@@ -5618,6 +5749,17 @@
     } catch (e) {}
   }
 
+  function renderWorlds(mode, wid, query) {
+    var seq = ++state.renderSeq;
+    state.chat = null;
+    state.rosterTab = "multi";
+    if (window.KYWorld && typeof window.KYWorld.mount === "function") {
+      window.KYWorld.mount(app, mode, wid, seq, query || {});
+    } else {
+      app.innerHTML = errorPageHTML("多人世界模块还没加载完成，请刷新页面再试。");
+    }
+  }
+
   function renderPhone(pid) {
     var seq = ++state.renderSeq;
     state.chat = null;
@@ -5668,6 +5810,11 @@
     if (hash === "#/feedback") { renderFeedback(); return; }
     if (hash === "#/settings") { renderSettings(); return; }
     if (hash === "#/admin") { renderAdmin(); return; }
+    if (hash === "#/worlds") { renderWorlds("hub", 0, parsed.query); return; }
+    if (hash === "#/worlds/new") { renderWorlds("new", 0, parsed.query); return; }
+    if (hash === "#/worlds/template") { renderWorlds("template", 0, parsed.query); return; }
+    var wm = hash.match(/^#\/world\/(\d+)$/);
+    if (wm) { renderWorlds("world", Number(wm[1]), parsed.query); return; }
     var ap = hash.match(/^#\/appearance\/(\d+)$/);
     if (ap) { renderAppearance(Number(ap[1])); return; }
     var ph = hash.match(/^#\/phone\/(\d+)$/);
@@ -5894,6 +6041,17 @@
       showToast: showToast,
       invalidateChatCache: invalidateChatCache,
       getState: function () { return state; }
+    };
+    window.KYWorldHost = {
+      api: api,
+      esc: esc,
+      money: money,
+      showToast: showToast,
+      invalidateChatCache: invalidateChatCache,
+      getState: function () { return state; },
+      syncWorlds: function (items) { state.worlds = items || []; state.worldsLoaded = true; },
+      syncPersonas: function (items) { if (Array.isArray(items)) { state.personas = items; state.personasLoaded = true; } },
+      syncBalance: function (cents) { if (state.user && typeof cents === "number") state.user.balance_cents = cents; }
     };
     setInterval(refreshRosterQuietly, 15000);
     document.addEventListener("visibilitychange", function () {

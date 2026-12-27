@@ -740,7 +740,7 @@ body.sq-shell-mode {
 .sq-tabs {
   display: flex;
   flex: none;
-  gap: 22px;
+  gap: 16px;
   height: 42px;
   margin: 0 9px;
   border-bottom: 1px solid var(--line);
@@ -1844,7 +1844,7 @@ body.sq-shell-mode {
   }
 
   .sq-tabs {
-    gap: 19px;
+    gap: 14px;
   }
 
   .sq-tab {
@@ -1976,7 +1976,7 @@ body.sq-shell-mode {
   .sq-tabs {
     height: 48px;
     margin: 0;
-    gap: 32px;
+    gap: 22px;
   }
 
   .sq-tab {
