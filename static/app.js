@@ -1547,6 +1547,8 @@
       body.insertBefore(fig, text);
     }
     if (isA) {
+      var phoneCard = phoneInspectCardEl(m, persona);
+      if (phoneCard) body.appendChild(phoneCard);
       var costEl = messageCostEl(m.cost_cents, m.balance_after_cents);
       if (costEl) body.appendChild(costEl);
       var fileCard = documentFileCardEl(m);
@@ -1566,10 +1568,50 @@
     return wrap;
   }
 
+  function stripPhoneProtocolTags(text) {
+    var s = String(text || "");
+    s = s.replace(/<\s*phone(?:\s*:\s*|\s+status\s*=\s*["']?|\s*>)\s*(?:allow|deny)\s*(?:\/\s*>|<\s*\/\s*phone\s*>|>)/ig, "");
+    s = s.replace(/<\s*\/?\s*phone(?:\s*:[^>]*)?\s*\/?\s*>/ig, "");
+    var low = s.toLowerCase();
+    var idx = low.lastIndexOf("<phone");
+    if (idx >= 0 && low.indexOf(">", idx) < 0 && s.length - idx <= 32) {
+      return s.slice(0, idx).replace(/[ \t]+$/, "");
+    }
+    var lt = low.lastIndexOf("<");
+    if (lt >= 0 && s.length - lt <= 7) {
+      var frag = low.slice(lt);
+      if ("<phone".indexOf(frag) === 0 || "</phone".indexOf(frag) === 0) {
+        return s.slice(0, lt);
+      }
+    }
+    return s;
+  }
+
+  function phoneInspectCardEl(m, persona) {
+    if (!m || m.role !== "assistant" || !m.phone_card || !persona || !persona.id) return null;
+    var pName = persona.name || "TA";
+    var card = document.createElement("a");
+    card.className = "msg-phone-card";
+    card.href = "#/phone/" + persona.id;
+    card.setAttribute("aria-label", "查看 " + pName + " 的手机");
+    card.innerHTML =
+      '<span class="msg-phone-card-ico" aria-hidden="true">' +
+        sqIcon("phone") +
+        '<i class="msg-phone-card-dot"></i>' +
+      "</span>" +
+      '<span class="msg-phone-card-main">' +
+        "<strong>" + esc(pName) + " 的手机</strong>" +
+        "<small>已递给你 · 轻点查看锁屏与生活圈</small>" +
+      "</span>" +
+      '<span class="msg-phone-card-cta">查看 ›</span>';
+    return card;
+  }
+
   function messageDisplayText(m) {
     if (!m) return "";
-    return (typeof m.translated_content === "string" && m.translated_content)
+    var raw = (typeof m.translated_content === "string" && m.translated_content)
       ? m.translated_content : (m.content || "");
+    return stripPhoneProtocolTags(raw);
   }
 
   function messageCostEl(cents, balanceAfter) {
@@ -3231,6 +3273,7 @@
           translated_content: typeof doneEvent.translated_content === "string" ? doneEvent.translated_content : "",
           cost_cents: typeof doneEvent.cost === "number" ? doneEvent.cost : 0,
           balance_after_cents: typeof doneEvent.balance_cents === "number" ? doneEvent.balance_cents : null,
+          phone_card: !!doneEvent.phone_card,
           edited_at: 0,
           image_id: doneEvent.image_id || 0
         });
@@ -3452,6 +3495,7 @@
       thread.addEventListener("pointerdown", function (ev) {
         if (!state.chat || state.chat.streaming || state.chat.selecting) return;
         if (ev.pointerType === "mouse" && ev.button !== 0) return;
+        if (ev.target.closest && ev.target.closest("a, button")) return;
         var msg = ev.target.closest ? ev.target.closest(".msg") : null;
         if (!msg || !msg.dataset.id) return;
         holdStart = { x: ev.clientX, y: ev.clientY, id: msg.dataset.id };
@@ -3704,8 +3748,9 @@
       if (liveTimer) { clearTimeout(liveTimer); liveTimer = 0; }
     };
     var liveDisplayText = function () {
-      if (assistantDisplayFinal) return assistantDisplayFinal;
-      return requestAutoTranslate ? formatInlineZh(assistantContent) : assistantContent;
+      if (assistantDisplayFinal) return stripPhoneProtocolTags(assistantDisplayFinal);
+      var cleanLive = stripPhoneProtocolTags(assistantContent);
+      return requestAutoTranslate ? formatInlineZh(cleanLive) : cleanLive;
     };
     var drawLiveAssistant = function () {
       if (liveStopped || state.chat !== chat || !assistantContent) return;
@@ -3847,6 +3892,7 @@
                   translated_content: assistantDisplayFinal !== assistantContent ? assistantDisplayFinal : "",
                   cost_cents: doneEvent && typeof doneEvent.cost === "number" ? doneEvent.cost : 0,
                   balance_after_cents: doneEvent && typeof doneEvent.balance_cents === "number" ? doneEvent.balance_cents : null,
+                  phone_card: !!(doneEvent && doneEvent.phone_card),
                   edited_at: 0,
                   image_id: doneEvent && doneEvent.image_id ? doneEvent.image_id : 0
                 });

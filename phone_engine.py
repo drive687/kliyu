@@ -1671,3 +1671,147 @@ def match_prebaked_fallback(
         "target_summary": str(row["target_summary"] or "翻看了手机"),
         "charged_cents": 0,
     }
+
+
+# ---------------------------------------------------------------------------
+# 主聊天「玩家说查手机」意图识别 + 角色按人设同意/拒绝递出手机协议
+# ---------------------------------------------------------------------------
+
+_PHONE_GRANT_TAG_RE = re.compile(
+    r"<\s*phone(?:\s*:\s*|\s+status\s*=\s*[\"']?|\s*>)\s*(allow|deny)\s*(?:/\s*>|<\s*/\s*phone\s*>|>)",
+    re.I,
+)
+_PHONE_STRAY_TAG_RE = re.compile(r"<\s*/?\s*phone(?:\s*:[^>]*)?\s*/?\s*>", re.I)
+
+
+def looks_like_phone_inspect_request(text: str) -> bool:
+    """识别玩家是否在主聊天里提出查看/翻看/检查角色的手机。
+
+    只匹配明确向角色索看手机或手机内记录的话术，排除「我手机没电了」「你在玩手机吗」
+    「手机号多少」「换新手机」等日常闲聊，确保平时普通对话 0 额外提示词开销。
+    """
+    s = re.sub(r"\s+", " ", str(text or "")).strip()[:400]
+    if not s:
+        return False
+
+    # 排除讨论号码、配件、买换修手机等非查岗话题（除非同句明确说了查手机/交出来）
+    if re.search(r"手机号|电话号|微信号|号码|手机壳|手机膜|贴膜|充电器|充电宝|换手机|买手机|修手机|新手机", s):
+        if not re.search(r"查.{0,4}手机|手机.{0,6}(?:交出来|拿来|给我看|让我看)", s):
+            return False
+
+    # 排除仅谈论玩家自己手机（未要求看对方手机）
+    if re.search(r"(?:我|自己)的?手机", s) and not re.search(
+        r"(?:你|你的)手机|查(?:一下|下|查)?手机|手机.{0,6}(?:交出来|拿来|给我看|让我看)", s
+    ):
+        return False
+
+    # 排除「你在玩手机吗 / 别看手机了 / 放下手机」等日常提醒
+    if re.search(r"(?:你在|在不在|怎么一直|别|不要|少|不准).{0,4}(?:玩|刷|看|盯)手机|放下手机", s):
+        if not re.search(r"给我看|让我看|拿来|交出来|递给我|借我看|查", s):
+            return False
+
+    # 1. 直接说「查手机 / 查你手机 / 突击检查手机 / 查岗手机」
+    if re.search(r"查(?:一下|下|一查|查|岗)?(?:你的|你)?手机", s):
+        return True
+    if re.search(r"(?:突击检查|查岗).{0,10}手机", s):
+        return True
+
+    # 2. 索要或要求查看角色的手机（「把手机拿来」「手机交出来」「让我翻翻你手机」）
+    if re.search(
+        r"(?:给我|让我|我要|我想|借我|拿来|交出来).{0,6}(?:看|看看|看一下|看下|瞧瞧|翻|翻翻|翻一下|翻下|查|查查|检查).{0,6}(?:你的|你)?手机",
+        s,
+    ):
+        return True
+    if re.search(r"(?:看|看看|看一下|看下|瞧瞧|翻|翻翻|翻一下|翻下|检查).{0,4}(?:你的|你)手机", s):
+        return True
+    if re.search(
+        r"(?:把)?(?:你的|你)?手机.{0,8}(?:拿来|交出来|递给我|给我看|让我看|借我看|给我翻|给我查|解锁给我|打开给我|掏出来|亮出来|给我检查)",
+        s,
+    ):
+        return True
+    if re.fullmatch(
+        r"(?:来[，,\s]*)?(?:看看|看一下|看下|翻翻|翻一下|检查一下|检查)(?:你的|你)?手机[！!。？?～~呀吧呗嘛]*",
+        s,
+    ):
+        return True
+
+    # 3. 明确索看角色手机里的私密模块（聊天记录 / 备忘录 / 搜索记录 / 购物车 / 账单）
+    if re.search(
+        r"(?:查|查查|翻|翻翻|检查|给我看|让我看|我要看).{0,6}(?:你的|你)(?:微信|聊天记录|备忘录|搜索记录|浏览器记录|购物车|消费记录|钱包账单)",
+        s,
+    ):
+        return True
+
+    return False
+
+
+def build_phone_inspect_instruction(persona_type: str = "companion") -> str:
+    """仅在玩家本轮提出查手机时拼入 system prompt，让角色按人设与当前关系决定给不给看。"""
+    is_story = str(persona_type or "").strip().lower() == "story"
+    mode_note = (
+        "保持你当前的剧情演绎风格与动作/台词节奏。"
+        if is_story
+        else "保持纯打字聊天口吻（只写发出去的聊天文字，不加括号动作或当面递物的旁白，例如直接说「行，解锁给你了」「密码你生日」或直接回绝）。"
+    )
+    return (
+        "【本轮情境提示 · 玩家想看你的手机】\n"
+        "界面支持向玩家展示你的专属手机（锁屏、生活圈聊天、钱包余额与流水、购物清单、备忘录、搜索记录）。"
+        "绝不要说「我是 AI 没有手机」之类出戏的话。\n"
+        "请完全根据你的人设性格、秘密，以及当前与玩家的亲疏关系和当下气氛，决定此刻给不给玩家看手机：\n"
+        "1. 若你同意给玩家看（无论是坦荡大方、宠溺配合，还是嘴上傲娇吐槽/叮嘱别乱翻但实际还是给看），"
+        "在正常回复的最末尾附标签：<phone:allow/>\n"
+        "2. 若按你们目前的关系距离、争执冷战或你的戒备心，你此刻明确拒绝把手机给玩家看，"
+        "在正常回绝的最末尾附标签：<phone:deny/>\n"
+        + mode_note
+        + "回复正文中绝不要提到标签、「卡片」或「系统」字样；标签只写在整段回复最后。"
+    )
+
+
+def extract_phone_grant_tag(text: str) -> Tuple[str, Optional[bool]]:
+    """剥离模型回复末尾的 <phone:allow/> 或 <phone:deny/> 标签，返回 (干净正文, 显式决定)。"""
+    raw = str(text or "")
+    matches = list(_PHONE_GRANT_TAG_RE.finditer(raw))
+    decision: Optional[bool] = None
+    if matches:
+        last_word = matches[-1].group(1).strip().lower()
+        decision = (last_word == "allow")
+        raw = _PHONE_GRANT_TAG_RE.sub("", raw)
+    if _PHONE_STRAY_TAG_RE.search(raw):
+        raw = _PHONE_STRAY_TAG_RE.sub("", raw)
+    return raw.strip(), decision
+
+
+def infer_phone_grant_from_reply(reply_text: str) -> bool:
+    """当个别模型漏写 <phone:allow/deny/> 标签时，按回复语义兜底判断是否同意递出手机。"""
+    s = re.sub(r"\s+", " ", str(reply_text or "")).strip()
+    if not s:
+        return False
+    # 先识别「嘴硬心软 / 双重否定给看」
+    if re.search(
+        r"(?:又不是|谁说|也没说|哪有).{0,4}不给(?:你)?(?:看|翻|查)|"
+        r"拿去(?:看|翻|查|吧)?|给你看|随便(?:你)?(?:看|翻|查)|密码(?:是|你生日)|解锁(?:了|给你)|自己(?:看|翻)",
+        s,
+    ):
+        return True
+    # 再识别明确拒绝
+    if re.search(
+        r"不给(?:你)?(?:看|翻|查)|不能(?:给你)?(?:看|翻|查)|不准(?:看|翻|查|碰)|别碰(?:我|我的)?手机|"
+        r"想都别想|没门|不可能(?:给你)?|凭什么给(?:你)?|现在不行|还不可以|(?:还)?没熟到|不方便给(?:你)?|"
+        r"个人隐私|隐私不|收起来了|锁上了|不借(?:给你)?|免谈|休想",
+        s,
+    ):
+        return False
+    return True
+
+
+def resolve_phone_card_grant(
+    reply_text: str,
+    explicit_grant: Optional[bool],
+    is_inspect_turn: bool,
+) -> bool:
+    """综合模型显式标签与语义兜底，决定本条回复下方是否递出「TA 的手机」交互卡片。"""
+    if explicit_grant is not None:
+        return bool(explicit_grant)
+    if not is_inspect_turn:
+        return False
+    return infer_phone_grant_from_reply(reply_text)

@@ -632,6 +632,52 @@
   font-size:11.5px;line-height:1.35;
 }
 
+/* 主聊天里玩家说「查手机」且角色同意递出时的交互手机卡片 */
+.msg-phone-card{
+  display:flex;align-items:center;gap:11px;
+  width:min(100%,336px);min-height:58px;
+  margin-top:9px;padding:10px 13px;border-radius:16px;
+  background:var(--surface,#ffffff);
+  border:1px solid var(--line,rgba(0,0,0,.09));
+  box-shadow:0 4px 16px rgba(0,0,0,.045);
+  color:var(--ink,#1d1d1f);text-decoration:none;
+  transition:transform .16s cubic-bezier(.28,.11,.32,1),border-color .16s cubic-bezier(.28,.11,.32,1),box-shadow .16s cubic-bezier(.28,.11,.32,1);
+}
+.msg-phone-card:hover{
+  text-decoration:none;
+  border-color:rgba(0,113,227,.32);
+  box-shadow:0 8px 22px rgba(0,0,0,.075);
+  transform:translateY(-1.5px);
+}
+.msg-phone-card:active{transform:scale(.985)}
+.msg-phone-card-ico{
+  position:relative;flex-shrink:0;
+  width:38px;height:38px;border-radius:10px;
+  background:linear-gradient(155deg,#2e3036 0%,#141518 100%);
+  color:#ffffff;display:grid;place-items:center;
+  box-shadow:inset 0 .5px 0 rgba(255,255,255,.22),0 3px 8px rgba(0,0,0,.16);
+}
+.msg-phone-card-ico svg{width:19px;height:19px}
+.msg-phone-card-dot{
+  position:absolute;right:-2px;top:-2px;
+  width:9px;height:9px;border-radius:50%;
+  background:#30D158;border:1.5px solid #ffffff;
+}
+.msg-phone-card-main{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.msg-phone-card-main strong{
+  font-size:13.5px;font-weight:600;line-height:1.25;color:var(--ink,#1d1d1f);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.msg-phone-card-main small{
+  font-size:11.5px;line-height:1.25;color:var(--ink-3,#6e6e73);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.msg-phone-card-cta{
+  flex-shrink:0;padding:5px 11px;border-radius:980px;
+  background:rgba(0,113,227,.1);color:#0071e3;
+  font-size:12px;font-weight:600;line-height:1.2;white-space:nowrap;
+}
+
 @media (prefers-reduced-motion:reduce){
   .ky-phone-page *,.ky-phone-page *::before,.ky-phone-page *::after{
     animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;

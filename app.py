@@ -73,7 +73,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.115-2026-12-27"
+BUILD = "0.12.116-2026-12-27"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -1497,14 +1497,19 @@ def messages_for(conn: sqlite3.Connection, persona_id: int) -> List[Dict[str, An
         d = dict(x)
         meta_raw = str(d.pop("meta_json", "") or "").strip()
         phone_ctx = ""
+        phone_card = False
         if meta_raw:
             try:
                 meta = json.loads(meta_raw)
-                if isinstance(meta, dict) and meta.get("source") == "phone_reaction":
-                    phone_ctx = clean_text(meta.get("target_summary"), 60)
+                if isinstance(meta, dict):
+                    if meta.get("source") == "phone_reaction":
+                        phone_ctx = clean_text(meta.get("target_summary"), 60)
+                    if meta.get("phone_card"):
+                        phone_card = True
             except Exception:
                 pass
         d["phone_context"] = phone_ctx
+        d["phone_card"] = phone_card
         out.append(d)
     bals = message_balance_after_map(conn, rows)
     for x in out:
@@ -5755,11 +5760,18 @@ class Handler(BaseHTTPRequestHandler):
 
             history = pick_history(all_rows)
             translation_instruction = build_auto_zh_instruction() if auto_zh else ""
+            phone_inspect_turn = phone_engine.looks_like_phone_inspect_request(request_text)
+            phone_inspect_instruction = (
+                phone_engine.build_phone_inspect_instruction(card.get("type") or "companion")
+                if phone_inspect_turn else ""
+            )
 
             def _chat_system_prompt(**kwargs: Any) -> str:
                 prompt = build_system_prompt(
                     card, source_text, memory, history=history, **kwargs
                 )
+                if phone_inspect_instruction:
+                    prompt = prompt + "\n\n" + phone_inspect_instruction
                 return (prompt + "\n\n" + translation_instruction) if translation_instruction else prompt
 
             payload_messages = [{
@@ -5942,10 +5954,16 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             raw_content = "".join(collected)
+            raw_content, explicit_phone_grant = phone_engine.extract_phone_grant_tag(raw_content)
             if auto_zh:
                 content, translated_content = split_inline_translation(raw_content)
             else:
                 content, translated_content = raw_content, ""
+            content, extra_grant = phone_engine.extract_phone_grant_tag(content)
+            if explicit_phone_grant is None and extra_grant is not None:
+                explicit_phone_grant = extra_grant
+            if translated_content:
+                translated_content, _ = phone_engine.extract_phone_grant_tag(translated_content)
             if upstream_failed or not content.strip():
                 # 失败：退款，但不撤回用户已经发出的消息（以前悄悄删掉会让
                 # 玩家误以为没发出去，然后重发；如果前一轮没删就会变成两条）。
@@ -6049,6 +6067,13 @@ class Handler(BaseHTTPRequestHandler):
             image_cost = int(photo_state.get("cost") or 0) if image_ok else 0
             image_error = "" if image_ok else str(photo_state.get("error") or "")
             total_cost = settled + image_cost
+            phone_card = phone_engine.resolve_phone_card_grant(
+                content, explicit_phone_grant, phone_inspect_turn
+            )
+            assistant_meta_json = (
+                json.dumps({"phone_card": True}, ensure_ascii=False)
+                if phone_card else ""
+            )
 
             with _db_lock, db() as conn:
                 if regenerate_id:
@@ -6062,10 +6087,10 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 cur = conn.execute(
                     "INSERT INTO messages (persona_id, role, content, model, created_at, cost_cents, "
-                    "image_id, translated_content) "
-                    "VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?)",
+                    "image_id, translated_content, meta_json) "
+                    "VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?)",
                     (pid, content, chosen_model, now_ts(), total_cost, image_id,
-                     translated_content),
+                     translated_content, assistant_meta_json),
                 )
                 aid = cur.lastrowid
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
@@ -6086,6 +6111,7 @@ class Handler(BaseHTTPRequestHandler):
                 "vision_cost": vision_cost,
                 "user_message_id": user_msg_id,
                 "photo_fallback_model": fallback_photo_model,
+                "phone_card": phone_card,
                 "usage": {"prompt_tokens": pt, "completion_tokens": ct,
                           "cached_tokens": cached_tokens},
                 "content": content,
