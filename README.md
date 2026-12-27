@@ -102,6 +102,18 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.124 超时 / 传输失败不重试 / 每次 502 留账（已上线）
+
+**用户要求（2026-12-28 00:10）**：流式请求超时至少 300 秒、生图 600 秒，别用默认短超时；渠道健康检查别用真实生成测，用模型列表接口；客户端断开别重试同一请求（会重复扣费），失败重试只对明确报错的；慢模型排队几十秒正常，面板别按响应时间标异常；记录每次 502 的时间、模型、请求 ID，再来对日志。
+
+- **超时**：新增 `CHAT_STREAM_TIMEOUT=300`（api_chat 的 SSE 显式传它）、`IMAGE_GENERATE_TIMEOUT=600`（generate_image 的 requests 读超时 `(10,600)`、urllib、图片 URL 下载都 600；原来 300/180）、`UPSTREAM_TEXT_TIMEOUT=300`（`upstream_open` 默认 240→300、`upstream_text` 默认 120→300，识图/兜底等没传 timeout 的地方不再踩短默认）；`MEMORY_TIMEOUT` 240→300。主动消息那两处 14/18 秒是快捷「现在发一条试试」，保留。
+- **重试**：新 `UpstreamTransportError(UpstreamError)` 区分「传输失败（超时/连接断开/读中断，结果未知）」与「明确报错（HTTP 4xx/5xx、空回复）」。`looks_like_transport_failure()` 认 Timeout/Connection/ChunkedEncoding/SSL 类与常见文案。api_chat 的 `model_chain` 遇到传输失败 → `transport_abort=True` 立刻 `break`，**不重试同一模型也不换下一模型**；明确的 HTTP 报错 / 空回复照旧重试。整理/创意链、聊天兜底生图、主动消息的循环遇传输失败也 `break`。
+- **502 留账**：新 `log_upstream_502(stage, models, error_text, extra)` 写 `data/upstream_502.log`（JSON 一行一条）+ 打 journal：`at/time/stage/models/request_id/error/user_id/persona_id/requested/transport_abort/size`。`request_id_from_text()` 从上游报错文本抠 `request id: …`；传输超时没有 request id 就留空并带 `transport_abort: true`。挂到 chat 502、parse 502、插画 502、识图 502、记忆导入 502（422 内容安全拒绝不进这个日志，仍走 parse_failures.log / photo_generation_failures.log）。
+- **渠道健康检查**：核对 `upstream_check.py` 没有 `/v1/chat/completions`、`/v1/images/generations` 调用——只用 `/api/pricing`、`/api/service-status`、三把 key 的 `/v1/models`；没有按响应时间判异常的逻辑。未改。
+- 只改 `app.py`，没动前端（`?v=` 仍 0.12.123 / SW 仍 `kliyu-v73-chat-idempotency`，`frontend_version` 仍 0.12.123，backend-only 不弹更新）。
+- 验证：`_test/test_012124_timeout_retry_log.py` 22 项 PASS（常量/默认值、request id 提取、`upstream_502.log` 字段、真 Handler：传输超时只调 1 次 upstream 且 502；明确 500 报错调 2 次；空回 2 次；正常 1 次）；既有 012123 幂等/站点异常、012110、012107、012105、01289 回归仍 PASS。
+- 上线记录：见下。
+
 ## 0.12.123 卡顿后重复发送 / 重复计费 · 今晚两条 502 告警 · 已上线
 
 **玩家反馈**（user 578，角色 6344 Alex，2026-12-27 22:44）：「这个卡了的时候 会自己重复发送我的消息 然后重复计费，没有切屏也没有点击。」

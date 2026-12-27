@@ -71,7 +71,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.123-2026-12-27"
+BUILD = "0.12.124-2026-12-28"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -353,13 +353,20 @@ MAX_DOCX_REQUEST_BYTES = 16_000_000
 MAX_SOURCE_REQUEST_BYTES = 8_000_000
 PARSE_MAX_TOKENS = 2600
 PARSE_TIMEOUT = 300
+# 0.12.124（待审，未上线）：慢模型排队几十秒是正常的，别用默认短超时。
+# - 聊天 SSE：至少 300 秒（等首包 + 两片之间的读超时）
+# - 生图：600 秒（排队 + 生成）
+# - 普通上游文本调用（整理/创意/识图/兜底）默认也给 300 秒，不要 120 秒的默认值
+CHAT_STREAM_TIMEOUT = 300
+IMAGE_GENERATE_TIMEOUT = 600
+UPSTREAM_TEXT_TIMEOUT = 300
 # 0.12.69：记忆整理不能再用会「长考」的 DeepSeek Flash。导入稍长（或稍复杂）
 # 的旧对话时，reasoning_tokens 会把 max_tokens 全部吃掉，正文被截断成空串，
 # 导入就报「记忆整理失败」。GLM 5.3 FlashX 同价位（¥0.17 / ¥0.63 每百万 token），
 # 实测 10 万字导入也能在 30 秒内稳定返回完整 JSON。
 MEMORY_MODEL = os.environ.get("KY_MEMORY_MODEL") or "glm-5.3-flashx"
 MEMORY_MAX_TOKENS = 2400
-MEMORY_TIMEOUT = 240
+MEMORY_TIMEOUT = 300
 MEMORY_UPDATE_EVERY = 8
 IMAGE_MODEL = "gpt-image-2.5"
 IMAGE_PRICES_CENTS = {"1K": 43}
@@ -2491,12 +2498,79 @@ class UpstreamError(RuntimeError):
     pass
 
 
+class UpstreamTransportError(UpstreamError):
+    """连接超时 / 断开 / 读取中断：上游是否已经处理过不确定。
+
+    这种失败**不能**把同一个请求再发一次——上游可能已经计费，重试就是
+    重复扣费。只有明确的 HTTP 报错 / 空回复才允许重试。
+    """
+
+
 class ParseRefused(UpstreamError):
     """整理人设时，模型全都返回了「全空角色卡」。
 
     这不是服务故障，通常是原文触发了模型的内容限制、或者模型没给出任何
     可用信息。已经重试过整条模型链，最终按 422（不是 5xx）告诉玩家。
     """
+
+
+def looks_like_transport_failure(err: Any) -> bool:
+    """判断一个已经抛出来的异常是否属于「结果未知」的传输失败。"""
+    if isinstance(err, UpstreamTransportError):
+        return True
+    name = type(err).__name__.lower()
+    if any(k in name for k in ("timeout", "connection", "chunkedencoding", "ssl")):
+        return True
+    s = str(err).lower()
+    return any(k in s for k in (
+        "timed out", "timeout", "connection reset", "connection aborted",
+        "connection refused", "remote end closed", "broken pipe",
+        "connection closed", "connectionerror", "read error",
+    ))
+
+
+_REQUEST_ID_RE = re.compile(r"request[-_ ]?id\s*[:：]?\s*([A-Za-z0-9_.:-]{6,})", re.I)
+
+
+def request_id_from_text(text: Any) -> str:
+    """从上游报错文本里抠 request id（领域上游的报错基本都带）。"""
+    m = _REQUEST_ID_RE.search(str(text or ""))
+    return m.group(1) if m else ""
+
+
+def log_upstream_502(stage: str, models: Any, error_text: Any,
+                     extra: Optional[Dict[str, Any]] = None) -> None:
+    """每次 502 都留一条可对账的记录：时间、模型、request id、完整报错。
+
+    写 data/upstream_502.log（JSON 一行一条），同时打到 journal，方便拿时间、
+    模型、请求 ID 去和上游的日志对。
+    """
+    try:
+        model_list = [str(x) for x in (models or []) if str(x)]
+    except TypeError:
+        model_list = [str(models)]
+    err = str(error_text or "")
+    rec: Dict[str, Any] = {
+        "at": now_ts(),
+        "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "stage": stage,
+        "models": model_list,
+        "request_id": request_id_from_text(err),
+        "error": err[:800],
+    }
+    if extra:
+        for k, v in extra.items():
+            if k not in rec:
+                rec[k] = v
+    try:
+        with (DATA_DIR / "upstream_502.log").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+    try:
+        print("502 log:", json.dumps(rec, ensure_ascii=False)[:800], flush=True)
+    except Exception:
+        pass
 
 
 _UPSTREAM_SESSION = None
@@ -2548,7 +2622,7 @@ def upstream_open(
     max_tokens: int = 900,
     temperature: float = 0.9,
     stream: bool = False,
-    timeout: int = 240,
+    timeout: int = UPSTREAM_TEXT_TIMEOUT,
 ):
     upstream_model = model
     if str(model).lower() in BUMING_CHAT_MODELS:
@@ -2588,7 +2662,8 @@ def upstream_open(
         try:
             resp = sess.post(url, data=body, headers=headers, stream=stream, timeout=(10, timeout))
         except Exception as e:
-            raise UpstreamError("上游连接失败：%s" % str(e)[:160])
+            # 超时 / 连接断开：这个请求可能已被上游接单，结果未知，不能再发一次。
+            raise UpstreamTransportError("上游连接失败：%s" % str(e)[:160])
         if resp.status_code >= 400:
             text = resp.text
             resp.close()
@@ -2600,7 +2675,7 @@ def upstream_open(
     except urllib.error.HTTPError as e:
         raise UpstreamError("上游 %s：%s" % (e.code, _upstream_message_from_error(e)))
     except Exception as e:
-        raise UpstreamError("上游连接失败：%s" % str(e)[:160])
+        raise UpstreamTransportError("上游连接失败：%s" % str(e)[:160])
 
 
 def upstream_text(
@@ -2610,7 +2685,7 @@ def upstream_text(
     temperature: float = 0.2,
     usage: Optional[Dict[str, int]] = None,
     meta: Optional[Dict[str, Any]] = None,
-    timeout: int = 120,
+    timeout: int = UPSTREAM_TEXT_TIMEOUT,
 ) -> str:
     resp = upstream_open(
         messages, model, max_tokens=max_tokens, temperature=temperature, stream=False, timeout=timeout
@@ -2711,7 +2786,7 @@ def generate_image(prompt: str, size: str) -> Tuple[bytes, str]:
     try:
         if requests is not None:
             r = requests.post(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                              headers=headers, timeout=(10, 300))
+                              headers=headers, timeout=(10, IMAGE_GENERATE_TIMEOUT))
             if r.status_code >= 400:
                 raise UpstreamError("生图上游 %s：%s" % (
                     r.status_code, _upstream_message_from_text(r.text[:800])))
@@ -2719,7 +2794,7 @@ def generate_image(prompt: str, size: str) -> Tuple[bytes, str]:
         else:
             req = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                                          headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=300) as r:
+            with urllib.request.urlopen(req, timeout=IMAGE_GENERATE_TIMEOUT) as r:
                 data = json.loads(r.read().decode("utf-8", "replace"))
     except UpstreamError:
         raise
@@ -2741,13 +2816,13 @@ def generate_image(prompt: str, size: str) -> Tuple[bytes, str]:
                 raw = base64.b64decode(payload)
                 mime = head[5:].split(";")[0]
             elif requests is not None:
-                rr = requests.get(image_url, timeout=180)
+                rr = requests.get(image_url, timeout=IMAGE_GENERATE_TIMEOUT)
                 if rr.status_code >= 400:
                     raise UpstreamError("图片下载失败（%s）。" % rr.status_code)
                 raw = rr.content
                 mime = (rr.headers.get("Content-Type") or "").split(";")[0].strip()
             else:
-                with urllib.request.urlopen(image_url, timeout=180) as rr:
+                with urllib.request.urlopen(image_url, timeout=IMAGE_GENERATE_TIMEOUT) as rr:
                     raw = rr.read()
                     mime = (rr.headers.get("Content-Type") or "").split(";")[0].strip()
         elif b64:
@@ -3060,6 +3135,10 @@ def parse_persona_with_chain(
         except ParseRefused as e:
             refused += 1
             errors.append("%s：%s" % (model, str(e)[:120]))
+        except UpstreamTransportError as e:
+            # 超时/断线结果未知，换下一个模型再发也算重复下单；停在这里。
+            errors.append("%s：%s" % (model, str(e)[:120]))
+            break
         except UpstreamError as e:
             errors.append("%s：%s" % (model, str(e)[:120]))
         except Exception as e:
@@ -3144,6 +3223,9 @@ def creative_fill(
                     usage.update(call_usage)
                 return card, filled, model, ""
             errors.append("%s：没有可用补全" % model)
+        except UpstreamTransportError as e:
+            errors.append("%s：%s" % (model, str(e)[:120]))
+            break
         except UpstreamError as e:
             errors.append("%s：%s" % (model, str(e)[:120]))
         except Exception as e:
@@ -4607,6 +4689,10 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(e, ParseRefused):
                 raise ApiError(422, "这次没整理出来：%s。原文还在，可以改一改再试；本次不扣费。"
                                % (e.args[0] if e.args else "模型没有给出任何角色信息"))
+            log_upstream_502(
+                "parse", pipeline_chain_for(PARSE_MODEL, PARSE_FALLBACK_MODEL),
+                e.args[0] if e.args else str(e), {"user_id": uid},
+            )
             raise ApiError(502, e.args[0] if e.args else "整理失败，请再试一次。")
         except Exception:
             with _db_lock, db() as conn:
@@ -4911,6 +4997,9 @@ class Handler(BaseHTTPRequestHandler):
         transcript = "\n\n".join(parts)
         new_memory = _summarize_memory(name, old_memory, transcript, imported=True)
         if not new_memory:
+            log_upstream_502("memory_import", [MEMORY_MODEL],
+                             "记忆整理没有返回可用结果（memory_failures.log 有明细）",
+                             {"user_id": int(u["id"]), "persona_id": pid})
             raise ApiError(502, "记忆整理失败，请稍后再试。")
         with _db_lock, db() as conn:
             save_memory(conn, pid, new_memory, current_max)
@@ -5009,6 +5098,8 @@ class Handler(BaseHTTPRequestHandler):
                 if image_error_is_content_policy(err_text):
                     raise ApiError(422, "这张插画被上游的内容安全规则拒绝了，%d 分已退回。"
                                         "换个说法或换段提示词再试。" % cost)
+                log_upstream_502("image", [IMAGE_MODEL], err_text,
+                                 {"user_id": uid, "persona_id": pid, "size": size})
                 raise ApiError(502, "插画没画出来，费用已退回。%s" % err_text[:120])
 
             now = now_ts()
@@ -5351,6 +5442,8 @@ class Handler(BaseHTTPRequestHandler):
                             bytes(image_row["image"]), str(image_row["mime"] or ""), text
                         )
                     except Exception as e:
+                        log_upstream_502("describe_image", [IMAGE_DESCRIBE_MODEL], str(e),
+                                         {"user_id": uid, "persona_id": pid})
                         raise ApiError(502, "图片识别失败：%s" % str(e)[:160])
                     vision_cost = token_cost_cents(
                         IMAGE_DESCRIBE_MODEL,
@@ -5482,6 +5575,7 @@ class Handler(BaseHTTPRequestHandler):
             for _m in base_chain:
                 model_chain.append(_m)
                 model_chain.append(_m)
+            transport_abort = False
             for attempt_i, model in enumerate(model_chain):
                 if attempt_i > 0 and chat_tries and model == model_chain[attempt_i - 1]:
                     time.sleep(0.4)
@@ -5498,12 +5592,17 @@ class Handler(BaseHTTPRequestHandler):
                         max_tokens=max_tokens,
                         temperature=0.9,
                         stream=True,
-                        timeout=300,
+                        timeout=CHAT_STREAM_TIMEOUT,
                     )
                 except Exception as e:
                     last_error = str(e)[:200]
                     chat_tries.append({"model": model, "error": last_error})
                     resp = None
+                    # 连接超时 / 断线：上游可能已经接单，绝不能重试同一个请求
+                    # （也不会换模型再发一次，避免结果未知时重复扣费）。
+                    if looks_like_transport_failure(e):
+                        transport_abort = True
+                        break
                     continue
                 try:
                     usage_box.clear()
@@ -5518,12 +5617,16 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     last_error = "%s：%s" % (model, str(e)[:150])
                     chat_tries.append({"model": model, "error": last_error})
+                    if looks_like_transport_failure(e):
+                        transport_abort = True
                 try:
                     resp.close()
                 except Exception:
                     pass
                 resp = None
                 stream_iter = None
+                if transport_abort:
+                    break
 
             if chat_tries:
                 try:
@@ -5541,6 +5644,16 @@ class Handler(BaseHTTPRequestHandler):
             if resp is None or stream_iter is None:
                 # 用户已经发出的消息不能因为上游没回就消失。保留它，下一次
                 # 同文重发会复用同一行，继续让 TA 回答。
+                tried_models = list(dict.fromkeys(
+                    str(t.get("model") or "") for t in chat_tries if t.get("model")
+                ))
+                log_upstream_502(
+                    "chat", tried_models or [chat_primary],
+                    " | ".join("%s: %s" % (t.get("model", ""), t.get("error", "")) for t in chat_tries)
+                    or last_error,
+                    {"user_id": uid, "persona_id": pid, "requested": chat_primary,
+                     "transport_abort": transport_abort},
+                )
                 raise ApiError(502, "TA 这次没能回答（%s）。你的这条消息已经保留，再发一次同样的话会接着回。"
                                % (last_error or "上游不可用"))
 
@@ -5670,6 +5783,9 @@ class Handler(BaseHTTPRequestHandler):
                             payload_messages, fb_model, max_tokens=600,
                             temperature=0.9, usage=fb_usage,
                         )
+                    except UpstreamTransportError:
+                        traceback.print_exc()
+                        break
                     except Exception:
                         traceback.print_exc()
                         continue
@@ -6128,6 +6244,8 @@ def _trigger_proactive_message(
                     content = cleaned
                     used_model = model
                     break
+            except UpstreamTransportError:
+                break
             except Exception:
                 continue
 
