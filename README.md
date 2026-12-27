@@ -1234,6 +1234,12 @@ python3 health_check.py          # 写日志式：OK 或打印问题（同一 ke
 告警通过 SSH 调无限主机的 `notify.py`，**和无限共用同一个企业微信机器人**；跨领域消息首行始终带 `【跨领域】` 前缀，不会和无限的消息混。`KY_ALERT_WEBHOOK` 仍可作备用。
 香港 root 的 `~/.ssh/config` 里有 `Host wuxian-cn` → `8.148.252.221`（key `id_ed25519_cn`）；`health_check.py` 用它执行远端 `notify.send`。
 
+**0.12.112 上线后的聊天一致性巡检**（`site_watch.py`，服务器侧，不依赖站长电脑联网）：
+```
+*/10 * * * * flock -n /tmp/kliyu-site-watch.lock /usr/bin/python3 /opt/kliyu/site_watch.py >> /var/log/kliyu_site_watch.log 2>&1
+```
+每 10 分钟在服务器本机查 SQLite + journal：0.12.112 上线后有没有「连续两条相同用户消息」（0.12.110 的聊天显示/重发 bug 回归）或业务 5xx（外网扫描器的 `Unsupported method 501` 会过滤，不算）；有问题直接调 `health_check._send_via_wuxian()`，与站点体检共用无限主机的企业微信机器人，正文带 `【跨领域】`；同一组问题 6 小时只推一次，恢复后清状态。`health_check.py` 的 5 分钟 cron 仍负责站点/服务/证书/磁盘等通用健康检查。
+
 充值订单提醒另跑一条 cron（每分钟）：
 ```
 * * * * * flock -n /tmp/kliyu-order-alerts.lock /usr/bin/python3 /opt/kliyu/order_alerts.py >> /var/log/kliyu_order_alerts.log 2>&1
