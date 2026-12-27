@@ -132,6 +132,17 @@
   - **轻点带回主聊天**：点击横幅调用 `POST /api/personas/<pid>/phone/reactions/<rid>/handoff`（幂等防重插），将吐槽写入主线 `messages` 并附带 `来自 <角色> 的手机 · <查看内容>` 胶囊，自动跳回 `#/chat/<pid>` 聚焦输入框，仅在接下来一轮对话中携带单句瞬态语境锚点，平时普通聊天零额外 token 负担。
 - **数据一致性**：主线消息编辑、重生成、截断、多选删除或删除角色时，同事务内通过 `phone_item_sources` 级联清理引用该消息的手机条目、标记 `needs_refresh=1`，并对任何在途预扣 100% 退款。
 - **版本**：BUILD `0.12.115-2026-12-27`；`?v=0.12.115`；SW `kliyu-v65-character-phone`（**仅 staging 测试环境，未合 main / 未上正式**）。
+## 0.12.131 上游大客户组价生效：站内文本售价按原口径同步下调（**仅 staging**）
+
+- 2026-12-28 02:24 用户转领域通知：新加 grok-4.6 / grok-4.7 / qwen3.8-flash；glm-5.3-flash-uncensored 降价；“已升级到大客户组，一把 key 直接调”。
+- 实测站内 ZL_KEY 的 `/api/pricing`：`pricing_tier=partner`（大客户专属价）；文本 26 条（原 23 + 3 新）；`/api/service-status` 里 4 个相关模型都 healthy。原 fan 价 ≈ partner 价 ×1.0869：所有旧文本进价约 0.92×（例：claude-sonnet-5-5 0.45/2.25 → 0.414/2.07；glm-5.3-flash-uncensored 2.49/9.04 → 1.8952/6.3112）。
+- 按原口径（非破甲 ×2.20；破甲便宜档 ×2.40；glm-5.3-abliterated ×2.20；向上取整到分）重算 21 个按 token 的售价；**20 个降价**（qwen3.7-plus 不鸣不动，gemini-4-argon 按次 16/25 分没变 → 36/55 不动）。例：claude-sonnet-5-5 99/495 → **92/456**、gemini-3.8-flash 238/1180 → **219/1085**、glm-5.3-flashx 49/181 → **45/166**、glm-5.3-flash-uncensored 598/2170 → **455/1515**、deepseek-v4.1-flash-abliterated 552/1880 → **508/1729**。
+- 价格用 `/api/pricing` 的 `billing_expr` 精确值（不是通知里的二位小数）；e.g. qwen3.8-flash 实际 0.3956/0.5152，不是 0.40/0.52。`chat_prices_baseline.json` 抄 0.12.108 的现价（date 保持 `2026-12-26`）→ `chat_price_changes` 20 个 down；argon 的 per_call 基线与现价同形（不再标 billing），qwen3.7-plus 无标签。
+- **3 个新模型还没上架、没写 chat_prices**：ZL_KEY 的 `/v1/models` 仍只有 21 个（不含 grok-4.6/grok-4.7/qwen3.8-flash），直调三只都 403“该令牌无权访问模型 → 需要领域后台把这三只加入 ZL_KEY 的白名单（同上次 gemini-3.8-flash 的流程）。DSH 的 `LINGYU_API_KEY` `/v1/models` 47 个、三只直调都 200（content OK）——说明模型本身可用、是 token 白名单问题。放行后按 ×2.20 的价：grok-4.7 **168/504**、grok-4.6 **288/865**、qwen3.8-flash **88/114**。
+- glm-5.3-flash-uncensored 用破甲 key 直调 200（实际返回 model `glm-5.3-flash-abliterated`），新价可以马上生效。
+- 数据-only：BUILD `0.12.131-2026-12-28`；前端 `?v=0.12.130` / SW / index 不动（不弹更新）。
+- 验证：`_test/test_012131_partner_price.py`（新价比对、baseline/labels、未放行的新模型不上目录、argon/qwen 不动）。**已部署 staging**（见下）；正式仍 0.12.125 没动。
+
 ## 0.12.130 跨领域夜间主题（Graphite）+ 置顶公告每次出现 + 露骨色情生图前置拦截（**仅 staging**）
 
 - **用户 4 条要求**：① 找 suzhe-graphite（Antigravity 客户端暗色主题补丁）和 ai-dev-setup-guide 文档 → 两者都在 `/Users/Admin/.dsh/skills/{suzhe-graphite,ai-dev-setup}`（已装、已读 `references/design.md` + `performance.md`，没有去 git 另找）；② 照 Graphite 给跨领域做深色主题、不动日间；③ 置顶公告每次刷新/打开出现一次、可点 X 关，同时写进公告栏和「我的」；④ 明显露骨色情生图禁止、直接提示「本站不允许生成」。
