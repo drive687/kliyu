@@ -132,6 +132,22 @@
   - **轻点带回主聊天**：点击横幅调用 `POST /api/personas/<pid>/phone/reactions/<rid>/handoff`（幂等防重插），将吐槽写入主线 `messages` 并附带 `来自 <角色> 的手机 · <查看内容>` 胶囊，自动跳回 `#/chat/<pid>` 聚焦输入框，仅在接下来一轮对话中携带单句瞬态语境锚点，平时普通聊天零额外 token 负担。
 - **数据一致性**：主线消息编辑、重生成、截断、多选删除或删除角色时，同事务内通过 `phone_item_sources` 级联清理引用该消息的手机条目、标记 `needs_refresh=1`，并对任何在途预扣 100% 退款。
 - **版本**：BUILD `0.12.115-2026-12-27`；`?v=0.12.115`；SW `kliyu-v65-character-phone`（**仅 staging 测试环境，未合 main / 未上正式**）。
+## 0.12.129 1vN 舞台改成真正像单人聊天的界面 + 动作/神态拆成小字（**仅 staging**）
+
+- 用户截图反馈：「能不能把舞台单独弄出来，就像跟陪伴型或剧情型聊天界面一样？然后角色们非说话内容不带在正文里，做成小字说明。」
+- **独立全屏聊天舞台**（`static/world.js` 新增 `stageScreenHTML()`；`paint()` 在 `ws.mode="stage"` 时渲染 `.kyw-root.kyw-stage-mode`，**不再带世界工坊的 topNav / 页脚**）：
+  - 顶部：`‹` 返回我的世界 / 世界名 + 「N 位在场 · M 本世界书 · 空景比例」/ 右上 `⋯` 设置（模型、视角、调度、切场景、切世界、重开本场、编辑世界书/角色、背景与空景、全部世界、深浅主题都收进去）。
+  - 中间：整屏消息流 `#kyw-stage-feed`（flex:1，可滚动）；在场角色条 + 一句场景说明。
+  - 底部：横向滑的快捷话头 + 输入框 + 发送（和普通聊天一样的 sticky 底部）；用 `100dvh - top-notice-h` 撑满、`overflow:hidden` 不整页滚。
+  - 保留原来的 #kyw-stage-feed / #kyw-stage-form / #kyw-stage-input / #kyw-stage-model / data-act 钩子，发送、@点名、单聊、切场景等都照旧。
+- **非说话内容 → 小字说明**：
+  - `world_engine.build_stage_character_prompt` 的输出铁律新增：动作 / 神态 / 环境等非说话内容一律用中文括号（）包住（最多半句），对白写在括号外，不要星号/旁白格式。
+  - `splitStageNarration(text)`：把（…）/(…)/*…* 里的动作神态拆出来，`.msg-narration`（12px 灰小字）单独显示；对白仍进 `.msg-bubble`；没有括号的老消息整段当对白。
+  - greeting 等没有括号的消息不受影响。
+- 版本：`BUILD 0.12.129-2026-12-28`；index 9 处 `?v=0.12.129`；SW `kliyu-v78-stage-chat-screen`。
+- 验证：Playwright 390×844 打开 staging `#/world/2`（`_test/browser/check-012129-world-chat-screen.mjs`）：顶部无「我的世界(2)/新建世界」导航、有返回/世界名；`scrollWidth=390`；有 `#kyw-stage-feed` 和输入框；截图 `_test/screens/012129-world-chat-screen-390.png`；`?step=2` 仍能回向导；0 page error。核算 `test_012127_world_billing.py` 仍 PASS。
+- 部署：`deploy.sh staging`（见 README 部署行）。
+
 ## 0.12.128 1vN 手机端读不了（横向溢出）+ 世界建好后不是独立聊天环境（**仅 staging**）
 
 - 玩家截图反馈（手机 390 宽，staging）：

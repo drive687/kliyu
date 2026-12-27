@@ -1003,30 +1003,144 @@
     );
   }
 
-  function stageViewHTML() {
-    // 已建好并启动的世界：直接进独立群聊舞台，不再把创建向导（hero/stepper/上传）留在上面。
-    // 想改世界书/角色/背景，走顶部「编辑世界书 / 角色」「背景与空景」按钮（带 ?step= 回向导）。
+  // 0.12.129：把角色回复里的「非说话内容」拆出来（做成小字），不混在对白正文里。
+  // 约定：动作/神态用（…）或 (…) 包住；也兼容 *…*。没有括号就当整段都是对白。
+  function splitStageNarration(text) {
+    var src = String(text || "");
+    var narr = [];
+    var rest = src.replace(/[（(]([^（）()\n]{1,120})[）)]/g, function (all, inner) {
+      if (String(inner).trim()) narr.push(String(inner).trim());
+      return " ";
+    }).replace(/\*([^*\n]{1,120})\*/g, function (all, inner) {
+      if (String(inner).trim()) narr.push(String(inner).trim());
+      return " ";
+    });
+    rest = rest.replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+    return { speech: rest, narration: narr.join(" ") };
+  }
+
+  function stageMessageHTML(m) {
+    if (m.type === "user") {
+      return '<div class="msg is-user"><div class="msg-head"><span>你</span></div><div class="msg-bubble">' + esc(m.text) + '</div></div>';
+    }
+    if (m.type === "delta") {
+      return '<div class="aff-delta num">' + esc(m.text) + '</div>';
+    }
+    var cIdx = ws.chars.findIndex(function (x) { return x.id === m.charId; });
+    var ch = ws.chars[cIdx] || { name: m.speakerName || "角色", role: m.speakerRole || "" };
+    var dot = DOT_COLORS[Math.max(0, cIdx) % DOT_COLORS.length];
+    var parts = splitStageNarration(m.text);
     return (
-      '<div class="view-panel">' +
-        '<section class="stage-page">' +
-          '<div class="wrap">' +
-            '<div class="stage-page-head">' +
-              '<div>' +
-                '<a class="tlink back-link" href="#/worlds">← 我的多人世界</a>' +
-                '<p class="eyebrow">1vN 多人世界 · 群聊舞台</p>' +
-                '<h1 class="stage-page-title">' + esc(wtitle(ws.worldName)) + '</h1>' +
-              '</div>' +
-              '<div class="hero-actions">' +
-                '<a class="btn btn-outline btn-sm" href="#/world/' + ws.worldId + '?step=1">编辑世界书 / 角色</a>' +
-                '<a class="btn btn-outline btn-sm" href="#/world/' + ws.worldId + '?step=3">背景与空景</a>' +
-                '<a class="btn btn-subtle btn-sm" href="#/worlds">全部世界</a>' +
-              '</div>' +
-            '</div>' +
-          '</div>' +
-        '</section>' +
-        '<section class="stage-stage"><div class="wrap">' + step4HTML() + '</div></section>' +
+      '<div class="msg is-char">' +
+        '<div class="msg-head"><span style="width:7px;height:7px;border-radius:50%;background:' + dot + ';"></span><strong>' + esc(m.speakerName || ch.name) + '</strong><span>' + esc(m.speakerRole || ch.role || "") + '</span></div>' +
+        (parts.narration ? '<div class="msg-narration">' + esc(parts.narration) + '</div>' : '') +
+        (parts.speech ? '<div class="msg-bubble">' + esc(parts.speech) + '</div>' : '') +
       '</div>'
     );
+  }
+
+  // 0.12.129：独立舞台做成和「剧情 / 陪伴」单人聊天一样的全屏聊天界面：
+  // 只有世界名顶部栏、在场角色条、消息区、底部输入框；模型/视角/调度/切场景等收进右上「⋯」。
+  function stageScreenHTML() {
+    var activeChars = ws.chars.filter(function (c) { return c.enabled; });
+    var curScene = ws.scenes.filter(function (s) { return s.id === ws.activeSceneId; })[0] || ws.scenes[0] || null;
+    var src = (ws.bgMode === "gen" && curScene && curScene.generated) ? sceneImageSrc(curScene) : "";
+    var useImg = Boolean(src);
+    var activeRatio = (curScene && curScene.generatedRatio) || ws.aspectRatio;
+    var bookCnt = Math.max(1, ws.books.length);
+    var modelOptions = ws.models.length
+      ? ws.models.map(function (m) {
+          return '<option value="' + esc(m.id) + '"' + (m.id === ws.chatModel ? " selected" : "") + '>' + esc(m.name) + '</option>';
+        }).join("")
+      : '<option value="">默认聊天模型</option>';
+    var genScenes = ws.scenes.filter(function (s) { return s.generated && sceneImageSrc(s); });
+    var feedHtml = (ws.messages || []).map(stageMessageHTML).join("");
+    var quickList = [
+      "大家这会儿都在忙什么？",
+      "聊聊我们这儿的规矩和分工吧",
+      (activeChars[0] ? ("@" + activeChars[0].name + " 刚才说的事你怎么看？") : "打个招呼")
+    ];
+    return (
+      '<div class="kys-shell">' +
+        '<header class="kys-head">' +
+          '<a class="kys-back" href="#/worlds" aria-label="返回我的多人世界">‹</a>' +
+          '<div class="kys-titles">' +
+            '<strong>' + esc(wtitle(ws.worldName)) + '</strong>' +
+            '<span>' + activeChars.length + ' 位在场 · ' + bookCnt + ' 本世界书' + (useImg ? (' · ' + esc(activeRatio) + ' 空景') : ' · 纯色 / 纸纹') + '</span>' +
+          '</div>' +
+          '<details class="kys-more">' +
+            '<summary aria-label="舞台设置" title="舞台设置">⋯</summary>' +
+            '<div class="kys-more-panel">' +
+              '<label class="kys-more-label" for="kyw-stage-model">群聊模型</label>' +
+              '<select class="stage-model-sel" id="kyw-stage-model" aria-label="切换群聊模型">' + modelOptions + '</select>' +
+              '<div class="kys-more-row"><span>视角</span><div class="seg" role="group" aria-label="视角切换">' +
+                '<button type="button" data-act="set-viewport" data-vp="phone" aria-pressed="' + (ws.stageViewport === "phone" ? "true" : "false") + '">手机视角</button>' +
+                '<button type="button" data-act="set-viewport" data-vp="wide" aria-pressed="' + (ws.stageViewport !== "phone" ? "true" : "false") + '">宽屏视角</button>' +
+              '</div></div>' +
+              '<div class="kys-more-row"><span>调度</span><div class="seg" role="group" aria-label="发言调度">' +
+                '<button type="button" data-act="set-sched" data-sched="natural" aria-pressed="' + (ws.scheduleMode === "natural" ? "true" : "false") + '">自然群聊</button>' +
+                '<button type="button" data-act="set-sched" data-sched="mention" aria-pressed="' + (ws.scheduleMode === "mention" ? "true" : "false") + '">点名轮询</button>' +
+                '<button type="button" data-act="set-sched" data-sched="pov" aria-pressed="' + (ws.scheduleMode === "pov" ? "true" : "false") + '">主视角</button>' +
+              '</div></div>' +
+              (genScenes.length > 1 ? ('<div class="kys-more-row"><span>场景</span><div class="kys-more-chips">' +
+                genScenes.map(function (s) {
+                  return '<button type="button" class="quick-chip" data-act="switch-scene" data-id="' + esc(s.id) + '"' + (s.id === (curScene && curScene.id) ? ' style="border-color:var(--ink);font-weight:600;"' : '') + '>' + esc(s.title) + '</button>';
+                }).join("") + '</div></div>') : "") +
+              (ws.worlds.length > 1 ? ('<div class="kys-more-row"><span>切换世界</span><div class="kys-more-chips">' +
+                ws.worlds.map(function (w) {
+                  return '<a class="quick-chip" href="#/world/' + w.id + '">' + esc(wtitle(w.name)) + '</a>';
+                }).join("") + '</div></div>') : "") +
+              '<div class="kys-more-actions">' +
+                '<button type="button" class="btn btn-outline btn-sm" data-act="reset-stage">重开本场</button>' +
+                '<a class="btn btn-outline btn-sm" href="#/world/' + ws.worldId + '?step=1">编辑世界书 / 角色</a>' +
+                '<a class="btn btn-outline btn-sm" href="#/world/' + ws.worldId + '?step=3">背景与空景</a>' +
+                '<a class="btn btn-outline btn-sm" href="#/worlds">全部世界</a>' +
+                '<button type="button" class="btn btn-outline btn-sm" data-act="toggle-theme">切换深浅主题</button>' +
+              '</div>' +
+            '</div>' +
+          '</details>' +
+        '</header>' +
+        '<div class="kys-scene">' +
+          '<span>' + (useImg ? ('空景 · ' + esc(activeRatio)) : '纯色 / 纸纹模式（免费）') + '</span>' +
+          (curScene ? '<span> · ' + esc(curScene.title || "") + (curScene.meta ? ' · ' + esc(curScene.meta) : '') + '</span>' : '') +
+        '</div>' +
+        '<div class="presence-strip kys-presence" aria-label="在场角色（点击姓名 @点名，点击单聊跳转剧情 1v1 私聊）">' +
+          activeChars.map(function (c, idx) {
+            var dot = DOT_COLORS[idx % DOT_COLORS.length];
+            var hasDm = c.sync_mode !== "isolated" && Number(c.persona_id) > 0;
+            return (
+              '<div class="presence-item">' +
+                '<button type="button" class="presence-chip' + (hasDm ? "" : " is-solo-pill") + '" data-act="mention-char" data-name="' + esc(c.name) + '" title="点击在群里 @' + esc(c.name) + '">' +
+                  '<span style="width:7px;height:7px;border-radius:50%;background:' + dot + ';" aria-hidden="true"></span>' +
+                  '<span>' + esc(c.name) + '</span>' +
+                  '<span class="aff-val num">' + (c.aff || 30) + '/100</span>' +
+                '</button>' +
+                (hasDm ? '<a class="presence-dm" href="#/chat/' + c.persona_id + '" data-open-persona="' + c.persona_id + '" title="进入「剧情」与' + esc(c.name) + '单独私聊">单聊</a>' : "") +
+              '</div>'
+            );
+          }).join("") +
+        '</div>' +
+        '<main class="kys-feed" id="kyw-stage-feed" aria-live="polite">' +
+          feedHtml +
+          (ws.sendingChat ? '<div class="aff-delta">在场角色正在接话……</div>' : '') +
+        '</main>' +
+        '<div class="kys-quick">' +
+          quickList.map(function (q) {
+            return '<button type="button" class="quick-chip" data-act="quick-send" data-text="' + esc(q) + '"' + (ws.sendingChat ? " disabled" : "") + '>' + esc(q) + '</button>';
+          }).join("") +
+        '</div>' +
+        '<form class="kys-composer" id="kyw-stage-form" autocomplete="off">' +
+          '<label class="sr" for="kyw-stage-input">输入群聊对话</label>' +
+          '<input id="kyw-stage-input" class="input" type="text" placeholder="说点什么，或点上方角色名 @ 点名……"' + (ws.sendingChat ? " disabled" : "") + '>' +
+          '<button type="submit" class="btn btn-ink kys-send"' + (ws.sendingChat ? " disabled" : "") + '>' + (ws.sendingChat ? "发送中" : "发送") + '</button>' +
+        '</form>' +
+      '</div>'
+    );
+  }
+
+  function stageViewHTML() {
+    // 0.12.129：已启动的世界直接进全屏群聊舞台（模仿剧情/陪伴单聊界面，没有世界工坊导航/向导）。
+    return stageScreenHTML();
   }
 
   function templateViewHTML() {
@@ -1170,10 +1284,20 @@
 
   function paint() {
     if (!ws.container) return;
+    if (ws.mode === "stage") {
+      // 全屏聊天舞台：不带世界工坊的顶部导航 / 页脚。
+      ws.container.innerHTML =
+        '<div class="kyw-root kyw-stage-mode" data-theme="' + esc(ws.theme) + '">' +
+          stageScreenHTML() +
+          modalHTML() +
+        '</div>';
+      var sfeed = document.getElementById("kyw-stage-feed");
+      if (sfeed) sfeed.scrollTop = sfeed.scrollHeight;
+      return;
+    }
     var bodyHtml = "";
     if (ws.mode === "hub") bodyHtml = hubViewHTML();
     else if (ws.mode === "template") bodyHtml = templateViewHTML();
-    else if (ws.mode === "stage") bodyHtml = stageViewHTML();
     else bodyHtml = creatorViewHTML();
 
     ws.container.innerHTML =
@@ -1184,7 +1308,7 @@
         modalHTML() +
       '</div>';
 
-    if (ws.mode === "stage" || (ws.mode === "creator" && ws.step === 4)) {
+    if (ws.mode === "creator" && ws.step === 4) {
       var feed = document.getElementById("kyw-stage-feed");
       if (feed) feed.scrollTop = feed.scrollHeight;
     }
