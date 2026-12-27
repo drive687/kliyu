@@ -1,0 +1,266 @@
+/* 跨领域 · 角色主动发消息与通知栏授权样式 */
+.proactive-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(18, 20, 18, 0.42);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px;
+}
+
+@media (min-width: 640px) {
+  .proactive-backdrop {
+    align-items: center;
+  }
+}
+
+.proactive-sheet {
+  width: 100%;
+  max-width: 440px;
+  background: #fbfbf9;
+  color: #181a17;
+  border: 1px solid rgba(24, 26, 23, 0.08);
+  border-radius: 20px;
+  padding: 20px 20px 18px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.16);
+  max-height: 88vh;
+  overflow-y: auto;
+}
+
+.proactive-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.proactive-eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: #6b7268;
+  margin: 0 0 4px;
+}
+
+.proactive-title {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0;
+  line-height: 1.3;
+}
+
+.proactive-close {
+  border: none;
+  background: transparent;
+  font-size: 22px;
+  line-height: 1;
+  color: #6b7268;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 8px;
+}
+
+.proactive-close:hover {
+  background: rgba(0, 0, 0, 0.06);
+  color: #181a17;
+}
+
+.proactive-quote {
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: #242723;
+  margin: 0 0 14px;
+}
+
+/* 逼真的锁屏通知栏预览卡片 */
+.proactive-lock-preview {
+  background: #1c1e1d;
+  color: #f4f5f2;
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+}
+
+.proactive-lock-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: #323634;
+  color: #f4f5f2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 600;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.proactive-lock-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.proactive-lock-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.proactive-lock-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.proactive-lock-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.proactive-lock-time {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.proactive-lock-msg {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.88);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proactive-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.proactive-actions .btn {
+  flex: 1;
+  justify-content: center;
+}
+
+.proactive-env-banner {
+  background: #f2f3ee;
+  border: 1px solid rgba(24, 26, 23, 0.08);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #343832;
+}
+
+.proactive-env-banner strong {
+  display: block;
+  margin-bottom: 4px;
+  color: #181a17;
+}
+
+.proactive-steps {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.proactive-steps li {
+  margin: 3px 0;
+}
+
+.proactive-section {
+  border-top: 1px solid rgba(24, 26, 23, 0.08);
+  padding-top: 14px;
+  margin-top: 14px;
+}
+
+.proactive-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+}
+
+.proactive-row-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: #181a17;
+}
+
+.proactive-row-sub {
+  font-size: 12px;
+  color: #6b7268;
+  margin-top: 2px;
+}
+
+.proactive-seg {
+  display: inline-flex;
+  background: #eff0eb;
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+}
+
+.proactive-seg button {
+  border: none;
+  background: transparent;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: #555b53;
+  cursor: pointer;
+}
+
+.proactive-seg button.is-active {
+  background: #181a17;
+  color: #ffffff;
+}
+
+.proactive-time-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.proactive-time-row input[type="time"] {
+  border: 1px solid rgba(24, 26, 23, 0.16);
+  background: #ffffff;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 13px;
+  color: #181a17;
+}
+
+.proactive-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #eef3ec;
+  color: #2f5c35;
+}
+
+.proactive-status-pill.is-off {
+  background: #f2f1ed;
+  color: #6b7268;
+}
+
+.proactive-footer-note {
+  font-size: 11.5px;
+  color: #7c8279;
+  margin: 12px 0 0;
+  line-height: 1.5;
+}

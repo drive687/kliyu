@@ -5,7 +5,7 @@
  * 0.12.68：安装时只拉当前 index 里的带版本资源，不再把无 ?v= 的 CSS/JS 重复下一次；
  *          导航改缓存优先，打开过的用户下次不用先等跨境 TTFB。
  */
-const VERSION = "kliyu-v66-chat-phone-trigger";
+const VERSION = "kliyu-v67-proactive-push";
 const EXTRA_SHELL = ["/manifest.webmanifest"];
 
 self.addEventListener("install", function (e) {
@@ -109,6 +109,43 @@ self.addEventListener("fetch", function (e) {
       return r;
     }).catch(function () {
       return caches.match(req, { ignoreSearch: true });
+    })
+  );
+});
+
+self.addEventListener("push", function (e) {
+  if (!e.data) return;
+  var data = {};
+  try {
+    data = e.data.json();
+  } catch (err) {
+    data = { title: "跨领域", body: e.data.text() || "发来一条新消息" };
+  }
+  var title = data.title || "跨领域";
+  var opts = {
+    body: data.body || "发来一条新消息",
+    icon: data.icon || "/static/icon-192.png",
+    badge: data.badge || "/static/icon-48.png",
+    tag: data.tag || "kliyu-proactive",
+    renotify: true,
+    data: { url: data.url || "/" }
+  };
+  e.waitUntil(self.registration.showNotification(title, opts));
+});
+
+self.addEventListener("notificationclick", function (e) {
+  e.notification.close();
+  var targetUrl = (e.notification && e.notification.data && e.notification.data.url) || "/";
+  e.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
+      for (var i = 0; i < list.length; i++) {
+        var client = list[i];
+        if (client.url && client.url.indexOf(self.location.origin) === 0 && "focus" in client) {
+          try { client.navigate(targetUrl); } catch (err) {}
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
     })
   );
 });
