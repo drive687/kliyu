@@ -76,7 +76,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.126-2026-12-28"
+BUILD = "0.12.127-2026-12-28"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -7713,7 +7713,7 @@ class Handler(BaseHTTPRequestHandler):
             est_cents = max(1, token_cost_cents(
                 parse_model,
                 approx_tokens(world_engine.WORLDBOOK_PARSE_PROMPT) + approx_tokens(combined_text) + 120,
-                1800,
+                2400,
             ))
             with _db_lock, db() as conn:
                 cur = conn.execute(
@@ -7747,7 +7747,7 @@ class Handler(BaseHTTPRequestHandler):
                             max_tokens=2400,
                             temperature=0.2,
                             usage=usage,
-                            timeout=180,
+                            timeout=UPSTREAM_TEXT_TIMEOUT,
                         )
                         if raw_reply and raw_reply.strip():
                             used_model = cand
@@ -7765,12 +7765,12 @@ class Handler(BaseHTTPRequestHandler):
             parsed = world_engine.normalize_parsed_world(obj, books, include_embedded)
             pt = int(usage.get("prompt_tokens") or 0) or (approx_tokens(world_engine.WORLDBOOK_PARSE_PROMPT) + approx_tokens(combined_text))
             ct = int(usage.get("completion_tokens") or 0) or max(1, approx_tokens(raw_reply))
-            actual_cents = max(1, min(est_cents * 2, token_cost_cents(used_model, pt, ct, int(usage.get("cached_tokens") or 0))))
-            charged_cents = min(est_cents, actual_cents)
-            refund_diff = est_cents - charged_cents
+            actual_cents = max(1, token_cost_cents(used_model, pt, ct, int(usage.get("cached_tokens") or 0)))
+            charged_cents = actual_cents
+            # 与站内聊天/整理一致：预扣只是门槛，按上游实际 usage 全额结算（多退少补，不封顶）。
+            refund_diff = est_cents - actual_cents
             with _db_lock, db() as conn:
-                if refund_diff > 0:
-                    conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (refund_diff, uid))
+                conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (refund_diff, uid))
                 bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
                 add_ledger(
                     conn, uid, "world_parse", -charged_cents, bal,
@@ -7878,7 +7878,6 @@ class Handler(BaseHTTPRequestHandler):
                     "1vN 空景背景图预扣（%d 张 · %s）" % (len(targets), aspect_ratio), f"world:{wid}",
                 )
 
-            pref_size = "LANDSCAPE" if aspect_ratio == "16:9" else "PORTRAIT"
             succeeded_ids: List[str] = []
             failed_items: List[Dict[str, str]] = []
             refunded_cents = 0
@@ -7888,10 +7887,9 @@ class Handler(BaseHTTPRequestHandler):
                 sc_title = clean_text(sc.get("title"), 40) or "场景"
                 full_prompt = world_engine.build_aesthetic_scene_prompt(sc, aesthetic, aspect_ratio)
                 try:
-                    try:
-                        raw_bytes, mime = generate_image(full_prompt, pref_size)
-                    except UpstreamError:
-                        raw_bytes, mime = generate_image(full_prompt, "1K")
+                    # 站内生图只有 1K（1024×1024，¥0.43/张）这一档；9:16 / 3:4 / 16:9
+                    # 是生成后再裁比例，同价，跟全站插画用同一个 IMAGE_MODEL + 价格。
+                    raw_bytes, mime = generate_image(full_prompt, "1K")
                     raw_bytes, mime = world_engine.crop_image_to_ratio(raw_bytes, mime, aspect_ratio)
                     with _db_lock, db() as conn:
                         cur = conn.execute(
@@ -7973,6 +7971,20 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "先在舞台输入一句话吧。")
         if not (UPSTREAM_KEY or POJIA_KEY):
             raise ApiError(500, "服务器还没有配置上游 key。")
+        request_id = request_id_from_body(body)
+        text_sha = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+        if request_id:
+            with db() as conn:
+                prior = get_idempotent_result(conn, uid, "world_chat", request_id)
+                cur_bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+            if prior is not None:
+                if int(prior.get("world_id") or 0) != wid or prior.get("text_sha") != text_sha:
+                    raise ApiError(400, "这个请求编号已经用过了，请刷新页面后再试。")
+                resp = dict(prior.get("response") or {})
+                if not resp:
+                    raise ApiError(409, "上一轮还在生成，请稍等。")
+                resp["balance_cents"] = cur_bal
+                return self.send_json(200, resp)
         if int(u["balance_cents"] or 0) < 1:
             raise ApiError(402, "余额不足，请先去充值。")
 
@@ -8047,6 +8059,24 @@ class Handler(BaseHTTPRequestHandler):
                 req_messages = [{"role": "system", "content": sys_prompt}] + vis_hist + [
                     {"role": "user", "content": text}
                 ]
+                # 与 api_chat 一样的站内规则：先按估算预扣当门槛，再按上游 usage 实际结算（多退少补）。
+                tin = sum(approx_tokens(str(m.get("content") or "")) for m in req_messages)
+                hold_cents = max(1, token_cost_cents(chosen_model, tin, max_toks))
+                with _db_lock, db() as conn:
+                    cur = conn.execute(
+                        "UPDATE users SET balance_cents = balance_cents - ? "
+                        "WHERE id = ? AND balance_cents >= ?",
+                        (hold_cents, uid, hold_cents),
+                    )
+                    got_hold = cur.rowcount == 1
+                    cur_bal_now = int(conn.execute(
+                        "SELECT balance_cents FROM users WHERE id = ?", (uid,)
+                    ).fetchone()[0])
+                if not got_hold:
+                    if not turn_replies:
+                        raise ApiError(402, "余额不足：本轮预计需要 ¥%.2f，当前余额 ¥%.2f。请先去充值。"
+                                       % (hold_cents / 100.0, cur_bal_now / 100.0))
+                    break
                 reply_text = ""
                 used_m = chosen_model
                 usage_box: Dict[str, int] = {}
@@ -8055,7 +8085,7 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         raw_out = upstream_text(
                             req_messages, cand, max_tokens=max_toks, temperature=0.85,
-                            usage=usage_box, timeout=120,
+                            usage=usage_box, timeout=CHAT_STREAM_TIMEOUT,
                         )
                         cleaned_out = clean_text(raw_out, 400)
                         cleaned_out = re.sub(r"^" + re.escape(c["name"]) + r"\s*[：:]\s*", "", cleaned_out).strip()
@@ -8067,6 +8097,9 @@ class Handler(BaseHTTPRequestHandler):
                         last_err = str(e)
                         continue
                 if not reply_text:
+                    with _db_lock, db() as conn:
+                        conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                                     (hold_cents, uid))
                     if not turn_replies:
                         raise ApiError(502, last_err[:140] or "角色暂时没有接上话，本次未扣费，请再试一次。")
                     break
@@ -8074,23 +8107,20 @@ class Handler(BaseHTTPRequestHandler):
                 pt = int(usage_box.get("prompt_tokens") or 0) or approx_tokens(sys_prompt + text)
                 ct = int(usage_box.get("completion_tokens") or 0) or max(1, approx_tokens(reply_text))
                 step_cost = max(1, token_cost_cents(used_m, pt, ct, int(usage_box.get("cached_tokens") or 0)))
+                with _db_lock, db() as conn:
+                    if hold_cents != step_cost:
+                        conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
+                                     (hold_cents - step_cost, uid))
                 total_cost += step_cost
                 turn_replies.append((c, reply_text, used_m, step_cost))
                 prior_spoken.append((c["name"], reply_text))
 
             ts = now_ts()
             with _db_lock, db() as conn:
-                cur_bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
-                actual_deduct = min(cur_bal, total_cost)
-                if actual_deduct > 0:
-                    conn.execute(
-                        "UPDATE users SET balance_cents = balance_cents - ? WHERE id = ?",
-                        (actual_deduct, uid),
-                    )
-                new_bal = cur_bal - actual_deduct
+                new_bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
                 speaker_names = " / ".join(x[0]["name"] for x in turn_replies)
                 add_ledger(
-                    conn, uid, "world_chat", -actual_deduct, new_bal,
+                    conn, uid, "world_chat", -total_cost, new_bal,
                     "1vN 群聊 · %s（%s）" % (wrow["name"][:24], speaker_names), f"world:{wid}",
                 )
 
@@ -8134,13 +8164,18 @@ class Handler(BaseHTTPRequestHandler):
                     (schedule_mode, sc_id, chosen_model, ts, wid, uid),
                 )
                 detail = world_engine.world_detail(conn, wid, uid)
+                resp_payload = {
+                    "ok": True,
+                    "world": detail,
+                    "charged_cents": total_cost,
+                    "balance_cents": new_bal,
+                }
+                if request_id:
+                    save_idempotent_result(conn, uid, "world_chat", request_id, {
+                        "world_id": wid, "text_sha": text_sha, "response": resp_payload,
+                    })
 
-            return self.send_json(200, {
-                "ok": True,
-                "world": detail,
-                "charged_cents": actual_deduct,
-                "balance_cents": new_bal,
-            })
+            return self.send_json(200, resp_payload)
         finally:
             lock.release()
 

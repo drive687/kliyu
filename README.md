@@ -132,9 +132,20 @@
   - **轻点带回主聊天**：点击横幅调用 `POST /api/personas/<pid>/phone/reactions/<rid>/handoff`（幂等防重插），将吐槽写入主线 `messages` 并附带 `来自 <角色> 的手机 · <查看内容>` 胶囊，自动跳回 `#/chat/<pid>` 聚焦输入框，仅在接下来一轮对话中携带单句瞬态语境锚点，平时普通聊天零额外 token 负担。
 - **数据一致性**：主线消息编辑、重生成、截断、多选删除或删除角色时，同事务内通过 `phone_item_sources` 级联清理引用该消息的手机条目、标记 `needs_refresh=1`，并对任何在途预扣 100% 退款。
 - **版本**：BUILD `0.12.115-2026-12-27`；`?v=0.12.115`；SW `kliyu-v65-character-phone`（**仅 staging 测试环境，未合 main / 未上正式**）。
-## 0.12.125 三个收费入口接幂等 + 旧页面兜底（**待审，未上线**）
+## 0.12.127 1vN 多人世界 · 合入 main 修复 + 计费按站内规则（**仅 staging，未上正式**）
 
-**状态：只改了本地工作区（未 commit / 未 push / 未部署，正式站仍 0.12.124）。**
+- **开发分支合入 main（0.12.122–0.12.125）**：dev 原来的 1vN 功能基于 0.12.121，缺 0.12.123 聊天发送幂等、0.12.124 超时/传输失败不重试/502 留账、0.12.125 三入口幂等与旧页面兜底、0.12.122 公告。本次把 main 合进 dev（合并提交 `a4e787b`），解决 README / app.py / app.js / index.html / sw.js 冲突，保留 1vN + 手机等 dev 功能与 main 的修复两者。
+- **世界书拆解计费改成站内规则**：`api_worlds_parse` 原来是 `actual = min(est*2, token_cost_cents(...))`、`charged = min(est, actual)`（预扣封顶）→ 改为和 `api_chat` 一样**按上游实际 usage 全额结算**（`actual = max(1, token_cost_cents(used_model, pt, ct, cached))`，预扣只是门槛，多退少补、可超预扣）；est 的 `max_tokens` 从 1800 对齐实际调用的 2400；模型调用 timeout 180 → `UPSTREAM_TEXT_TIMEOUT`(300)。保留原 `request_id` 幂等（`multi_world_idempotency` scope=world_parse）。
+- **1vN 群聊计费改成站内规则**：原来 `actual_deduct = min(cur_bal, total_cost)`（余额不足就少扣，与「按实际用量全额结算」不符）→ 现在每个在场接话角色**先按估算预扣**（余额不够 402，不调上游）、按该条回复的 prompt/completion usage 结算（`token_cost_cents(used_m, pt, ct, cached)`，多退少补，**实际超出预扣时照实扣、余额可为负**，和 api_chat 一致）；失败的那条退回预扣，前一条成功照扣；timeout 120→`CHAT_STREAM_TIMEOUT`(300)。
+- **1vN 群聊发送幂等**：`/api/worlds/<id>/chat` 接 `request_id`（前端 `ws.chatIdem`，同一条发言失败重试沿用同一 key，成功清掉）；服务端用 `idempotent_requests` scope=`world_chat` 存 `{world_id, text_sha, response}`，同 id 重复 POST → 回放原响应、不插消息不扣费；同 id 换文本/世界 → 400。
+- **空景图计费对齐站内生图**：原来会先拿 `LANDSCAPE`/`PORTRAIT` 去调 `generate_image`（站内 `IMAGE_PRICES_CENTS` 只有 `1K`，必失败再退回）、或只按张 43 分：现在只调 `generate_image(prompt, "1K")`（站内 `gpt-image-2.5` 1K **43 分/张**、`SCENE_IMAGE_COST_CENTS=43 == IMAGE_PRICES_CENTS["1K"]`），再用 `crop_image_to_ratio` 裁 9:16 / 3:4 / 16:9，三比例同价；预扣 / 失败自动退回 `world_image_refund` 逻辑保留。
+- **账本**：钱包账单 `labels` 补 4 个新 kind：`world_parse 多人世界拆解`、`world_image 多人世界空景图`、`world_image_refund 空景图失败退回`、`world_chat 多人世界群聊`。
+- **没有出现「积分」**：全仓 grep 0 处（原型 HANDOFF 的 12 积分/100 积分说法不在上线代码里）；界面展示一律 `money()` = 元，余额来自 `users.balance_cents`。
+- 版本：BUILD `0.12.127-2026-12-28`；index 9 处 `?v=0.12.127`；SW `kliyu-v76-world-billing`。
+- 验证：`_test/test_012127_world_billing.py` PASS（world_parse 实际 usage 13 分（原来会被封顶 2）; world_chat 1000/200 token = 1 分、1,000,000/1000 = 50 分、余额 1→-49；余额 0 → 402 不调上游；world_chat 同 request_id 回放不扣；场景图 43 分且 `generate_image` 只调 `1K`; 账本标签）；把 main 的 012123 幂等 / 012124 超时 / 012125 全入口幂等 / 012110 / 012107 / 012123 站点异常 / 012105 / 01289 回归全部在合并后的 dev 上重跑 PASS。
+- **只部署 staging**（`deploy/deploy.sh staging`），未动正式。
+
+## 0.12.125 三个收费入口接幂等 + 旧页面兜底（已 commit / push 到 main；正式尚未部署，正站仍 0.12.124）
 
 - 用户同意「只本地改，先给你看，不部署」后补的：
   - **重新生成** `/chat` + `regenerate_message_id`：成功后原来那条 assistant 已被删，重放靠新表 `idempotent_requests(user_id, scope, request_id, result_json, created_at)` 里 scope=`regen` 的记录（`{regenerate_message_id, message_id}`）找新的回复，走 `_send_chat_replay`；同一个 request_id 换目标 → 400；新 request_id 正常重新生成。

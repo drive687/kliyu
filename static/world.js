@@ -79,6 +79,7 @@
     generatingScenes: false,
     sendingChat: false,
     parseIdemKey: "",
+    chatIdem: null,        // { key: worldId+text, id } — 同一次发言失败重试沿用，成功清掉
     modalType: "",        // "" | "bill" | "delete"
     pendingDeleteId: 0
   };
@@ -1362,15 +1363,21 @@
     ws.messages.push({ type: "user", text: text });
     paint();
 
+    if (!ws.chatIdem || ws.chatIdem.key !== (ws.worldId + ":" + text)) {
+      ws.chatIdem = { key: ws.worldId + ":" + text,
+        id: "wc_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8) };
+    }
     host().api("/api/worlds/" + ws.worldId + "/chat", {
       method: "POST",
       body: {
         message: text,
         schedule_mode: ws.scheduleMode,
         active_scene_id: ws.activeSceneId,
-        chat_model: ws.chatModel
+        chat_model: ws.chatModel,
+        request_id: ws.chatIdem.id
       }
     }).then(function (res) {
+      ws.chatIdem = null;
       ws.sendingChat = false;
       if (res && res.world) hydrateWorld(res.world);
       if (res && typeof res.balance_cents === "number") {
