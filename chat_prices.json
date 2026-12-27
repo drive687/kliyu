@@ -1,18 +1,18 @@
 {
-  "source": "2026-12-28 0.12.131: 上游大客户组(partner)价生效；25 models = 21 token 旧模型 + 3 新模型 + gemini-4-argon 按次。 同口径 ×2.20 / 破甲便宜档 ×2.40 / glm-5.3-abliterated ×2.20，向上取整到分： grok-4.7 168/504（成本 0.7636/2.2908）, grok-4.6 288/865（1.3064/3.9284）, qwen3.8-flash 88/114（0.3956/0.5152）； glm-5.3-flash-uncensored 598/2170→455/1515（成本 2.49/9.04→1.8952/6.3112）。 gemini-4-argon 按次 36/55 不动；qwen3.7-plus(不鸣) 445/1769 不动。 新模型 2026-12-28 02:4x ZL_KEY /v1/models 24 个已含三只，直调 200（grok4.7 1.9s / grok4.6 6.2s / qwen3.8-flash 10.3s）。",
+  "source": "2026-12-28 0.12.131 (staging): 上游大客户组 partner 价；按用户确认的口径重定：老非破甲 16 个 + 新3个（非破甲）按大客户成本 ×2.4；破甲组 4 个别 ×2.5；向上取整到分。 例：claude-sonnet-5-5 100/497、grok-4.7 184/550、grok-4.6 314/943、qwen3.8-flash 95/124、glm-5.3-abliterated 2576/8740（+4.5%，用户确认接受涨）、glm-5.3-flash-uncensored 474/1578、deepseek-v4.1-flash-abliterated 529/1801。 gemini-4-argon 按次 36/55 不动（成本没变）；qwen3.7-plus(不鸣) 445/1769 不动。",
   "unit": "cents per 1,000,000 tokens for token models; cents per call for mode=per_call models",
   "chat": {
     "claude-sonnet-5-5": {
-      "in": 92,
-      "out": 456
+      "in": 100,
+      "out": 497
     },
     "deepseek-flash": {
-      "in": 45,
-      "out": 179
+      "in": 49,
+      "out": 195
     },
     "deepseek-v4-pro": {
-      "in": 2597,
-      "out": 7791
+      "in": 2833,
+      "out": 8499
     },
     "gemini-4-argon": {
       "mode": "per_call",
@@ -21,88 +21,88 @@
       "long_context_threshold": 100000
     },
     "gemini-3.8-flash": {
-      "in": 219,
-      "out": 1085
+      "in": 239,
+      "out": 1184
     },
     "gemini-4-carbon": {
-      "in": 1701,
-      "out": 8471
+      "in": 1855,
+      "out": 9241
     },
     "gemini-4-hydrogen": {
-      "in": 523,
-      "out": 2587
+      "in": 570,
+      "out": 2822
     },
     "gemini-4-neon": {
-      "in": 2077,
-      "out": 10371
+      "in": 2266,
+      "out": 11314
     },
     "glm-5.3-flash": {
-      "in": 820,
-      "out": 2186
+      "in": 895,
+      "out": 2385
     },
     "gpt-6-astra": {
-      "in": 365,
-      "out": 1822
+      "in": 398,
+      "out": 1988
     },
     "gpt-6.2-sol": {
-      "in": 195,
-      "out": 954
+      "in": 212,
+      "out": 1040
     },
     "gpt-6.3-astra": {
-      "in": 292,
-      "out": 1458
+      "in": 318,
+      "out": 1590
     },
     "mimo-v2.6-pro": {
-      "in": 274,
-      "out": 547
+      "in": 299,
+      "out": 597
     },
     "minimax-m4": {
-      "in": 371,
-      "out": 1431
+      "in": 405,
+      "out": 1562
     },
     "glm-5.3": {
-      "in": 559,
-      "out": 1753
+      "in": 610,
+      "out": 1913
     },
     "glm-5.3-flashx": {
-      "in": 45,
-      "out": 166
+      "in": 49,
+      "out": 182
     },
     "kimi-k3.1-pro": {
-      "in": 377,
-      "out": 1966
+      "in": 411,
+      "out": 2144
     },
     "qwen3.7-plus": {
       "in": 445,
       "out": 1769
     },
     "deepseek-v4.1-flash-abliterated": {
-      "in": 508,
-      "out": 1729
+      "in": 529,
+      "out": 1801
     },
     "glm-5.3-abliterated": {
-      "in": 2267,
-      "out": 7692
+      "in": 2576,
+      "out": 8740
     },
     "glm-5.3-flash-uncensored": {
-      "in": 455,
-      "out": 1515
+      "in": 474,
+      "out": 1578
     },
     "deepseek-v4.1-flash-1214-abliterated": {
-      "in": 619,
-      "out": 2469
+      "in": 644,
+      "out": 2572
     },
     "grok-4.7": {
-      "in": 168,
-      "out": 504
+      "in": 184,
+      "out": 550
     },
     "grok-4.6": {
-      "in": 288,
-      "out": 865
+      "in": 314,
+      "out": 943
     },
     "qwen3.8-flash": {
-      "in": 88,
-      "out": 114
+      "in": 95,
+      "out": 124
     }
   }
 }
