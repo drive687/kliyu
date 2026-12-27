@@ -116,9 +116,9 @@
 - 21:45:50 `POST /api/personas/6919/images -> 502`：ledger 8573 image -43 / 8576 image_refund +43（钱已退）。上游 400 是内容安全拒绝（同 persona 21:41:37 / 21:51:04 两次自动发图的 photo_generation_failures.log 也写着「上游渠道因内容政策拒绝了该图片请求…内容安全规则」）→ 手动插画 502 时原始错误没落盘。**修：** `api_generate_image` 失败现在也写 `data/photo_generation_failures.log`（带 `user_id/persona_id/size/source=manual` 和原始 error）；内容安全拒绝 → **422**「被上游的内容安全规则拒绝了…已退回」不再算 5xx；其它生图失败仍 502。自动发图失败也区分内容安全文案，并在日志补 `user_id/source`。
 - 验证：`_test/test_012123_site_anomaly.py` **21 项 PASS**（全空卡链路 → 422、免单退回来、不扣费；普通上游故障仍 502；生图内容安全拒绝 → 422 + 退款 + 原始错误落盘；非内容安全失败仍 502；自动发图内容安全文案）。
 
-**退款**：user 578（2402953913@qq.com）重复那一轮 ledger 8684 的 -1 分退回；退款前余额 3 → 退款后 4。见 `跨领域-0.12.123-重复发送重复计费与今晚502-2026-12-27.md`。
+**退款**：user 578（2402953913@qq.com）重复那一轮 ledger 8684 的 -1 分原路退回（`refund`，ledger 8815，`ref=refund-578-duplicate-chat-20261227`，`+1` 分，余额 254 → 255）。此间站长 23:27:59 已手动加过 100 分补偿（ledger 8763）、用户 23:30:44 又充值 200 分并继续聊了几轮，所以退款时余额不是截图里的 7 分。退款前备份 `/opt/kliyu/data/kuayulingyu.db.pre-0.12.123-refund-578-20261227.db`；没动任何消息。见 `跨领域-0.12.123-重复发送重复计费与今晚502-2026-12-27.md`。
 
-**已上线**：BUILD `0.12.123-2026-12-27`；index 5 处 `?v=0.12.123`；SW `kliyu-v73-chat-idempotency`；见下面「上线记录」。
+**上线记录**：main / origin/main `e912e9f`；2026-12-27 23:43:28 正式 `/opt/kliyu` fast-forward 到 `e912e9f` 并重启 `kliyu.service`（active），`health_check.py --json` → `[]`；公网 `/api/health` → build `0.12.123-2026-12-27` / frontend_version `0.12.123`；首页 5 处 `?v=0.12.123`、`app.js` 含 `client_msg_id`、`sw.js` = `kliyu-v73-chat-idempotency`；prod 库已建 `chat_send_ids`。BUILD `0.12.123-2026-12-27`；index 5 处 `?v=0.12.123`；SW `kliyu-v73-chat-idempotency`。
 
 ## 0.12.122 更新公告：角色主动发消息 + 通知栏提醒（已上线）
 
