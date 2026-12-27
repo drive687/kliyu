@@ -74,7 +74,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.120-2026-12-27"
+BUILD = "0.12.121-2026-12-27"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -6914,7 +6914,7 @@ class Handler(BaseHTTPRequestHandler):
                     ok, _, _ = proactive_engine.dispatch_push_to_user(
                         conn,
                         user_id=uid,
-                        title=f"{row['name']} from 跨领域",
+                        title=str(row["name"]),
                         body=soft.get("confirm_push") or "这边能收到消息啦。",
                         url=f"/#/chat/{persona_id}?from=push",
                         tag=f"kliyu-persona-{persona_id}",
@@ -7141,7 +7141,7 @@ def _trigger_proactive_message(
         push_ok, push_status, delivered = proactive_engine.dispatch_push_to_user(
             conn,
             user_id=uid,
-            title=f"{row['name']} from 跨领域",
+            title=str(row["name"]),
             body=content,
             url=f"/#/chat/{pid}?from=push&mid={msg_id}",
             tag=f"kliyu-persona-{pid}",

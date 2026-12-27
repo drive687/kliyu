@@ -257,7 +257,7 @@
         avatarNodeHtml(persona) +
         '<div class="proactive-lock-body">' +
           '<div class="proactive-lock-top">' +
-            '<span class="proactive-lock-name">' + esc(name) + " from 跨领域</span>" +
+            '<span class="proactive-lock-name">' + esc(name) + "</span>" +
             '<span class="proactive-lock-time">刚刚</span>' +
           "</div>" +
           '<div class="proactive-lock-msg">' + esc(sp.preview_text || "忙完了没，回我一句。") + "</div>" +
@@ -358,7 +358,7 @@
         avatarNodeHtml(persona) +
         '<div class="proactive-lock-body">' +
           '<div class="proactive-lock-top">' +
-            '<span class="proactive-lock-name">' + esc(persona.name) + " from 跨领域</span>" +
+            '<span class="proactive-lock-name">' + esc(persona.name) + "</span>" +
             '<span class="proactive-lock-time">预览</span>' +
           "</div>" +
           '<div class="proactive-lock-msg" id="proactive-preview-line">' +
