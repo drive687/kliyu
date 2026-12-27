@@ -51,6 +51,7 @@ VENDOR_DIR = HERE / "vendor"
 if VENDOR_DIR.is_dir() and str(VENDOR_DIR) not in sys.path:
     sys.path.insert(0, str(VENDOR_DIR))
 STATIC_DIR = HERE / "static"
+import proactive_engine  # noqa: E402
 DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
 DB_PATH = Path(os.environ.get("KY_DB") or (DATA_DIR / "kuayulingyu.db"))
@@ -70,7 +71,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.114-2026-12-27"
+BUILD = "0.12.121-2026-12-27"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -1197,13 +1198,18 @@ def init_db() -> None:
             conn.execute("ALTER TABLE messages ADD COLUMN translation_lang TEXT NOT NULL DEFAULT ''")
         if "translated_content" not in mcols:
             conn.execute("ALTER TABLE messages ADD COLUMN translated_content TEXT NOT NULL DEFAULT ''")
+        if "meta_json" not in mcols:
+            conn.execute("ALTER TABLE messages ADD COLUMN meta_json TEXT NOT NULL DEFAULT ''")
         fcols = {r[1] for r in conn.execute("PRAGMA table_info(feedback)").fetchall()}
         if "reply" not in fcols:
             conn.execute("ALTER TABLE feedback ADD COLUMN reply TEXT NOT NULL DEFAULT ''")
         if "reply_at" not in fcols:
             conn.execute("ALTER TABLE feedback ADD COLUMN reply_at INTEGER NOT NULL DEFAULT 0")
+        proactive_engine.init_proactive_schema(conn)
+        proactive_engine.ensure_vapid_keys(conn)
         seed_admin(conn)
         conn.execute("PRAGMA journal_mode = WAL")
+    _ensure_proactive_scheduler_thread()
 
 
 def seed_admin(conn: sqlite3.Connection) -> None:
@@ -3537,6 +3543,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, {"items": list_personas(conn, int(u["id"]))})
         if path == "/api/models":
             return self.send_json(200, get_chat_models())
+        if path == "/api/push/config":
+            return self.api_push_config()
+        m = re.fullmatch(r"/api/push/avatar/(\d+)", path)
+        if m:
+            return self.api_push_avatar(int(m.group(1)))
+        m = re.fullmatch(r"/api/personas/(\d+)/proactive", path)
+        if m:
+            return self.api_persona_proactive_get(int(m.group(1)))
         m = re.fullmatch(r"/api/images/(\d+)", path)
         if m:
             return self.api_image(int(m.group(1)))
@@ -3641,6 +3655,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_parse()
         if path == "/api/personas":
             return self.api_create()
+        if path == "/api/push/subscribe":
+            return self.api_push_subscribe()
+        if path == "/api/push/unsubscribe":
+            return self.api_push_unsubscribe()
+        m = re.fullmatch(r"/api/personas/(\d+)/proactive/test", path)
+        if m:
+            return self.api_persona_proactive_test(int(m.group(1)))
+        m = re.fullmatch(r"/api/personas/(\d+)/proactive/opened", path)
+        if m:
+            return self.api_persona_proactive_opened(int(m.group(1)))
         m = re.fullmatch(r"/api/personas/(\d+)/import-conversation", path)
         if m:
             return self.api_import_conversation(int(m.group(1)))
@@ -3673,6 +3697,7 @@ class Handler(BaseHTTPRequestHandler):
         u = self.require_user()
         with db() as conn:
             get_persona(conn, pid, int(u["id"]))
+            proactive_engine.on_persona_deleting(conn, pid)
             conn.execute("DELETE FROM personas WHERE id = ? AND owner_id = ?", (pid, u["id"]))
         return self.send_json(200, {"ok": True})
 
@@ -3680,6 +3705,11 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/api/me/settings":
             return self.api_patch_settings()
+        if path == "/api/push/prefs":
+            return self.api_push_patch_prefs()
+        m = re.fullmatch(r"/api/personas/(\d+)/proactive", path)
+        if m:
+            return self.api_persona_proactive_patch(int(m.group(1)))
         m = re.fullmatch(r"/api/personas/(\d+)/appearance", path)
         if m:
             return self.api_patch_persona_appearance(int(m.group(1)))
@@ -5203,6 +5233,7 @@ class Handler(BaseHTTPRequestHandler):
                         )
                         user_msg_id = cur.lastrowid
                     conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (ts, pid))
+                    proactive_engine.on_user_active(conn, pid, uid, ts)
                     all_rows = conn.execute(
                         "SELECT role, content, image_desc FROM messages WHERE persona_id = ? ORDER BY id",
                         (pid,),
@@ -5567,6 +5598,442 @@ class Handler(BaseHTTPRequestHandler):
                 if _chat_cancel_events.get(pid) is cancel_evt:
                     _chat_cancel_events.pop(pid, None)
             lock.release()
+
+    # ---------- 角色主动发消息 & Web Push 通知 ----------
+
+    def _get_or_build_soft_prompt(
+        self, conn: sqlite3.Connection, row: sqlite3.Row, uid: int, allow_llm: bool = True
+    ) -> Dict[str, str]:
+        pid = int(row["id"])
+        card = card_from_row(row)
+        fallback = proactive_engine.build_fallback_soft_prompt(card)
+        name = str(card.get("name") or "").strip()
+        if name in proactive_engine.OFFICIAL_SOFT_PROMPTS:
+            return fallback
+
+        card_hash = proactive_engine.compute_card_hash(card)
+        prefs = proactive_engine.get_persona_prefs(conn, pid, uid)
+        if prefs["prompt_card_hash"] == card_hash and prefs["soft_prompt_json"]:
+            try:
+                cached = json.loads(prefs["soft_prompt_json"])
+                if isinstance(cached, dict) and cached.get("ask_line"):
+                    return proactive_engine.normalize_soft_prompt_json(cached, fallback)
+            except Exception:
+                pass
+
+        if not allow_llm or not (UPSTREAM_KEY or BUMING_KEY or POJIA_KEY):
+            return fallback
+
+        try:
+            prompt_msgs = proactive_engine.build_soft_prompt_llm_messages(card, str(row["source_text"] or ""))
+            model = pipeline_chain_for(PARSE_MODEL, PARSE_FALLBACK_MODEL)[0]
+            raw_text = upstream_text(
+                prompt_msgs,
+                model,
+                max_tokens=apply_model_max_tokens_floor(model, 420),
+                temperature=0.65,
+                timeout=14,
+            )
+            parsed = extract_json_object(raw_text)
+            customized = proactive_engine.normalize_soft_prompt_json(parsed, fallback)
+            proactive_engine.save_soft_prompt_cache(conn, pid, uid, card_hash, customized, now_ts())
+            return customized
+        except Exception:
+            return fallback
+
+    def api_push_avatar(self, pid: int) -> None:
+        qs = parse_qs(urlparse(self.path).query)
+        sig = (qs.get("sig") or [""])[0]
+        expect = _sign_push_avatar(pid)
+        if not sig or not hmac.compare_digest(sig, expect):
+            raise ApiError(403, "无效的头像签名。")
+        with db() as conn:
+            row = conn.execute("SELECT appearance FROM personas WHERE id = ?", (pid,)).fetchone()
+        if not row:
+            return self.send_static("icon-192.png")
+        app_obj = parse_appearance(row["appearance"])
+        data = app_obj.get("avatar") or ""
+        if not data:
+            return self.send_static("icon-192.png")
+        return self.send_image_data(data)
+
+    def api_push_config(self) -> None:
+        u = self.require_user()
+        uid = int(u["id"])
+        with db() as conn:
+            vapid = proactive_engine.ensure_vapid_keys(conn)
+            prefs = proactive_engine.get_user_prefs(conn, uid)
+            sub_cnt = conn.execute(
+                "SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ? AND is_active = 1",
+                (uid,),
+            ).fetchone()[0]
+        return self.send_json(200, {
+            "vapid_public_key": vapid.get("public_key", ""),
+            "crypto_available": proactive_engine.CRYPTO_AVAILABLE,
+            "subscribed_count": int(sub_cnt),
+            "prefs": prefs,
+        })
+
+    def api_push_subscribe(self) -> None:
+        u = self.require_user()
+        uid = int(u["id"])
+        body = self.read_json()
+        sub = body.get("subscription") if isinstance(body.get("subscription"), dict) else body
+        endpoint = str((sub or {}).get("endpoint") or "").strip()
+        keys = (sub or {}).get("keys") if isinstance((sub or {}).get("keys"), dict) else {}
+        p256dh = str(keys.get("p256dh") or "").strip()
+        auth = str(keys.get("auth") or "").strip()
+        if not endpoint.startswith("https://") or not p256dh or not auth:
+            raise ApiError(400, "无效的浏览器推送订阅参数。")
+        tz = str(body.get("timezone") or "Asia/Shanghai").strip()[:64] or "Asia/Shanghai"
+        ua_hint = str(self.headers.get("User-Agent") or "")[:180]
+        persona_id = int(body.get("persona_id") or 0)
+        send_confirm = bool(body.get("send_confirm", True))
+        ts = now_ts()
+
+        confirm_sent = False
+        with _db_lock, db() as conn:
+            conn.execute(
+                """
+                INSERT INTO push_subscriptions(user_id, endpoint, p256dh, auth, timezone, ua_hint, is_active, fail_count, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?)
+                ON CONFLICT(endpoint) DO UPDATE SET
+                    user_id=excluded.user_id,
+                    p256dh=excluded.p256dh,
+                    auth=excluded.auth,
+                    timezone=excluded.timezone,
+                    ua_hint=excluded.ua_hint,
+                    is_active=1,
+                    fail_count=0,
+                    updated_at=excluded.updated_at
+                """,
+                (uid, endpoint, p256dh, auth, tz, ua_hint, ts, ts),
+            )
+            proactive_engine.upsert_user_prefs(conn, uid, {"enabled": True, "timezone": tz}, ts)
+
+            if send_confirm and persona_id > 0:
+                try:
+                    row = get_persona(conn, persona_id, uid)
+                    soft = self._get_or_build_soft_prompt(conn, row, uid, allow_llm=False)
+                    ok, _, _ = proactive_engine.dispatch_push_to_user(
+                        conn,
+                        user_id=uid,
+                        title=str(row["name"]),
+                        body=soft.get("confirm_push") or "这边能收到消息啦。",
+                        url=f"/#/chat/{persona_id}?from=push",
+                        tag=f"kliyu-persona-{persona_id}",
+                        icon=push_avatar_url(persona_id, str(row["appearance"] or "")),
+                        ttl=1800,
+                    )
+                    confirm_sent = ok
+                except Exception:
+                    confirm_sent = False
+
+        return self.send_json(200, {"ok": True, "confirm_sent": confirm_sent})
+
+    def api_push_unsubscribe(self) -> None:
+        u = self.require_user()
+        uid = int(u["id"])
+        body = self.read_json()
+        endpoint = str(body.get("endpoint") or "").strip()
+        ts = now_ts()
+        with _db_lock, db() as conn:
+            if endpoint:
+                conn.execute(
+                    "UPDATE push_subscriptions SET is_active = 0, updated_at = ? WHERE user_id = ? AND endpoint = ?",
+                    (ts, uid, endpoint),
+                )
+            else:
+                conn.execute(
+                    "UPDATE push_subscriptions SET is_active = 0, updated_at = ? WHERE user_id = ?",
+                    (ts, uid),
+                )
+        return self.send_json(200, {"ok": True})
+
+    def api_push_patch_prefs(self) -> None:
+        u = self.require_user()
+        uid = int(u["id"])
+        body = self.read_json()
+        with _db_lock, db() as conn:
+            prefs = proactive_engine.upsert_user_prefs(conn, uid, body, now_ts())
+        return self.send_json(200, {"ok": True, "prefs": prefs})
+
+    def api_persona_proactive_get(self, pid: int) -> None:
+        u = self.require_user()
+        uid = int(u["id"])
+        qs = parse_qs(urlparse(self.path).query)
+        allow_llm = qs.get("customize", ["1"])[0] != "0"
+        with db() as conn:
+            row = get_persona(conn, pid, uid)
+            vapid = proactive_engine.ensure_vapid_keys(conn)
+            user_prefs = proactive_engine.get_user_prefs(conn, uid)
+            persona_prefs = proactive_engine.get_persona_prefs(conn, pid, uid)
+            sub_cnt = conn.execute(
+                "SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ? AND is_active = 1",
+                (uid,),
+            ).fetchone()[0]
+            msg_cnt = conn.execute(
+                "SELECT COUNT(*) FROM messages WHERE persona_id = ? AND role = 'user'",
+                (pid,),
+            ).fetchone()[0]
+            logs = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT id, trigger_type, message_id, preview_text, push_ok, push_status, created_at "
+                    "FROM proactive_logs WHERE persona_id = ? ORDER BY id DESC LIMIT 6",
+                    (pid,),
+                ).fetchall()
+            ]
+        with _db_lock, db() as conn:
+            row2 = get_persona(conn, pid, uid)
+            soft_prompt = self._get_or_build_soft_prompt(conn, row2, uid, allow_llm=allow_llm)
+
+        return self.send_json(200, {
+            "persona": {"id": pid, "name": str(row["name"]), "is_sample": bool(row["is_sample"])},
+            "vapid_public_key": vapid.get("public_key", ""),
+            "crypto_available": proactive_engine.CRYPTO_AVAILABLE,
+            "subscribed_count": int(sub_cnt),
+            "user_message_count": int(msg_cnt),
+            "user_prefs": user_prefs,
+            "persona_prefs": {
+                "enabled": persona_prefs["enabled"],
+                "frequency": persona_prefs["frequency"],
+                "unread_proactive_count": persona_prefs["unread_proactive_count"],
+                "last_sent_at": persona_prefs["last_sent_at"],
+            },
+            "soft_prompt": soft_prompt,
+            "recent_logs": logs,
+        })
+
+    def api_persona_proactive_patch(self, pid: int) -> None:
+        u = self.require_user()
+        uid = int(u["id"])
+        body = self.read_json()
+        with _db_lock, db() as conn:
+            get_persona(conn, pid, uid)
+            prefs = proactive_engine.upsert_persona_prefs(conn, pid, uid, body, now_ts())
+        return self.send_json(200, {
+            "ok": True,
+            "persona_prefs": {
+                "enabled": prefs["enabled"],
+                "frequency": prefs["frequency"],
+                "unread_proactive_count": prefs["unread_proactive_count"],
+                "last_sent_at": prefs["last_sent_at"],
+            },
+        })
+
+    def api_persona_proactive_opened(self, pid: int) -> None:
+        u = self.require_user()
+        uid = int(u["id"])
+        with _db_lock, db() as conn:
+            get_persona(conn, pid, uid)
+            proactive_engine.on_user_active(conn, pid, uid, now_ts())
+        return self.send_json(200, {"ok": True})
+
+    def api_persona_proactive_test(self, pid: int) -> None:
+        u = self.require_user()
+        uid = int(u["id"])
+        with db() as conn:
+            get_persona(conn, pid, uid)
+        result = _trigger_proactive_message(pid, uid, trigger_type="manual_test", bypass_guardrails=True)
+        return self.send_json(200, result)
+
+
+_proactive_scheduler_started = False
+_proactive_scheduler_lock = threading.Lock()
+
+
+def _sign_push_avatar(pid: int) -> str:
+    return hmac.new(COOKIE_SECRET.encode(), f"push-avatar:{pid}".encode(), hashlib.sha256).hexdigest()[:24]
+
+
+def push_avatar_url(pid: int, appearance_raw: str) -> str:
+    try:
+        app_obj = parse_appearance(appearance_raw)
+        if app_obj.get("avatar"):
+            return f"/api/push/avatar/{pid}?sig={_sign_push_avatar(pid)}"
+    except Exception:
+        pass
+    return "/static/icon-192.png"
+
+
+def _trigger_proactive_message(
+    pid: int,
+    uid: int,
+    trigger_type: str = "inactivity",
+    bypass_guardrails: bool = False,
+) -> Dict[str, Any]:
+    now = now_ts()
+    with db() as conn:
+        row = conn.execute("SELECT * FROM personas WHERE id = ? AND owner_id = ?", (pid, uid)).fetchone()
+        if not row:
+            return {"ok": False, "reason": "persona_not_found"}
+        card = card_from_row(row)
+        user_prefs = proactive_engine.get_user_prefs(conn, uid)
+        persona_prefs = proactive_engine.get_persona_prefs(conn, pid, uid)
+        last_row = conn.execute(
+            "SELECT created_at FROM messages WHERE persona_id = ? ORDER BY id DESC LIMIT 1",
+            (pid,),
+        ).fetchone()
+        last_msg_at = int(last_row["created_at"]) if last_row else 0
+        if not bypass_guardrails:
+            if chat_in_progress(pid):
+                return {"ok": False, "reason": "chat_busy"}
+            allowed, reason = proactive_engine.evaluate_guardrails(user_prefs, persona_prefs, last_msg_at, now)
+            if not allowed:
+                return {"ok": False, "reason": reason}
+
+        mem = memory_for(conn, pid)
+        recent = [
+            {"role": r["role"], "content": r["content"]}
+            for r in conn.execute(
+                "SELECT role, content FROM messages WHERE persona_id = ? ORDER BY id DESC LIMIT 8",
+                (pid,),
+            ).fetchall()
+        ][::-1]
+        chat_primary = effective_chat_model(row)
+
+    tz_name = str(user_prefs.get("timezone") or "Asia/Shanghai")
+    idle_hours = max(0.0, (now - last_msg_at) / 3600.0) if last_msg_at else 0.0
+    fallback_soft = proactive_engine.build_fallback_soft_prompt(card)
+    fallback_text = fallback_soft.get("preview_text") or "刚忙完，你现在有空吗。"
+
+    content = fallback_text
+    used_model = "proactive-fallback"
+    if UPSTREAM_KEY or BUMING_KEY or POJIA_KEY:
+        prompt_msgs = proactive_engine.build_proactive_generation_messages(
+            card=card,
+            memory=mem,
+            recent_messages=recent,
+            trigger_type=trigger_type,
+            tz_name=tz_name,
+            idle_hours=idle_hours,
+        )
+        candidates = pipeline_chain_for(PARSE_MODEL, PARSE_FALLBACK_MODEL)
+        if chat_primary and chat_primary not in candidates:
+            candidates.append(chat_primary)
+        for model in candidates[:2]:
+            try:
+                raw = upstream_text(
+                    prompt_msgs,
+                    model,
+                    max_tokens=apply_model_max_tokens_floor(model, 240),
+                    temperature=0.78,
+                    timeout=18,
+                )
+                cleaned = proactive_engine.clean_proactive_text(raw, fallback_text)
+                if cleaned:
+                    content = cleaned
+                    used_model = model
+                    break
+            except Exception:
+                continue
+
+    ts = now_ts()
+    meta_obj = {"source": "proactive", "trigger_type": trigger_type}
+    with _db_lock, db() as conn:
+        cur = conn.execute(
+            "INSERT INTO messages(persona_id, role, content, model, created_at, cost_cents, meta_json) "
+            "VALUES (?, 'assistant', ?, ?, ?, 0, ?)",
+            (pid, content, used_model, ts, json.dumps(meta_obj, ensure_ascii=False)),
+        )
+        msg_id = int(cur.lastrowid)
+        conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (ts, pid))
+        push_ok, push_status, delivered = proactive_engine.dispatch_push_to_user(
+            conn,
+            user_id=uid,
+            title=str(row["name"]),
+            body=content,
+            url=f"/#/chat/{pid}?from=push&mid={msg_id}",
+            tag=f"kliyu-persona-{pid}",
+            icon=push_avatar_url(pid, str(row["appearance"] or "")),
+            ttl=proactive_engine.DEFAULT_PUSH_TTL_SEC,
+        )
+        proactive_engine.record_proactive_sent(
+            conn,
+            owner_id=uid,
+            persona_id=pid,
+            trigger_type=trigger_type,
+            message_id=msg_id,
+            preview_text=content,
+            push_ok=push_ok,
+            push_status=push_status,
+            tz_name=tz_name,
+            now=ts,
+        )
+
+    return {
+        "ok": True,
+        "message_id": msg_id,
+        "content": content,
+        "model": used_model,
+        "push_ok": push_ok,
+        "push_status": push_status,
+        "delivered_devices": delivered,
+    }
+
+
+def _proactive_scheduler_tick() -> None:
+    now = now_ts()
+    with db() as conn:
+        user_rows = conn.execute(
+            "SELECT DISTINCT user_id FROM push_subscriptions WHERE is_active = 1"
+        ).fetchall()
+    for ur in user_rows:
+        uid = int(ur["user_id"])
+        with db() as conn:
+            user_prefs = proactive_engine.get_user_prefs(conn, uid)
+            if not user_prefs.get("enabled", True):
+                continue
+            cutoff = now - 14 * 86400
+            candidates = conn.execute(
+                """
+                SELECT p.id AS pid, MAX(m.created_at) AS last_msg_at
+                FROM personas p
+                JOIN messages m ON m.persona_id = p.id
+                WHERE p.owner_id = ?
+                GROUP BY p.id
+                HAVING MAX(m.created_at) >= ?
+                ORDER BY MAX(m.created_at) DESC
+                LIMIT 6
+                """,
+                (uid, cutoff),
+            ).fetchall()
+            chosen_pid = 0
+            for c in candidates:
+                pid = int(c["pid"])
+                pp = proactive_engine.get_persona_prefs(conn, pid, uid)
+                ok, _ = proactive_engine.evaluate_guardrails(user_prefs, pp, int(c["last_msg_at"] or 0), now)
+                if ok:
+                    chosen_pid = pid
+                    break
+        if chosen_pid > 0:
+            try:
+                _trigger_proactive_message(chosen_pid, uid, trigger_type="inactivity", bypass_guardrails=False)
+            except Exception:
+                traceback.print_exc()
+
+
+def _ensure_proactive_scheduler_thread() -> None:
+    global _proactive_scheduler_started
+    if os.environ.get("KY_PROACTIVE_SCHEDULER", "1").strip() in ("0", "false", "False"):
+        return
+    with _proactive_scheduler_lock:
+        if _proactive_scheduler_started:
+            return
+        _proactive_scheduler_started = True
+
+    def _loop() -> None:
+        time.sleep(25)
+        while True:
+            try:
+                _proactive_scheduler_tick()
+            except Exception:
+                traceback.print_exc()
+            time.sleep(300)
+
+    t = threading.Thread(target=_loop, name="proactive-scheduler", daemon=True)
+    t.start()
 
 
 def main() -> None:

@@ -1378,6 +1378,9 @@
           "</span>" +
         "</button>" +
         '<div class="sq-header-actions">' +
+          '<button type="button" class="sq-header-link" id="proactive-btn" aria-label="主动消息与通知" title="主动消息与通知">' +
+            '<svg class="sq-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a4.5 4.5 0 0 0-4.5 4.5v2.7L4 12.6v1.1h12v-1.1l-1.5-2.4V7.5A4.5 4.5 0 0 0 10 3Zm-1.8 12.2a2 2 0 0 0 3.6 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+            "<span>主动消息</span></button>" +
           '<a class="sq-header-link" href="#/memory/' + persona.id + '" aria-label="共同记录" title="共同记录">' +
             sqIcon("book") + "<span>共同记录</span></a>" +
           '<button type="button" class="translate-btn is-on" id="translate-btn" role="switch" aria-checked="false" aria-label="取消语言转换" title="取消语言转换：关">' +
@@ -1395,6 +1398,7 @@
       '<div class="chat-menu" id="chat-menu" role="menu" hidden>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-contact-open>售后 QQ 群 467086608</button>' +
         '<a class="chat-menu-item" role="menuitem" href="#/feedback">意见收集箱</a>' +
+        '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="proactive">主动消息与通知</button>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="model">切换聊天模型</button>' +
         '<a class="chat-menu-item" role="menuitem" href="#/appearance/' + persona.id + '">更改外观</a>' +
         '<a class="chat-menu-item" role="menuitem" href="#/memory/' + persona.id + '">导入旧对话</a>' +
@@ -2387,6 +2391,28 @@
     loadModels().then(updateModelButton).catch(function () {});
     scheduleChatWarm(pid);
     if (state.chat.awaitingReply) resumeChatWatch(state.chat, true);
+    window.__kliyuRefreshChat = function (targetPid) {
+      if (state.chat && Number(state.chat.personaId) === Number(targetPid)) {
+        refreshChatFromServer(targetPid);
+      }
+    };
+    var proactivePersona = data.persona;
+    var proactiveBtn = $("#proactive-btn");
+    if (proactiveBtn && window.KliyuProactive && proactivePersona) {
+      proactiveBtn.addEventListener("click", function () {
+        window.KliyuProactive.openSettingsModal(proactivePersona);
+      });
+    }
+    if (window.KliyuProactive && proactivePersona) {
+      var userMsgCnt = (messages || []).filter(function (x) { return x && x.role === "user"; }).length;
+      if (userMsgCnt >= 3) {
+        setTimeout(function () {
+          if (state.chat && Number(state.chat.personaId) === Number(proactivePersona.id)) {
+            window.KliyuProactive.maybeShowSoftPrompt(proactivePersona, userMsgCnt);
+          }
+        }, 1200);
+      }
+    }
   }
 
   function stopChatWatch(chat) {
@@ -3501,6 +3527,9 @@
         if (item.tagName === "A") return;
         var action = item.getAttribute("data-chat-menu");
         if (action === "model") openModelDialog();
+        if (action === "proactive" && window.KliyuProactive && state.chat && state.chat.persona) {
+          window.KliyuProactive.openSettingsModal(state.chat.persona);
+        }
         if (action === "image") openImageDialog();
         if (action === "card") openCardDialog();
         else if (action === "select") startSelection();
@@ -5575,7 +5604,15 @@
     var ap = hash.match(/^#\/appearance\/(\d+)$/);
     if (ap) { renderAppearance(Number(ap[1])); return; }
     var m = hash.match(/^#\/chat\/(\d+)$/);
-    if (m) { renderChat(Number(m[1])); return; }
+    if (m) {
+      var chatPid = Number(m[1]);
+      if (parsed.query.from === "push" && window.KliyuProactive) {
+        window.KliyuProactive.notifyOpenedFromPush(chatPid);
+        delete state.chatCache[String(chatPid)];
+      }
+      renderChat(chatPid);
+      return;
+    }
     var mm = hash.match(/^#\/memory\/(\d+)$/);
     if (mm) { renderMemory(Number(mm[1])); return; }
     location.replace("#/");
