@@ -144,7 +144,8 @@
 - **置顶公告**：`initTopNotice()` 不再读 `localStorage ky_top_notice_dismissed`（所以**每次刷新 / 打开都出现一次**），点 × 只在这一次页面生命周期收起；`TOP_NOTICE_TEXT` 抽成常量；`announcementHTML()` 最前面加了「置顶公告」section（公告栏），`renderMe()` 加了 `<section class="wallet-card me-pinned-notice">`（我的页面，h2「本站仅限成年人参与。」）。html 里的 `.top-notice-text` 由脚本同步同一段文字。
 - **露骨色情生图**：`app.py` 新增 `_SEXUALLY_EXPLICIT_IMAGE_RE` / `image_prompt_is_explicitly_sexual()` / `ensure_image_prompt_allowed()`（中英：性器官、性行为、全裸/裸体、porn/nude/penis/vagina/orgasm 等明显词）；`api_generate_image` 在扣费之前、`api_world_generate_scenes` 在预扣之前、`auto_character_image` 在预扣之前都会拦 → **422 / error「本站不允许生成露骨色情内容：这张图没有生成，也没有扣费。请删掉提示词里的性器官、性行为或裸露描写后再试。」**，不调上游、不扣费、不写失败日志（上游拒绝的 422 原逻辑保留）。
 - 版本升级：`BUILD 0.12.130-2026-12-28`；index 10 处 `?v=0.12.130`（新增 theme-dark.css）；SW `kliyu-v79-graphite-theme`。
-- 验证：`_test/test_012130_dark_notice_nsfw.py`；另外 Playwright 深色截图与「刷新置顶公告出现」；见文件末尾部署记录。
+- 验证：`_test/test_012130_dark_notice_nsfw.py`（45 项 PASS：中英露骨词拦截、正常提示词放行、主题只 scope 在 html.ky-dark、日间 token 未动、公告栏/我的都有置顶公告等）；`_test/test_012130_nsfw_http.py`（HTTP 级：真实手动插画 + world 生景接口收到露骨 prompt → 422「本站不允许生成露骨色情内容」、余额 5000 未动、generate_image 0 次调用；正常提示词照常 200）；Playwright `check-012130-notice-theme.mjs`（16 项 PASS：默认日间、公告首次可见/点 × 收起/刷新又出现且不写 localStorage；topbar `☾ 夜间` 切深色、localStorage=dark、body bg rgb(25,25,25)、刷新仍是深色、设置页 checkbox 同步并可切回午间；我的页有置顶公告）、`check-012130-theme.mjs`（home/chat/me/settings/recharge/world 6 页深色截图 + world 自动 data-theme=dark），亮度审计无大块浅色残留（唯一是 world 发送按钮，Graphite 的浅底反色按钮）。截图 `_test/screens/012130-dark-*.png`。
+- 已部署 staging：`deploy.sh staging` → `/opt/kliyu-staging` `c14867e`，**2026-12-28 02:01:33** 重启 `kliyu-staging.service`（active），`health_check.py --json → []`；`/api/health` → build `0.12.130-2026-12-28` / frontend_version `0.12.130`；index 10 处 `?v=0.12.130`、SW `kliyu-v79-graphite-theme`。正式仍 `0.12.125`，没动。
 
 ## 0.12.129 1vN 舞台改成真正像单人聊天的界面 + 动作/神态拆成小字（**仅 staging**）
 
