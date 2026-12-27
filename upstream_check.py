@@ -1,0 +1,933 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""跨领域 · 上游体检 + 利润通知（香港正式主机 cron，每 30 分钟）
+
+看三样东西：
+  1. 领域上游还能不能访问：/api/pricing（粉丝价）、/api/service-status、
+     以及站内三把 key（ZL / 破甲 / 不鸣）的 /v1/models 权限；
+  2. 站内在用的模型有没有 unhealthy、掉出上游目录、或 token 权限被收回；
+     上游有没有新增文本模型（未定价，还没上架）；
+  3. 上游成本变了没有；按站内现价重算每个模型的毛利率（文本按输入/输出，
+     Gemini 4 Argon 按次，GPT Image 2.5 按张）。低于预警线 → 利润通知。
+
+告警走和 health_check.py 同一条路：SSH 到无限主机调 notify.py → 同一个
+企业微信机器人；标题与正文都带「跨领域」。不依赖站长电脑 / DSH 会话。
+
+同一问题 6 小时内只推一次，恢复后清掉状态、下次再犯立刻推。
+利润预警同一模型同一成本 24 小时最多提醒一次；上游涨价/降价会在下一次
+检查时立即通知，并给出按原加价倍数的参考售价。
+
+用法：
+  python3 upstream_check.py                   # 检查；有问题才推
+  python3 upstream_check.py --json            # 只输出 JSON（不写状态、不推送）
+  python3 upstream_check.py --dry-run         # 打印本次会推的文字，不写状态
+  python3 upstream_check.py --force           # 跳过 6 小时节流（测试用）
+  python3 upstream_check.py --test            # 发一条测试消息
+  python3 upstream_check.py --set-threshold 50       # 文本毛利率预警线（%）
+  python3 upstream_check.py --set-image-threshold 15 # 图片毛利率预警线（%）
+
+阈值在 /opt/kliyu/data/margin_alert_config.json（不进仓库）。默认文本 50%、
+图片 15%。文本现在按「成本 ×2.20 / 部分 ×2.40」定价，毛利率 54.5%～58.3%；
+图片 43 分/张、成本约 33.70 分，毛利率约 21.6%。上游一涨价，毛利率掉到
+阈值下面就会推到企业微信。
+"""
+from __future__ import annotations
+
+import ast
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+HERE = Path(__file__).resolve().parent
+APP_FILE = HERE / "app.py"
+PRICES_FILE = HERE / "chat_prices.json"
+STATE_FILE = Path(
+    os.environ.get("KY_UPSTREAM_CHECK_STATE") or (HERE / "data" / "upstream_check_state.json")
+)
+CONFIG_FILE = Path(
+    os.environ.get("KY_MARGIN_CONFIG") or (HERE / "data" / "margin_alert_config.json")
+)
+ENV_FILE = Path(os.environ.get("KY_UPSTREAM_CHECK_ENV") or (HERE / "app.env"))
+
+UA = "kliyu-upstream-check/1.0"
+THROTTLE_H = 6.0                 # 上游/权限类问题同一 key 的重复提醒间隔
+MARGIN_THROTTLE_H = 24.0         # 利润预警次日再提醒一次
+NEW_MODEL_THROTTLE_H = 12.0
+STATUS_STALE_H = 2.0             # service-status 生成时间超过多久算过期
+DEFAULT_TEXT_THRESHOLD = 50.0
+DEFAULT_IMAGE_THRESHOLD = 15.0
+
+# 不鸣 AI 没有公开价目接口：这两个数来自 2026-12-24 的 BY-default 记录，
+# 只能手工维护。它在 chat_prices.json 的售价 445 / 1769 分 = 人工成本 ×2.20。
+DEFAULT_MANUAL_COSTS = {
+    "qwen3.7-plus": {"in": 2.0184, "out": 8.0388},
+}
+
+_FALLBACK_CONSTANTS = {
+    "disabled": {"claude-opus-5-5", "kimi-k3.1-pro-uncensored"},
+    "aliases": {"deepseek-flash": "deepseek-v4.1-flash-1017"},
+    "pojia": {
+        "deepseek-v4.1-flash-abliterated",
+        "deepseek-v4.1-flash-1214-abliterated",
+        "glm-5.3-abliterated",
+        "glm-5.3-flash-uncensored",
+    },
+    "buming": {"qwen3.7-plus"},
+    "image_model": "gpt-image-2.5",
+    "image_prices": {"1K": 43},
+}
+
+
+# --------------------------------------------------------------------------
+# 配置 / 常量
+# --------------------------------------------------------------------------
+
+
+def _read_kv_file(path: Path) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return out
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        v = v.strip()
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+            v = v[1:-1]
+        out[k.strip()] = v
+    return out
+
+
+def load_env() -> Dict[str, str]:
+    """进程环境 + /opt/kliyu/app.env（文件里的值优先，和 systemd 一致）。"""
+    env = dict(os.environ)
+    env.update(_read_kv_file(ENV_FILE))
+    return env
+
+
+def load_chat_prices() -> Dict[str, Dict[str, Any]]:
+    try:
+        d = json.loads(PRICES_FILE.read_text(encoding="utf-8"))
+        chat = d.get("chat") if isinstance(d, dict) else None
+        return chat if isinstance(chat, dict) else {}
+    except Exception:
+        return {}
+
+
+def load_config() -> Dict[str, Any]:
+    cfg: Dict[str, Any] = {
+        "text_threshold_pct": DEFAULT_TEXT_THRESHOLD,
+        "image_threshold_pct": DEFAULT_IMAGE_THRESHOLD,
+        "manual_costs": dict(DEFAULT_MANUAL_COSTS),
+    }
+    try:
+        raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            for k in ("text_threshold_pct", "image_threshold_pct"):
+                if k in raw:
+                    try:
+                        cfg[k] = float(raw[k])
+                    except (TypeError, ValueError):
+                        pass
+            if isinstance(raw.get("manual_costs"), dict):
+                cfg["manual_costs"] = raw["manual_costs"]
+    except Exception:
+        pass
+    return cfg
+
+
+def save_config(cfg: Dict[str, Any]) -> None:
+    CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
+    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, CONFIG_FILE)
+
+
+def read_app_constants() -> Dict[str, Any]:
+    """从 app.py 读站内常量（不用 import app，避免拉起整个服务）。"""
+    out = dict(_FALLBACK_CONSTANTS)
+    names = {
+        "DISABLED_CHAT_MODELS": "disabled",
+        "DOMAIN_MODEL_ALIASES": "aliases",
+        "POJIA_CHAT_MODELS": "pojia",
+        "BUMING_CHAT_MODELS": "buming",
+        "IMAGE_MODEL": "image_model",
+        "IMAGE_PRICES_CENTS": "image_prices",
+    }
+    try:
+        tree = ast.parse(APP_FILE.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+                continue
+            t = node.targets[0]
+            if isinstance(t, ast.Name) and t.id in names:
+                try:
+                    out[names[t.id]] = ast.literal_eval(node.value)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return out
+
+
+def _short(exc: BaseException) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        return "HTTP %s" % exc.code
+    text = str(exc).strip().replace("\n", " ")
+    return text[:140] or exc.__class__.__name__
+
+
+# --------------------------------------------------------------------------
+# 拉上游
+# --------------------------------------------------------------------------
+
+
+def fetch_json(url: str, key: str = "", timeout: int = 25) -> Any:
+    headers = {"User-Agent": UA, "Accept": "application/json"}
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        raw = r.read()
+    return json.loads(raw.decode("utf-8", "replace"))
+
+
+def fetch_live(env: Dict[str, str]) -> Dict[str, Any]:
+    """返回 {pricing,status,models:{zl,pojia,buming},errors:{...}}。"""
+    base = (env.get("KY_UPSTREAM_BASE") or env.get("ZL_BASE") or "https://api.zhankaiai.cn").rstrip("/")
+    pojia_base = (env.get("KY_POJIA_BASE") or base).rstrip("/")
+    buming_base = (env.get("KY_BUMING_BASE") or "https://api.lk888.ai").rstrip("/")
+    zl_key = env.get("KY_ZL_KEY") or env.get("ZL_KEY") or ""
+    pojia_key = env.get("KY_POJIA_KEY") or ""
+    buming_key = env.get("KY_BUMING_KEY") or ""
+
+    ctx: Dict[str, Any] = {"pricing": None, "status": None, "models": {}, "errors": {}}
+
+    try:
+        ctx["pricing"] = fetch_json(base + "/api/pricing", zl_key)
+    except Exception as e:
+        ctx["errors"]["pricing"] = _short(e)
+    try:
+        ctx["status"] = fetch_json(base + "/api/service-status", zl_key)
+    except Exception as e:
+        ctx["errors"]["status"] = _short(e)
+
+    for group, gbase, gkey in (
+        ("zl", base, zl_key),
+        ("pojia", pojia_base, pojia_key),
+        ("buming", buming_base, buming_key),
+    ):
+        if not gkey:
+            ctx["errors"]["models:" + group] = "未配置 key"
+            continue
+        try:
+            d = fetch_json(gbase + "/v1/models", gkey)
+            data = d.get("data") if isinstance(d, dict) else None
+            ids = []
+            if isinstance(data, list):
+                for row in data:
+                    if isinstance(row, dict) and row.get("id"):
+                        ids.append(str(row["id"]))
+            ctx["models"][group] = ids
+        except Exception as e:
+            ctx["errors"]["models:" + group] = _short(e)
+    return ctx
+
+
+# --------------------------------------------------------------------------
+# 计费表达式解析
+# --------------------------------------------------------------------------
+
+_NUM = r"([0-9]+(?:\.[0-9]+)?)"
+
+
+def _mul_coef(expr: str, var: str) -> Optional[float]:
+    """取 `p * 0.45` / `0.45 * p` 的数字（var 要有完整单词边界，不能把 cr 当 c）。"""
+    m = re.search(r"(?<![A-Za-z0-9_])" + re.escape(var) + r"\s*\*\s*" + _NUM, expr)
+    if m:
+        return float(m.group(1))
+    m = re.search(_NUM + r"\s*\*\s*" + re.escape(var) + r"(?![A-Za-z0-9_])", expr)
+    if m:
+        return float(m.group(1))
+    return None
+
+
+def parse_token_expr(expr: str) -> Optional[Dict[str, float]]:
+    """`tier(\"text\", p * 0.45 + c * 2.25 + cr * 0.45)` → 元/百万 token。"""
+    if not expr:
+        return None
+    inn = _mul_coef(expr, "p")
+    out = _mul_coef(expr, "c")
+    if inn is None or out is None:
+        return None
+    # 缓存读（cr）用多少、站内也按完整输入价收费，只会让实际毛利更高；
+    # 这里只按最保守的 p / c 原价核算，cr 不参与调价比对。
+    return {"in": inn, "out": out}
+
+
+def parse_per_call_expr(expr: str) -> Optional[Dict[str, float]]:
+    """Gemini 4 Argon 的表达式：tier(\"long\", 0.25*1000000) / tier(\"standard\", 0.16*1000000)。"""
+    if not expr:
+        return None
+    out: Dict[str, float] = {}
+    for label, key in (("standard", "standard"), ("long", "long")):
+        m = re.search(
+            r'tier\(\s*["\']' + label + r'["\']\s*,\s*' + _NUM + r"\s*\*\s*1_?0{6}\s*\)",
+            expr,
+        )
+        if m:
+            out[key] = float(m.group(1))
+    if "standard" in out and "long" in out:
+        return out
+    return None
+
+
+def parse_image_expr(row: Dict[str, Any]) -> Optional[float]:
+    """GPT Image 2.5 的单张成本（元）。
+
+    领域返回 billing_expr: (u(\"image_count\") * 0.31) * 1.0869565217。
+    把 image_count 当 1，做一次只含数字和四则运算的求值。
+    """
+    expr = str(row.get("billing_expr") or "")
+    if expr:
+        e = re.sub(r'u\(\s*["\']image_count["\']\s*\)', "1", expr)
+        if re.fullmatch(r"[0-9eE.+*/()\- ]+", e):
+            try:
+                val = eval(e, {"__builtins__": {}}, {})  # noqa: S307 - 只含数字和四则运算
+                if isinstance(val, (int, float)) and val > 0:
+                    return float(val)
+            except Exception:
+                pass
+    try:
+        mp = float(row.get("model_price") or 0)
+        return mp if mp > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+# --------------------------------------------------------------------------
+# 分析
+# --------------------------------------------------------------------------
+
+
+def _margin_fields_for_token(cfg: Dict[str, Any], costs: Dict[str, float]) -> List[Dict[str, Any]]:
+    fields = []
+    for key, label in (("in", "输入"), ("out", "输出")):
+        sell = float(cfg.get(key) or 0)
+        cost = float(costs.get(key) or 0)
+        fields.append({
+            "key": key, "label": label,
+            "cost_yuan": cost, "sell_cents": sell,
+            "margin_pct": (sell - cost * 100.0) / sell * 100.0 if sell else None,
+        })
+    return fields
+
+
+def _margin_fields_for_per_call(cfg: Dict[str, Any], costs: Dict[str, float]) -> List[Dict[str, Any]]:
+    fields = []
+    for key, label, sell_key in (
+        ("standard", "标准", "per_call"),
+        ("long", "长上下文", "per_call_long"),
+    ):
+        sell = float(cfg.get(sell_key) or 0)
+        cost = float(costs.get(key) or 0)
+        fields.append({
+            "key": key, "label": label,
+            "cost_yuan": cost, "sell_cents": sell,
+            "margin_pct": (sell - cost * 100.0) / sell * 100.0 if sell else None,
+        })
+    return fields
+
+
+def _margin_fields_for_image(cfg: Dict[str, Any], cost: float, sell: float) -> List[Dict[str, Any]]:
+    return [{
+        "key": "per_image", "label": "每张",
+        "cost_yuan": cost, "sell_cents": sell,
+        "margin_pct": (sell - cost * 100.0) / sell * 100.0 if sell else None,
+    }]
+
+
+def _worst_margin(record: Dict[str, Any]) -> Optional[float]:
+    vals = [f.get("margin_pct") for f in record.get("fields", []) if f.get("margin_pct") is not None]
+    return min(vals) if vals else None
+
+
+def _ref_price(new_cost: float, old_cost: float, old_sell: float) -> Optional[float]:
+    """按原来的加价倍数，给一个参考售价（分）。"""
+    if old_cost <= 0 or old_sell <= 0:
+        return None
+    return math.ceil(new_cost * 100.0 * (old_sell / (old_cost * 100.0)))
+
+
+def analyze(
+    ctx: Dict[str, Any],
+    prices: Dict[str, Dict[str, Any]],
+    cfg: Dict[str, Any],
+    constants: Dict[str, Any],
+    prev_costs: Optional[Dict[str, Any]] = None,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    now = time.time() if now is None else now
+    disabled = set(constants.get("disabled") or ())
+    aliases = dict(constants.get("aliases") or {})
+    pojia = set(constants.get("pojia") or ())
+    buming = set(constants.get("buming") or ())
+    image_model = str(constants.get("image_model") or "gpt-image-2.5")
+    image_prices = constants.get("image_prices") or {}
+
+    issues: List[Dict[str, str]] = []
+
+    def add(key: str, kind: str, msg: str) -> None:
+        issues.append({"key": key, "kind": kind, "msg": msg})
+
+    errors = ctx.get("errors") or {}
+
+    # ---- 1. 上游接口 / 鉴权 ----
+    pricing = ctx.get("pricing")
+    pricing_usable = False
+    if "pricing" in errors:
+        add("upstream_pricing_down", "upstream",
+            "领域 /api/pricing 拉取失败：%s（拿不到上游价目，利润暂无法核算）" % errors["pricing"])
+    elif not isinstance(pricing, dict):
+        add("upstream_pricing_bad", "upstream", "领域 /api/pricing 返回的不是 JSON 对象")
+    else:
+        if pricing.get("success") is False:
+            add("upstream_pricing_success", "upstream", "领域 /api/pricing success=false")
+        if pricing.get("authenticated") is not True:
+            add("upstream_pricing_auth", "upstream",
+                "领域 /api/pricing 不是登录后的粉丝价（authenticated=%r, tier=%r）—— 上游 key 可能失效，利润核算已跳过"
+                % (pricing.get("authenticated"), pricing.get("pricing_tier")))
+        elif str(pricing.get("pricing_tier") or "") not in ("fan", ""):
+            add("upstream_pricing_tier", "upstream",
+                "领域 /api/pricing 的 pricing_tier=%r，不是粉丝价 —— 利润核算已跳过"
+                % pricing.get("pricing_tier"))
+        else:
+            pricing_usable = isinstance(pricing.get("data"), list) and bool(pricing.get("data"))
+        if not pricing_usable and pricing.get("authenticated") is True:
+            add("upstream_pricing_empty", "upstream", "领域 /api/pricing 没有 data 列表")
+
+    text_rows: Dict[str, Dict[str, Any]] = {}
+    if pricing_usable:
+        for row in pricing.get("data") or []:
+            if not isinstance(row, dict):
+                continue
+            if "文本" in str(row.get("tags") or ""):
+                name = str(row.get("model_name") or row.get("id") or "")
+                if name:
+                    text_rows[name] = row
+
+    status = ctx.get("status")
+    status_models: Dict[str, Any] = {}
+    status_ok = False
+    if "status" in errors:
+        add("upstream_status_down", "upstream",
+            "领域 /api/service-status 拉取失败：%s" % errors["status"])
+    elif not isinstance(status, dict):
+        add("upstream_status_bad", "upstream", "领域 /api/service-status 返回的不是 JSON 对象")
+    else:
+        status_models = status.get("models") if isinstance(status.get("models"), dict) else {}
+        status_ok = bool(status_models)
+        if not status_models:
+            add("upstream_status_empty", "upstream", "领域 /api/service-status 的 models 为空")
+        gen = status.get("generated_at")
+        try:
+            age_h = (now - float(gen)) / 3600.0
+            if age_h > STATUS_STALE_H:
+                add("upstream_status_stale", "upstream",
+                    "领域 /api/service-status 已 %.1f 小时未更新（生成于 %s）"
+                    % (age_h, time.strftime("%m-%d %H:%M", time.localtime(float(gen)))))
+        except (TypeError, ValueError, OSError):
+            pass
+
+    # ---- 2. 站内在售的模型清单 ----
+    active = [m for m in prices if m not in disabled]
+
+    def group_of(model: str) -> str:
+        if model in pojia:
+            return "pojia"
+        if model in buming:
+            return "buming"
+        return "zl"
+
+    def upstream_id(model: str) -> str:
+        return str(aliases.get(model) or model)
+
+    expected_models: Dict[str, List[str]] = {"zl": [], "pojia": [], "buming": []}
+    for m in active:
+        expected_models[group_of(m)].append(m)
+    # 图片也走 ZL_KEY
+    if image_model:
+        expected_models["zl"].append(image_model)
+
+    # ---- 3. /v1/models 权限 ----
+    for group in ("zl", "pojia", "buming"):
+        if "models:" + group in errors:
+            add("upstream_models_down_" + group, "upstream",
+                "%s key 的 /v1/models 拉取失败：%s" % (group.upper(), errors["models:" + group]))
+            continue
+        ids = set(ctx.get("models", {}).get(group) or [])
+        if not ids:
+            add("upstream_models_empty_" + group, "upstream",
+                "%s key 的 /v1/models 是空的" % group.upper())
+            continue
+        for m in expected_models[group]:
+            uid = m if group != "zl" else (m if m == image_model else upstream_id(m))
+            if uid not in ids:
+                add("upstream_no_permission:" + m, "permission",
+                    "%s 不在 %s key 的 /v1/models 里 —— 上游 token 可能被收回权限"
+                    % (m, group.upper()))
+
+    # ---- 4. service-status 健康 ----
+    if status_ok:
+        used_for_status: List[Tuple[str, str]] = []
+        for m in active:
+            if group_of(m) == "buming":
+                continue
+            uid = upstream_id(m)
+            used_for_status.append((m, uid))
+        if image_model:
+            used_for_status.append((image_model, image_model))
+        for site_name, uid in used_for_status:
+            st = status_models.get(uid)
+            if st is None:
+                add("upstream_status_missing:" + site_name, "upstream",
+                    "%s 不在领域 /api/service-status 里" % site_name)
+            elif isinstance(st, dict) and st.get("healthy") is False:
+                add("upstream_unhealthy:" + site_name, "upstream",
+                    "%s 上游 service-status = 不健康" % site_name)
+
+    # ---- 5. 上游文本目录：站内在售的还在吗 / 有没有新模型 ----
+    if pricing_usable:
+        for m in active:
+            if group_of(m) == "buming":
+                continue  # 不鸣模型不在领域 /api/pricing 里
+            uid = upstream_id(m)
+            if uid not in text_rows and m not in text_rows:
+                add("upstream_pricing_missing:" + m, "permission",
+                    "%s 已不在领域 /api/pricing 的文本目录里" % m)
+
+        known = set(prices) | set(aliases.values()) | disabled
+        for uid in sorted(text_rows):
+            if uid not in known:
+                row = text_rows[uid]
+                info = ""
+                c = parse_token_expr(str(row.get("billing_expr") or ""))
+                if c:
+                    info = "；上游价 %.4g / %.4g 元每百万" % (c["in"], c["out"])
+                add("upstream_new_model:" + uid, "new_model",
+                    "上游新增文本模型 %s（未定价，未上架）%s" % (uid, info))
+
+    # ---- 6. 解析成本，算毛利率 ----
+    margins: List[Dict[str, Any]] = []
+    current_costs: Dict[str, Any] = {}
+    expr_bad: List[str] = []
+    manual = cfg.get("manual_costs") or {}
+
+    for m in active:
+        pcfg = prices.get(m) or {}
+        kind = "per_call" if str(pcfg.get("mode") or "") == "per_call" else "token"
+        costs: Optional[Dict[str, float]] = None
+        source = "live"
+
+        if group_of(m) == "buming":
+            source = "manual"
+            mc = manual.get(m)
+            if isinstance(mc, dict) and mc.get("in") is not None and mc.get("out") is not None:
+                costs = {"in": float(mc["in"]), "out": float(mc["out"])}
+            else:
+                add("upstream_manual_cost_missing:" + m, "pricing",
+                    "%s 是不鸣 AI 模型，没有公开价目，也没配手工成本" % m)
+                continue
+        else:
+            row = text_rows.get(upstream_id(m)) or text_rows.get(m)
+            if row is None:
+                continue
+            expr = str(row.get("billing_expr") or "")
+            if kind == "per_call":
+                costs = parse_per_call_expr(expr)
+            else:
+                costs = parse_token_expr(expr)
+            if not costs:
+                expr_bad.append(m)
+                add("upstream_billing_expr:" + m, "pricing",
+                    "%s 的上游计费表达式解析失败：%s" % (m, expr[:160] or "(空)"))
+                continue
+
+        fields = (
+            _margin_fields_for_per_call(pcfg, costs)
+            if kind == "per_call"
+            else _margin_fields_for_token(pcfg, costs)
+        )
+        rec = {
+            "model": m, "kind": kind, "source": source,
+            "threshold_pct": float(cfg.get("text_threshold_pct", DEFAULT_TEXT_THRESHOLD)),
+            "fields": fields,
+        }
+        worst = _worst_margin(rec)
+        rec["worst_margin_pct"] = worst
+        rec["below_threshold"] = bool(worst is not None and worst < rec["threshold_pct"])
+        margins.append(rec)
+        current_costs[m] = {"kind": kind, "cost": costs}
+
+    # ---- 7. 图片 ----
+    if image_model and pricing_usable:
+        row = None
+        for r in pricing.get("data") or []:
+            if isinstance(r, dict) and str(r.get("model_name") or "") == image_model:
+                row = r
+                break
+        if row is None:
+            add("upstream_pricing_missing:" + image_model, "permission",
+                "%s 已不在领域 /api/pricing 里" % image_model)
+        else:
+            icost = parse_image_expr(row)
+            if icost is None:
+                add("upstream_billing_expr:" + image_model, "pricing",
+                    "%s 的上游图片计费无法解析" % image_model)
+            else:
+                # 站点只有 1K 一个规格（IMAGE_PRICES_CENTS = {"1K": 43}）
+                sell = float(next(iter(image_prices.values()), 0) or 0)
+                rec = {
+                    "model": image_model, "kind": "image", "source": "live",
+                    "threshold_pct": float(cfg.get("image_threshold_pct", DEFAULT_IMAGE_THRESHOLD)),
+                    "fields": _margin_fields_for_image({}, icost, sell),
+                }
+                rec["worst_margin_pct"] = _worst_margin(rec)
+                rec["below_threshold"] = bool(
+                    rec["worst_margin_pct"] is not None
+                    and rec["worst_margin_pct"] < rec["threshold_pct"]
+                )
+                margins.append(rec)
+                current_costs[image_model] = {"kind": "image", "cost": {"per_image": icost}}
+
+    # ---- 8. 上游调价（和上次快照比）----
+    price_changes: List[Dict[str, Any]] = []
+    if prev_costs:
+        by_model = {r["model"]: r for r in margins}
+        for m, cur in current_costs.items():
+            old = prev_costs.get(m)
+            if not isinstance(old, dict):
+                continue
+            oldc = old.get("cost") or {}
+            newc = cur.get("cost") or {}
+            for field, nv in newc.items():
+                ov = oldc.get(field)
+                try:
+                    if ov is None or abs(float(ov) - float(nv)) <= 1e-9:
+                        continue
+                except (TypeError, ValueError):
+                    if ov == nv:
+                        continue
+                pct = ((float(nv) - float(ov)) / float(ov) * 100.0) if float(ov or 0) else 0.0
+                rec = by_model.get(m)
+                fld = None
+                if rec:
+                    for f in rec["fields"]:
+                        if f["key"] == field:
+                            fld = f
+                            break
+                price_changes.append({
+                    "model": m, "field": field,
+                    "old": float(ov), "new": float(nv), "pct": pct,
+                    "sell_cents": fld["sell_cents"] if fld else None,
+                    "margin_after_pct": fld.get("margin_pct") if fld else None,
+                })
+                label = (fld or {}).get("label") or field
+                unit = "元/张" if cur.get("kind") == "image" else (
+                    "元/次" if cur.get("kind") == "per_call" else "元/百万")
+                txt = "%s %s %.4g → %.4g %s（%+.1f%%）" % (m, label, float(ov), float(nv), unit, pct)
+                if fld and fld.get("margin_pct") is not None:
+                    txt += "；按现价 %g 分，毛利率 %.1f%%" % (fld["sell_cents"], fld["margin_pct"])
+                    ref = _ref_price(float(nv), float(ov), float(fld["sell_cents"]))
+                    if ref is not None:
+                        txt += "（原加价 %.2f×，参考售价 %g 分）" % (
+                            fld["sell_cents"] / (float(ov) * 100.0), ref)
+                add("upstream_price_change:%s:%s:%s" % (m, field, ("%.6g" % float(nv))),
+                    "price_change", txt)
+
+    # ---- 9. 毛利率低于阈值 ----
+    for rec in margins:
+        if not rec.get("below_threshold"):
+            continue
+        m = rec["model"]
+        th = rec["threshold_pct"]
+        parts = []
+        for f in rec["fields"]:
+            if f.get("margin_pct") is None:
+                continue
+            if f["margin_pct"] < th:
+                if rec["kind"] == "image":
+                    parts.append("%.1f%%（成本 %.2f → 售价 %g 分/张）"
+                                 % (f["margin_pct"], f["cost_yuan"] * 100, f["sell_cents"]))
+                elif rec["kind"] == "per_call":
+                    parts.append("%s %.1f%%（成本 %g → 售价 %g 分/次）"
+                                 % (f["label"], f["margin_pct"],
+                                    f["cost_yuan"] * 100, f["sell_cents"]))
+                else:
+                    parts.append("%s %.1f%%（成本 %g → 售价 %g 分/百万）"
+                                 % (f["label"], f["margin_pct"],
+                                    f["cost_yuan"] * 100, f["sell_cents"]))
+        if not parts:
+            continue
+        msg = "%s 毛利率低于 %.0f%%：%s" % (m, th, "；".join(parts))
+        # 想回到预警线，售价至少应该是多少（用最差的那一项算）
+        worst_field = min(rec["fields"], key=lambda f: f.get("margin_pct") or 1e9)
+        if worst_field.get("cost_yuan") and 0 < th < 100:
+            floor_price = math.ceil(worst_field["cost_yuan"] * 100.0 / (1.0 - th / 100.0))
+            unit = {"image": "分/张", "per_call": "分/次"}.get(rec["kind"], "分/百万")
+            msg += "；要回到 %.0f%% 以上，%s 至少该卖 %g %s" % (th, worst_field["label"], floor_price, unit)
+        add("upstream_margin_low:%s:%s" % (m, rec["kind"]), "margin", msg)
+
+    # sort for stable output
+    order = {"upstream": 0, "permission": 1, "pricing": 2, "new_model": 3,
+             "price_change": 4, "margin": 5}
+    issues.sort(key=lambda x: (order.get(x.get("kind"), 9), x.get("key", "")))
+    return {
+        "checked_at": now,
+        "issues": issues,
+        "margins": margins,
+        "price_changes": price_changes,
+        "current_costs": current_costs,
+        "n_active": len(active),
+        "n_priced": len(margins),
+        "thresholds": {
+            "text": float(cfg.get("text_threshold_pct", DEFAULT_TEXT_THRESHOLD)),
+            "image": float(cfg.get("image_threshold_pct", DEFAULT_IMAGE_THRESHOLD)),
+        },
+        "expr_bad": expr_bad,
+    }
+
+
+def compose_message(report: Dict[str, Any]) -> str:
+    order = ["upstream", "permission", "pricing", "new_model", "price_change", "margin"]
+    titles = {
+        "upstream": "🩺 上游服务",
+        "permission": "🔐 上游目录 / 权限",
+        "pricing": "💱 上游价目",
+        "new_model": "🆕 上游新增文本模型",
+        "price_change": "💸 上游调价 / 利润变化",
+        "margin": "📉 利润预警",
+    }
+    issues = report.get("issues") or []
+    lines = ["**【跨领域】🩺 上游体检发现 %d 项问题**" % len(issues), ""]
+    for kind in order:
+        group = [i for i in issues if i.get("kind") == kind]
+        if not group:
+            continue
+        lines.append("**%s**" % titles.get(kind, kind))
+        for i in group:
+            lines.append("- " + i["msg"])
+        lines.append("")
+    lines.append("（每 30 分钟自动看一次；同样的 6 小时内不重复推，恢复后下次再有会立刻推）")
+    return "\n".join(lines).strip()
+
+
+# --------------------------------------------------------------------------
+# 状态 / 通知
+# --------------------------------------------------------------------------
+
+
+def _load_state() -> Dict[str, Any]:
+    try:
+        d = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        if isinstance(d, dict):
+            return d
+    except Exception:
+        pass
+    return {}
+
+
+def _save_state(state: Dict[str, Any]) -> None:
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_FILE.with_name(STATE_FILE.name + ".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, STATE_FILE)
+
+
+def _cooldown_h(issue: Dict[str, str]) -> float:
+    if issue.get("kind") == "margin":
+        return MARGIN_THROTTLE_H
+    if issue.get("kind") == "new_model":
+        return NEW_MODEL_THROTTLE_H
+    return THROTTLE_H
+
+
+def _send_notice(text: str) -> bool:
+    """走无限主机的 notify.py → 同一个企业微信机器人。"""
+    script = (
+        "import sys\n"
+        "sys.path.insert(0, '/opt/new-api')\n"
+        "import notify\n"
+        "notify.load_env(notify.ENV_PATH)\n"
+        "text = " + repr(text) + "\n"
+        "rc = notify.send(text, '跨领域 · 上游体检')\n"
+        "raise SystemExit(0 if rc == 0 else 1)\n"
+    )
+    try:
+        r = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+             "wuxian-cn", "/usr/bin/python3", "-"],
+            input=script.encode("utf-8"), capture_output=True, timeout=45,
+        )
+    except Exception as e:
+        print("notify ssh failed:", str(e)[:160], flush=True)
+        return False
+    if r.returncode != 0:
+        tail = (r.stderr or r.stdout or b"").decode("utf-8", "replace").strip()
+        print("notify failed rc=%s: %s" % (r.returncode, tail[-200:]), flush=True)
+        return False
+    return True
+
+
+def _summary_line(report: Dict[str, Any]) -> str:
+    ms = [r for r in report.get("margins") or [] if r.get("worst_margin_pct") is not None]
+    if not ms:
+        return "已核 0 个模型"
+    lo = min(ms, key=lambda r: r["worst_margin_pct"])
+    return "%d 个在售模型已核，最低毛利率 %.1f%%（%s）" % (
+        report.get("n_priced", 0), lo["worst_margin_pct"], lo["model"])
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--help" in argv or "-h" in argv:
+        print(__doc__)
+        return 0
+    as_json = "--json" in argv
+    dry = "--dry-run" in argv
+    force = "--force" in argv
+    as_test = "--test" in argv
+
+    cfg = load_config()
+
+    if "--set-threshold" in argv:
+        idx = argv.index("--set-threshold")
+        try:
+            val = float(argv[idx + 1])
+            if not (0 < val < 100):
+                raise ValueError
+        except Exception:
+            print("用法：--set-threshold 50（0–100 的百分比）", file=sys.stderr)
+            return 2
+        cfg["text_threshold_pct"] = val
+        save_config(cfg)
+        print("文本毛利率预警线已设为 %.1f%%（%s）" % (val, CONFIG_FILE))
+        return 0
+
+    if "--set-image-threshold" in argv:
+        idx = argv.index("--set-image-threshold")
+        try:
+            val = float(argv[idx + 1])
+            if not (0 < val < 100):
+                raise ValueError
+        except Exception:
+            print("用法：--set-image-threshold 15（0–100 的百分比）", file=sys.stderr)
+            return 2
+        cfg["image_threshold_pct"] = val
+        save_config(cfg)
+        print("图片毛利率预警线已设为 %.1f%%（%s）" % (val, CONFIG_FILE))
+        return 0
+
+    if as_test:
+        ok = _send_notice(
+            "**【跨领域】🧪 上游体检通知通道自测**\n\n"
+            "收到这条说明：跨领域上游体检 → 无限 notify.py → 企业微信 这条通道正常。")
+        print("test sent" if ok else "test failed")
+        return 0 if ok else 1
+
+    env = load_env()
+    prices = load_chat_prices()
+    constants = read_app_constants()
+    state = _load_state()
+    prev_costs = state.get("costs") if isinstance(state.get("costs"), dict) else None
+
+    ctx = fetch_live(env)
+    report = analyze(ctx, prices, cfg, constants, prev_costs=prev_costs)
+
+    if as_json:
+        out = {k: report[k] for k in ("checked_at", "issues", "margins",
+                                       "price_changes", "n_active", "n_priced",
+                                       "thresholds")}
+        print(json.dumps(out, ensure_ascii=False, indent=2, default=str))
+        return 1 if report["issues"] else 0
+
+    if dry:
+        print(compose_message(report) if report["issues"] else "OK " + _summary_line(report))
+        return 1 if report["issues"] else 0
+
+    now = time.time()
+    if "checked_at" in report:
+        report["checked_at"] = now
+
+    alerts = state.get("alerts") if isinstance(state.get("alerts"), dict) else {}
+    issues = report["issues"]
+    current_keys = {i["key"] for i in issues}
+    fresh = []
+    for it in issues:
+        last = alerts.get(it["key"])
+        try:
+            last = float(last) if last is not None else 0.0
+        except (TypeError, ValueError):
+            last = 0.0
+        if force or not last or now - last >= _cooldown_h(it) * 3600.0:
+            fresh.append(it)
+
+    sent_ok = True
+    if fresh:
+        text = compose_message({"issues": fresh})
+        if len(fresh) < len(issues):
+            text += "\n\n（另有 %d 项在静默期内，本次不重复推）" % (len(issues) - len(fresh))
+        sent_ok = _send_notice(text)
+        print(time.strftime("%F %T"), "issue(s):", [i["key"] for i in fresh],
+              "sent" if sent_ok else "send FAILED", flush=True)
+    elif issues:
+        print(time.strftime("%F %T"), "still %d issue(s), in quiet period" % len(issues), flush=True)
+    else:
+        print(time.strftime("%F %T"), "OK", _summary_line(report), flush=True)
+
+    # 报警状态：只保留还在的问题；本轮真正推出去的才记时间
+    new_alerts = {k: v for k, v in alerts.items() if k in current_keys}
+    if sent_ok:
+        for i in fresh:
+            new_alerts[i["key"]] = now
+    state["alerts"] = new_alerts
+
+    # 首次运行 / 成功通知之后，才把这次成本写成下一轮的「上次价」。
+    # 这样发送失败时下一轮还能重新抓到调价。
+    costs = report.get("current_costs") or {}
+    if sent_ok:
+        merged = dict(prev_costs or {})
+        merged.update(costs)
+        state["costs"] = merged
+        state["checked_at"] = now
+    elif not prev_costs:
+        # 第一次拿不到通知也先不写基线，下一轮继续当首次。
+        pass
+    state["last_result"] = {
+        "at": now,
+        "issues": [i["key"] for i in issues],
+        "n_priced": report.get("n_priced", 0),
+        "min_margin_pct": min(
+            [r["worst_margin_pct"] for r in report.get("margins") or []
+             if r.get("worst_margin_pct") is not None], default=None),
+    }
+    try:
+        _save_state(state)
+    except Exception as e:
+        print("save state failed:", str(e)[:160], flush=True)
+    return 1 if issues else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
