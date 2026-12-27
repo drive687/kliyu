@@ -144,6 +144,7 @@
 - 版本：BUILD `0.12.127-2026-12-28`；index 9 处 `?v=0.12.127`；SW `kliyu-v76-world-billing`。
 - 验证：`_test/test_012127_world_billing.py` PASS（world_parse 实际 usage 13 分（原来会被封顶 2）; world_chat 1000/200 token = 1 分、1,000,000/1000 = 50 分、余额 1→-49；余额 0 → 402 不调上游；world_chat 同 request_id 回放不扣；场景图 43 分且 `generate_image` 只调 `1K`; 账本标签）；把 main 的 012123 幂等 / 012124 超时 / 012125 全入口幂等 / 012110 / 012107 / 012123 站点异常 / 012105 / 01289 回归全部在合并后的 dev 上重跑 PASS。
 - **只部署 staging**（`deploy/deploy.sh staging`），未动正式。
+- **已部署 staging**：`deploy/deploy.sh staging` → `/opt/kliyu-staging` 到 `3759cf7`（staging 代码含合并提交 `a4e787b`），**2026-12-28 01:21:15** 重启 `kliyu-staging.service`（active）；`health_check.py --json` → `[]`；`/api/health` → build `0.12.127-2026-12-28` / frontend_version `0.12.127`；index 9 处 `?v=0.12.127`、SW `kliyu-v76-world-billing`；`/api/worlds`（staging 测试账号）返回 2 座示例世界、`scene_image_cost_cents=43`；staging 静态文件 grep「积分」= 0。正式站仍是 `0.12.124-2026-12-28`，没动。
 
 ## 0.12.125 三个收费入口接幂等 + 旧页面兜底（已 commit / push 到 main；正式尚未部署，正站仍 0.12.124）
 
