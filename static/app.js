@@ -209,8 +209,8 @@
         return data;
       });
     }).catch(function (err) {
-      // Safari/手机 WebView 对断线的 fetch 只给 "Load failed"；换成能看懂的话。
-      if (err && !err.status && /Load failed|Failed to fetch|NetworkError|network error/i.test(String(err.message || ""))) {
+      // Safari/手机 WebView 对断线的 fetch 只给 "Load failed" / "Network request failed"；换成能看懂的话。
+      if (err && !err.status && /Load failed|Failed to fetch|NetworkError|network error|Network request failed/i.test(String(err.message || ""))) {
         var e = new Error("网络断了，请检查网络后再点一次（刚填的内容还在）。");
         e.status = 0;
         throw e;
@@ -2797,6 +2797,34 @@
     "</div>";
   }
 
+  function confirmChatModelSwitch(chat, model, oldModel, switchSeq) {
+    // PATCH 可能已经写进服务端，只是响应没回到手机（Safari 会说 Network request failed）。
+    // 不能盲目回滚成旧模型，否则数据库已经是新模型、界面却一直显示旧的。
+    // 再向服务端要一次当前状态，以它为准。
+    api("/api/personas/" + chat.personaId).then(function (data) {
+      if (state.chat !== chat || chat.modelSwitchSeq !== switchSeq) return;
+      var persona = (data && data.persona) || {};
+      var actual = persona.chat_model || oldModel;
+      chat.persona.chat_model = actual;
+      if (persona.updated_at) chat.persona.updated_at = persona.updated_at;
+      invalidateChatCache(chat.personaId);
+      rememberActiveChat();
+      updateModelButton();
+      if (actual === model) {
+        showToast("已换成 " + modelDisplayName(model));
+      } else {
+        showToast("网络断了，模型没换成，再试一次。", 4600);
+      }
+    }).catch(function () {
+      if (state.chat !== chat || chat.modelSwitchSeq !== switchSeq) return;
+      chat.persona.chat_model = oldModel;
+      invalidateChatCache(chat.personaId);
+      rememberActiveChat();
+      updateModelButton();
+      showToast("网络断了，模型没换成，再试一次。", 4600);
+    });
+  }
+
   function chooseChatModel(model) {
     var chat = state.chat;
     var dialog = $("#model-dialog");
@@ -2817,15 +2845,22 @@
       if (state.chat !== chat || chat.modelSwitchSeq !== switchSeq) return;
       chat.persona.chat_model = data.persona.chat_model;
       chat.persona.updated_at = data.persona.updated_at;
+      invalidateChatCache(chat.personaId);
       rememberActiveChat();
       updateModelButton();
       showToast("已换成 " + modelDisplayName(model));
     }).catch(function (err) {
-      if (state.chat === chat && chat.modelSwitchSeq === switchSeq) {
+      if (state.chat !== chat || chat.modelSwitchSeq !== switchSeq) return;
+      if (err && err.status) {
+        // 服务端明确拒绝（400/401/404…）：没有改，回滚并显示它的原因。
         chat.persona.chat_model = oldModel;
+        invalidateChatCache(chat.personaId);
+        rememberActiveChat();
         updateModelButton();
+        showToast(err.message || "切换失败，再试一次。");
+        return;
       }
-      showToast(err.message || "切换失败，再试一次。");
+      confirmChatModelSwitch(chat, model, oldModel, switchSeq);
     });
   }
 
