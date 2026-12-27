@@ -146,7 +146,7 @@
   - greeting 等没有括号的消息不受影响。
 - 版本：`BUILD 0.12.129-2026-12-28`；index 9 处 `?v=0.12.129`；SW `kliyu-v78-stage-chat-screen`。
 - 验证：Playwright 390×844 打开 staging `#/world/2`（`_test/browser/check-012129-world-chat-screen.mjs`）：顶部无「我的世界(2)/新建世界」导航、有返回/世界名；`scrollWidth=390`；有 `#kyw-stage-feed` 和输入框；截图 `_test/screens/012129-world-chat-screen-390.png`；`?step=2` 仍能回向导；0 page error。核算 `test_012127_world_billing.py` 仍 PASS。
-- 部署：`deploy.sh staging`（见 README 部署行）。
+- 部署：`deploy.sh staging` → staging `748b51e`，**2026-12-28 01:49:00** 重启 `kliyu-staging.service`（active），`health_check.py --json → []`；staging `/api/health` → build `0.12.129-2026-12-28` / frontend_version `0.12.129`；index 9 处 `?v=0.12.129`、SW `kliyu-v78-stage-chat-screen`。Playwright 390×844：无世界工坊顶栏、顶部世界名 + 在场条、`#kyw-stage-feed` / 输入框都在、`scrollWidth=390`、页面高度 = 视口 844（不整页滚）；`⋯` 设置面板有模型/视角/调度/编辑入口；临时把 staging msg#3 改成「（她把温好的茶杯…）跨海段…」验收：`.msg-narration` 12px 灰小字、bubble 14px 只剩对白，验完已还原原文。截图：`_test/screens/012129-world-chat-screen-390.png`、`012129-world-chat-screen-settings-390.png`、`012129-world-narration-390.png`、`012129-world-chat-screen-desktop.png`。正式仍 `0.12.125`，没动。
 
 ## 0.12.128 1vN 手机端读不了（横向溢出）+ 世界建好后不是独立聊天环境（**仅 staging**）
 
