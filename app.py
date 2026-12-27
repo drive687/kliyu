@@ -71,7 +71,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.124-2026-12-28"
+BUILD = "0.12.125-2026-12-28"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -1073,6 +1073,14 @@ CREATE TABLE IF NOT EXISTS chat_send_ids (
     reply_message_id INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, persona_id, request_id)
+);
+CREATE TABLE IF NOT EXISTS idempotent_requests (
+    user_id INTEGER NOT NULL,
+    scope TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    result_json TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, scope, request_id)
 );
 """
 
@@ -3312,6 +3320,45 @@ def normalize_client_msg_id(raw: Any) -> str:
     return s if CLIENT_MSG_ID_RE.match(s) else ""
 
 
+def request_id_from_body(body: Dict[str, Any]) -> str:
+    """0.12.125：所有收费入口统一认 `client_msg_id` / `request_id` 两种字段名。"""
+    return normalize_client_msg_id(body.get("client_msg_id") or body.get("request_id"))
+
+
+def get_idempotent_result(conn: sqlite3.Connection, uid: int, scope: str,
+                          request_id: str) -> Optional[Dict[str, Any]]:
+    row = conn.execute(
+        "SELECT result_json FROM idempotent_requests "
+        "WHERE user_id = ? AND scope = ? AND request_id = ?",
+        (uid, scope, request_id),
+    ).fetchone()
+    if not row:
+        return None
+    try:
+        d = json.loads(row["result_json"] or "{}")
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_idempotent_result(conn: sqlite3.Connection, uid: int, scope: str,
+                           request_id: str, result: Dict[str, Any]) -> None:
+    conn.execute(
+        "INSERT INTO idempotent_requests(user_id, scope, request_id, result_json, created_at) "
+        "VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT(user_id, scope, request_id) DO UPDATE SET "
+        "result_json = excluded.result_json, created_at = excluded.created_at",
+        (uid, scope, request_id, json.dumps(result, ensure_ascii=False), now_ts()),
+    )
+
+
+# 旧页面（0.12.123 之前，不带 client_msg_id）的兜底：上一轮已经答完、同一句
+# 又在很短时间里发过来 → 当作重复提交，409 让玩家确认，不插消息不扣费。
+# 只对「没带幂等键的老页面」生效，新页面永远走 client_msg_id 的精确幂等。
+LEGACY_DUP_WINDOW_SECONDS = 45
+LEGACY_DUP_MIN_CHARS = 6
+
+
 def find_chat_send(conn: sqlite3.Connection, uid: int, pid: int,
                    client_msg_id: str):
     """按幂等键找上一次发送：返回 (用户消息行, 它后面的第一条 assistant 行)。"""
@@ -4646,6 +4693,21 @@ class Handler(BaseHTTPRequestHandler):
         if not (UPSTREAM_KEY or POJIA_KEY):
             raise ApiError(500, "服务器还没有配置上游 key。")
         uid = int(u["id"])
+        request_id = request_id_from_body(body)
+        if request_id:
+            with db() as conn:
+                prior = get_idempotent_result(conn, uid, "parse", request_id)
+                prior_bal = int(conn.execute(
+                    "SELECT balance_cents FROM users WHERE id = ?", (uid,)
+                ).fetchone()[0])
+            if prior is not None:
+                text_sha = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+                if prior.get("text_sha") != text_sha:
+                    raise ApiError(400, "这个请求编号已经用过了，请刷新页面后再试。")
+                resp = dict(prior.get("response") or {})
+                if resp:
+                    resp["balance_cents"] = prior_bal
+                    return self.send_json(200, resp)
         parse_est = token_cost_cents(
             PARSE_MODEL,
             approx_tokens(CARD_PARSE_PROMPT) + approx_tokens(text) + 100,
@@ -4786,21 +4848,25 @@ class Handler(BaseHTTPRequestHandler):
             filled, creative_used, creative_error = [], None, "余额不足，未做创意补全。"
         else:
             filled, creative_used, creative_error = [], None, ""
-        return self.send_json(
-            200,
-            {
-                "card": card,
-                "filled": filled,
-                "parse_model": parse_used,
-                "creative_model": creative_used,
-                "creative_error": creative_error,
-                "balance_cents": bal,
-                "charged_cents": 0 if free_parse else p_actual + c_actual,
-                "saved_cents": p_actual + c_actual if free_parse else 0,
-                "free_parse": free_parse,
-                "free_parse_available": False,
-            },
-        )
+        resp_payload = {
+            "card": card,
+            "filled": filled,
+            "parse_model": parse_used,
+            "creative_model": creative_used,
+            "creative_error": creative_error,
+            "balance_cents": bal,
+            "charged_cents": 0 if free_parse else p_actual + c_actual,
+            "saved_cents": p_actual + c_actual if free_parse else 0,
+            "free_parse": free_parse,
+            "free_parse_available": False,
+        }
+        if request_id:
+            with _db_lock, db() as conn:
+                save_idempotent_result(conn, uid, "parse", request_id, {
+                    "text_sha": hashlib.sha256(text.encode("utf-8")).hexdigest()[:16],
+                    "response": resp_payload,
+                })
+        return self.send_json(200, resp_payload)
 
     def api_create(self) -> None:
         u = self.require_verified()
@@ -5055,6 +5121,21 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "先写一下要画什么。")
         if size not in IMAGE_PRICES_CENTS:
             raise ApiError(400, "这个出图尺寸不对。")
+        request_id = request_id_from_body(body)
+        if request_id:
+            with db() as conn:
+                prior = get_idempotent_result(conn, uid, "image", request_id)
+                cur_bal = int(conn.execute(
+                    "SELECT balance_cents FROM users WHERE id = ?", (uid,)
+                ).fetchone()[0])
+            if prior is not None:
+                if prior.get("prompt") != prompt or prior.get("size") != size:
+                    raise ApiError(400, "这个请求编号已经用过了，请刷新页面后再试。")
+                resp = dict(prior.get("response") or {})
+                if not resp:
+                    raise ApiError(409, "这张插画还在生成，请稍等。")
+                resp["balance_cents"] = cur_bal
+                return self.send_json(200, resp)
         cost = int(IMAGE_PRICES_CENTS[size])
         if int(u["balance_cents"] or 0) < cost:
             raise ApiError(402, "余额不足：这张插画需要 ¥%.2f，当前余额 ¥%.2f。请先去充值。" % (
@@ -5119,6 +5200,12 @@ class Handler(BaseHTTPRequestHandler):
                     mid = int(cur.lastrowid)
                     conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now, pid))
                     bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
+                    if request_id:
+                        save_idempotent_result(conn, uid, "image", request_id, {
+                            "prompt": prompt, "size": size,
+                            "response": {"ok": True, "message_id": mid, "image_id": iid,
+                                         "cost": cost, "balance_cents": bal, "size": size},
+                        })
                 saved = True
             except Exception:
                 with _db_lock, db() as conn:
@@ -5377,7 +5464,7 @@ class Handler(BaseHTTPRequestHandler):
         # 0.12.123 幂等键：同一 client_msg_id 的重复 POST 直接回放上一次的结果，
         # 不再插消息 / 调上游 / 扣费。要在余额检查之前做：上一轮已经扣过费，
         # 余额可能只剩 0，重复请求也必须能拿到原回复。
-        client_msg_id = normalize_client_msg_id(body.get("client_msg_id"))
+        client_msg_id = request_id_from_body(body)
         if client_msg_id and not regenerate_id:
             with db() as conn:
                 prev_um, prev_rep = find_chat_send(conn, uid, pid, client_msg_id)
@@ -5387,6 +5474,23 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(400, "这个消息编号已经用过了，请刷新页面后再发一次。")
                 if prev_rep is not None:
                     return self._send_chat_replay(uid, int(prev_um["id"]), prev_rep)
+        # 0.12.125：重新生成（regenerate_message_id）也接同一套幂等。成功后
+        # 原来的 assistant 已经被删掉，重放必须靠这个记录找新的那条回复。
+        if client_msg_id and regenerate_id:
+            with db() as conn:
+                prior_regen = get_idempotent_result(conn, uid, "regen", client_msg_id)
+            if prior_regen is not None:
+                if int(prior_regen.get("regenerate_message_id") or 0) != regenerate_id:
+                    raise ApiError(400, "这个请求编号已经用过了，请刷新页面后再试。")
+                regen_mid = int(prior_regen.get("message_id") or 0)
+                with db() as conn:
+                    regen_rep = conn.execute(
+                        "SELECT id, content, model, cost_cents, image_id, translated_content "
+                        "FROM messages WHERE id = ? AND persona_id = ? AND role = 'assistant'",
+                        (regen_mid, pid),
+                    ).fetchone()
+                if regen_rep is not None:
+                    return self._send_chat_replay(uid, 0, regen_rep)
         if not (UPSTREAM_KEY or POJIA_KEY):
             raise ApiError(500, "服务器还没有配置上游 key。")
         if int(u["balance_cents"] or 0) < 1:
@@ -5499,6 +5603,31 @@ class Handler(BaseHTTPRequestHandler):
                         and int(last_msg["image_id"] or 0) == upload_image_id
                         and 0 <= ts - int(last_msg["created_at"] or 0) <= UNANSWERED_RETRY_TTL_SECONDS
                     )
+                    # 旧页面兜底（没有 client_msg_id 的老前端）：上一轮已经答完，
+                    # 同一句又在 45 秒内发过来 —— 当作卡顿重发，409 不扣费。
+                    legacy_dup = False
+                    if (not client_msg_id and last_msg
+                            and last_msg["role"] == "assistant"
+                            and len(text) >= LEGACY_DUP_MIN_CHARS
+                            and 0 <= ts - int(last_msg["created_at"] or 0) <= LEGACY_DUP_WINDOW_SECONDS):
+                        prev_user = conn.execute(
+                            "SELECT id, role, content, image_id FROM messages "
+                            "WHERE persona_id = ? AND id < ? ORDER BY id DESC LIMIT 1",
+                            (pid, int(last_msg["id"])),
+                        ).fetchone()
+                        legacy_dup = bool(
+                            prev_user and prev_user["role"] == "user"
+                            and str(prev_user["content"] or "") == text
+                            and int(prev_user["image_id"] or 0) == upload_image_id
+                        )
+                    if legacy_dup:
+                        raise ApiError(
+                            409,
+                            "这句话刚才已经发过、也有回复了（可能是卡顿时的重复提交），"
+                            "这次没有再扣费。确实要再发一遍，请等 %d 秒后再试。"
+                            % LEGACY_DUP_WINDOW_SECONDS,
+                            "duplicate_suspect",
+                        )
                     if prev_um is not None:
                         # 同一个幂等键上次没来得及回（上游失败/断线）：复用这一条用户消息。
                         user_msg_id = int(prev_um["id"])
@@ -5874,6 +6003,11 @@ class Handler(BaseHTTPRequestHandler):
                         "UPDATE chat_send_ids SET reply_message_id = ? "
                         "WHERE user_id = ? AND persona_id = ? AND request_id = ?",
                         (int(aid), uid, pid, client_msg_id),
+                    )
+                if client_msg_id and regenerate_id:
+                    save_idempotent_result(
+                        conn, uid, "regen", client_msg_id,
+                        {"regenerate_message_id": regenerate_id, "message_id": int(aid)},
                     )
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
                 bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])

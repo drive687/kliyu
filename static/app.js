@@ -1103,13 +1103,17 @@
       var text = ta.value.trim();
       if (text.length < 10) { showToast("再多写几句，AI 才整理得出来。"); return; }
       if (text.length > MAX_SOURCE_CHARS) { showToast("太长了（最多 2097152 字）。"); return; }
+      if (!state.newParseIdem || state.newParseIdem.key !== text) {
+        state.newParseIdem = { key: text, id: newClientMessageId() };
+      }
       parseBtn.disabled = true;
       parseBtn.textContent = "正在整理…";
       api("/api/personas/parse", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: text })
+        body: JSON.stringify({ text: text, request_id: state.newParseIdem.id })
       }).then(function (data) {
+        state.newParseIdem = null;
         state.newSource = ta.value;
         state.newDraft = data.card;
         if (typeof data.balance_cents === "number" && state.user) {
@@ -1774,16 +1778,21 @@
     $("#image-close").addEventListener("click", function () { dialog.close(); });
     $("#image-cancel").addEventListener("click", function () { dialog.close(); });
     dialog.onclick = function (ev) { if (ev.target === dialog) dialog.close(); };
+    var imageIdem = null;
     go.addEventListener("click", function () {
       var prompt = $("#image-prompt").value.trim();
       if (prompt.length < 2) { showToast("先写一下要画什么。"); return; }
+      var imageKey = prompt + "\u0000" + chosen;
+      if (!imageIdem || imageIdem.key !== imageKey) {
+        imageIdem = { key: imageKey, id: newClientMessageId() };
+      }
       go.disabled = true;
       sizeButtons.forEach(function (b) { b.disabled = true; });
       stateText.textContent = "正在画图，可能要等 20–60 秒……";
       api("/api/personas/" + chat.personaId + "/images", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: prompt, size: chosen })
+        body: JSON.stringify({ prompt: prompt, size: chosen, request_id: imageIdem.id })
       }).then(function (d) {
         if (state.user && typeof d.balance_cents === "number") state.user.balance_cents = d.balance_cents;
         dialog.close();
@@ -3236,7 +3245,13 @@
     setChatTyping(true);
     scrollBottom(scroller);
     var assistantContent = "";
-    postChatStream(chat.personaId, { regenerate_message_id: m.id, max_tokens: hasDiagramBlock(m.content || "") ? 2048 : 900 }, null).then(function (result) {
+    var regenReqKey = "regen:" + m.id;
+    if (!chat.regenIdem || chat.regenIdem.key !== regenReqKey) {
+      chat.regenIdem = { key: regenReqKey, id: newClientMessageId() };
+    }
+    var regenRequestId = chat.regenIdem.id;
+    postChatStream(chat.personaId, { regenerate_message_id: m.id, max_tokens: hasDiagramBlock(m.content || "") ? 2048 : 900, request_id: regenRequestId }, null).then(function (result) {
+      if (chat.regenIdem && chat.regenIdem.id === regenRequestId) chat.regenIdem = null;
       var doneEvent = result.doneEvent || {};
       assistantContent = result.content;
       if (typeof doneEvent.content === "string") assistantContent = doneEvent.content;

@@ -102,6 +102,20 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.125 三个收费入口接幂等 + 旧页面兜底（**待审，未上线**）
+
+**状态：只改了本地工作区（未 commit / 未 push / 未部署，正式站仍 0.12.124）。**
+
+- 用户同意「只本地改，先给你看，不部署」后补的：
+  - **重新生成** `/chat` + `regenerate_message_id`：成功后原来那条 assistant 已被删，重放靠新表 `idempotent_requests(user_id, scope, request_id, result_json, created_at)` 里 scope=`regen` 的记录（`{regenerate_message_id, message_id}`）找新的回复，走 `_send_chat_replay`；同一个 request_id 换目标 → 400；新 request_id 正常重新生成。
+  - **手动插画** `/personas/<pid>/images`：scope=`image`，存 `{prompt, size, response:{message_id, image_id, cost, ...}}`；同 id 同 prompt/size → 直接回放原 JSON（余额字段用当前余额）；同 id 换 prompt → 400；零余额也能回放；新 id 同 prompt 仍是正常新一张。
+  - **整理人设** `/personas/parse`：scope=`parse`，存 `{text_sha, response}`（整包响应）；同 id 同原文 → 回放原响应（不再走免单/预扣/扣费）；同 id 换原文 → 400；失败（422/502）不写记录，同 id 重试可正常再来。
+  - 三个入口都认 `request_id`（`request_id_from_body` 也认 `client_msg_id`，`normalize_client_msg_id` 同一格式）。
+- **前端**：`regenerateMessage`、`openImageDialog` 的确认生成、`renderNew` 的解析按钮，各带一个 `newClientMessageId()` 生成的 `request_id`；失败后以**同一个 key** 重试（同一段文字/同一个 prompt/同一个目标），成功后清掉（再发同句是新 id）。`static/app.js` 改了，所以版本一起升：`BUILD=0.12.125-2026-12-28`、index 5 处 `?v=0.12.125`、SW `kliyu-v74-idempotent-all`。
+- **旧页面兜底**（没有 `client_msg_id` 的老前端）：`api_chat` 里如果最后一条是 assistant、它前面那条 user 文字/图片与新请求完全一样、且距离这条 assistant 的时间 ≤**45 秒**、文字长度 ≥**6** → 返回 **409 `duplicate_suspect`**（「这句话刚才已经发过、也有回复了…这次没有再扣费…过 45 秒后再试」），不插消息不调上游不扣费。短句（如「继续」）不拦（避免误伤正常连发）；新页面带 key 永远走精确幂等；超过 45 秒照样可发。
+- 测试：`_test/test_012125_idempotent_all.py` **26 项 PASS**（regen/image/parse 回放不插、不扣、不调上游；同 id 换内容 400；新 id 同内容正常；零余额回放；旧页面 409 且不扣；短句不拦；过窗可发）；`_test/browser/check-012125-idempotent-requests.mjs` **7 项 PASS**（真 Chrome：regenerate / 手动插画 / parse 的请求体都带 request_id）。既有 012123 幂等/站点异常、012107、012105、01289、012124、012123 浏览器回归 PASS；`test_012110_chat_retry.py` 的「答完后同句再发是新消息」改成发新 `client_msg_id`（旧页面那条已改为期望 409 兜底）。
+- 只改 `app.py / static/app.js / static/index.html / static/sw.js / README.md`；没动数据库、没重启、没 push、没上线。
+
 ## 0.12.124 超时 / 传输失败不重试 / 每次 502 留账（已上线）
 
 **用户要求（2026-12-28 00:10）**：流式请求超时至少 300 秒、生图 600 秒，别用默认短超时；渠道健康检查别用真实生成测，用模型列表接口；客户端断开别重试同一请求（会重复扣费），失败重试只对明确报错的；慢模型排队几十秒正常，面板别按响应时间标异常；记录每次 502 的时间、模型、请求 ID，再来对日志。
