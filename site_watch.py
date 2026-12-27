@@ -6,13 +6,14 @@
 发现问题直接调用服务器上现有的 health_check._send_via_wuxian()，走无限主机
 notify.py → 同一个企业微信机器人；告警正文带【跨领域】前缀。
 
-检查：
-- 0.12.112 上线后出现“连续两条相同用户消息”（前端发后不见/重发 bug 回归）；
-- 0.12.112 上线后出现业务 5xx（外网扫描器对不存在路径发 PUT 得到的 501 不算）；
+检查（**只看最近 60 分钟**，更早的历史错误不再反复算）：
+- 最近出现“连续两条相同用户消息”（前端发后不见/重发 bug 回归）；
+- 最近出现业务 5xx（外网扫描器对不存在路径发 PUT 得到的 501 不算）；
 - 写入结果到 /var/log/kliyu_site_watch.log（cron 重定向）。
 health_check.py 的 5 分钟 cron 继续负责通用站点/服务/磁盘/证书健康。
 
-同一组告警 6 小时内只推一次，恢复正常后自动清掉，下一次新问题会立刻推。
+同一组告警 6 小时内只推一次；问题出了 60 分钟滚动窗口就自动清掉状态，
+下一次新问题会立刻推。不会因为一条旧的 5xx 留在全天日志里而每 6 小时重推。
 """
 from __future__ import annotations
 
@@ -32,18 +33,20 @@ STATE = Path(os.environ.get("KY_SITE_WATCH_STATE") or "/opt/kliyu/data/site_watc
 SINCE = int(dt.datetime(2026, 12, 27, 2, 40, 58).timestamp())  # 0.12.112 prod restart (CST)
 SINCE_TEXT = "2026-12-27 02:40:58"
 THROTTLE_SEC = 6 * 3600
+WINDOW_SEC = int(os.environ.get("KY_SITE_WATCH_WINDOW") or "3600")  # 最近 60 分钟
 
 
 def now_text() -> str:
     return dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _db_checks() -> tuple[list[str], dict]:
+def _db_checks(since_ts: int | None = None) -> tuple[list[str], dict]:
+    since_ts = SINCE if since_ts is None else since_ts
     c = sqlite3.connect("file:%s?mode=ro" % DB, uri=True, timeout=20)
     c.row_factory = sqlite3.Row
     rows = c.execute(
         "SELECT id, persona_id, role, content, created_at FROM messages "
-        "WHERE created_at >= ? ORDER BY persona_id, id", (SINCE,)
+        "WHERE created_at >= ? ORDER BY persona_id, id", (since_ts,)
     ).fetchall()
     dups = []
     prev = None
@@ -72,10 +75,12 @@ def _db_checks() -> tuple[list[str], dict]:
     return issues, stats
 
 
-def _log_checks() -> tuple[list[str], list[str]]:
+def _log_checks(since_ts: int | None = None) -> tuple[list[str], list[str]]:
+    since_ts = SINCE if since_ts is None else since_ts
+    since_text = dt.datetime.fromtimestamp(since_ts).strftime("%Y-%m-%d %H:%M:%S")
     out = subprocess.check_output(
-        ["journalctl", "-u", "kliyu.service", "--since", SINCE_TEXT,
-         "--no-pager", "-o", "cat"], text=True, errors="replace"
+        ["journalctl", "-u", "kliyu.service", "--since", since_text,
+         "--no-pager", "-o", "short-iso"], text=True, errors="replace"
     )
     http5 = []
     for line in out.splitlines():
@@ -86,8 +91,18 @@ def _log_checks() -> tuple[list[str], list[str]]:
         # 外网扫描器对不存在路径发 PUT/OPTIONS 等得到 501，不是业务接口故障。
         if status == "501" and method not in ("GET", "POST", "PATCH", "DELETE"):
             continue
-        http5.append(method + " " + path + " -> " + status)
+        tm = re.match(r"^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2}:\d{2})", line)
+        hhmmss = (tm.group(1) if tm else "")
+        http5.append(((hhmmss + " ") if hhmmss else "") + method + " " + path + " -> " + status)
     return (["业务 5xx：%s" % http5[:10]] if http5 else []), http5
+
+
+def _local_build() -> str:
+    try:
+        m = re.search(r'^BUILD = "([^"]+)"', (HERE / "app.py").read_text(encoding="utf-8"), re.M)
+        return m.group(1) if m else ""
+    except Exception:
+        return ""
 
 
 def _signature(issues: list[str]) -> str:
@@ -121,11 +136,14 @@ def _notify(text: str) -> bool:
 
 
 def _message(issues: list[str], stats: dict) -> str:
+    build = _local_build() or "0.12.112-2026-12-27"
     lines = [
         "**🚨【跨领域】站点监测异常**",
         "> 时间：" + now_text(),
-        "> 当前版本：0.12.112-2026-12-27",
-        "> 上线后用户消息：" + str(stats.get("users", "?")) + " · 重复对：" + str(stats.get("duplicates", "?")) + " · 最后一条：" + str(stats.get("last_message_at", "")),
+        "> 当前版本：" + build,
+        "> 最近 %d 分钟：用户消息 %s · 重复对 %s · 最后一条 %s" % (
+            max(1, WINDOW_SEC // 60), stats.get("users", "?"),
+            stats.get("duplicates", "?"), stats.get("last_message_at", "")),
         "> 问题：",
     ]
     for x in issues[:6]:
@@ -138,8 +156,10 @@ def _message(issues: list[str], stats: dict) -> str:
 
 
 def main() -> int:
-    issues, stats = _db_checks()
-    log_issues, http5 = _log_checks()
+    now = time.time()
+    since_ts = max(SINCE, int(now - WINDOW_SEC))
+    issues, stats = _db_checks(since_ts)
+    log_issues, http5 = _log_checks(since_ts)
     issues.extend(log_issues)
     stats["http5"] = len(http5)
     if not issues:
@@ -148,7 +168,6 @@ def main() -> int:
         return 0
 
     sig = _signature(issues)
-    now = time.time()
     state = _load_state()
     if state.get("signature") == sig and now - float(state.get("sent_at") or 0) < THROTTLE_SEC:
         print(now_text(), "ALERT THROTTLED", json.dumps(issues, ensure_ascii=False)[:500], flush=True)
