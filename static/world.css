@@ -417,6 +417,22 @@
   min-height: calc(100dvh - 220px);
 }
 
+/* 0.12.128 · 已启动世界的独立群聊舞台（不再把创建 hero / stepper / 上传区留在上面） */
+.kyw-root .stage-page {
+  padding: 18px 0 20px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line-2);
+}
+.kyw-root .stage-page-head {
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px;
+}
+.kyw-root .stage-page-title { margin: 4px 0 0; font: 600 clamp(24px, 3.4vw, 34px)/1.2 var(--f-display); letter-spacing: 0; }
+.kyw-root .stage-stage {
+  padding: 20px 0 64px;
+  background: var(--bg-alt);
+  min-height: calc(100dvh - 200px);
+}
+
 /* Hub Grid */
 .kyw-root .hub-head {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px;
@@ -840,6 +856,12 @@
 @media (max-width: 734px) {
   .kyw-root { --gut: 16px; }
   .kyw-root .brand-sub, .kyw-root .brand-sep, .kyw-root .bal-label { display: none; }
+  /* 0.12.128：gnav 一行放不下 brand + 3 个模式链接 + 余额 → 手机端溢出把整页撑到 498px、
+     浏览器缩成「看不清」的小字。改成两行：第一行 brand + 钱包，第二行模式链接可横向滑。 */
+  .kyw-root .gnav { height: auto; min-height: var(--nav-h); }
+  .kyw-root .gnav-in { height: auto; flex-wrap: wrap; padding: 8px 0; row-gap: 8px; }
+  .kyw-root .mode-switch { order: 3; width: 100%; overflow-x: auto; }
+  .kyw-root .gnav-act { margin-left: auto; }
   .kyw-root .mode-switch a, .kyw-root .mode-switch button { padding: 0 9px; font-size: 12px; }
   .kyw-root .stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kyw-root .world-grid, .kyw-root .bg-mode-grid, .kyw-root .scene-select-grid, .kyw-root .char-grid, .kyw-root .ratio-grid, .kyw-root .manual-char-row {

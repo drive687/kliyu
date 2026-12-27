@@ -5801,21 +5801,40 @@
     var seq = ++state.renderSeq;
     state.chat = null;
     state.rosterTab = "multi";
-    if (window.KYWorld && typeof window.KYWorld.mount === "function") {
-      window.KYWorld.mount(app, mode, wid, seq, query || {});
-    } else {
-      app.innerHTML = errorPageHTML("多人世界模块还没加载完成，请刷新页面再试。");
-    }
+    // 脚本是顺序加载的：app.js 一执行完 boot() 就 route()，这时后面的 world.js
+    // 可能还没到（深链 #/world/<id> 刷新时实测会误报「模块还没加载完成」）。
+    // 等一等再挂载（最多 ~6 秒），不要第一次就报错。
+    var tries = 0;
+    (function attempt() {
+      if (seq !== state.renderSeq) return;
+      if (window.KYWorld && typeof window.KYWorld.mount === "function") {
+        window.KYWorld.mount(app, mode, wid, seq, query || {});
+        return;
+      }
+      if (++tries >= 120) {
+        app.innerHTML = errorPageHTML("多人世界模块还没加载完成，请刷新页面再试。");
+        return;
+      }
+      setTimeout(attempt, 50);
+    })();
   }
 
   function renderPhone(pid) {
     var seq = ++state.renderSeq;
     state.chat = null;
-    if (window.KYPhone && typeof window.KYPhone.mount === "function") {
-      window.KYPhone.mount(app, pid, seq);
-    } else {
-      app.innerHTML = errorPageHTML("手机模块还没加载完成，请刷新页面再试。");
-    }
+    var tries = 0;
+    (function attempt() {
+      if (seq !== state.renderSeq) return;
+      if (window.KYPhone && typeof window.KYPhone.mount === "function") {
+        window.KYPhone.mount(app, pid, seq);
+        return;
+      }
+      if (++tries >= 120) {
+        app.innerHTML = errorPageHTML("手机模块还没加载完成，请刷新页面再试。");
+        return;
+      }
+      setTimeout(attempt, 50);
+    })();
   }
 
   function route() {

@@ -1003,6 +1003,32 @@
     );
   }
 
+  function stageViewHTML() {
+    // 已建好并启动的世界：直接进独立群聊舞台，不再把创建向导（hero/stepper/上传）留在上面。
+    // 想改世界书/角色/背景，走顶部「编辑世界书 / 角色」「背景与空景」按钮（带 ?step= 回向导）。
+    return (
+      '<div class="view-panel">' +
+        '<section class="stage-page">' +
+          '<div class="wrap">' +
+            '<div class="stage-page-head">' +
+              '<div>' +
+                '<a class="tlink back-link" href="#/worlds">← 我的多人世界</a>' +
+                '<p class="eyebrow">1vN 多人世界 · 群聊舞台</p>' +
+                '<h1 class="stage-page-title">' + esc(wtitle(ws.worldName)) + '</h1>' +
+              '</div>' +
+              '<div class="hero-actions">' +
+                '<a class="btn btn-outline btn-sm" href="#/world/' + ws.worldId + '?step=1">编辑世界书 / 角色</a>' +
+                '<a class="btn btn-outline btn-sm" href="#/world/' + ws.worldId + '?step=3">背景与空景</a>' +
+                '<a class="btn btn-subtle btn-sm" href="#/worlds">全部世界</a>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</section>' +
+        '<section class="stage-stage"><div class="wrap">' + step4HTML() + '</div></section>' +
+      '</div>'
+    );
+  }
+
   function templateViewHTML() {
     var imgs = ws.samples.tpl_images;
     var isPhoto = ws.tplTab === "photo";
@@ -1147,6 +1173,7 @@
     var bodyHtml = "";
     if (ws.mode === "hub") bodyHtml = hubViewHTML();
     else if (ws.mode === "template") bodyHtml = templateViewHTML();
+    else if (ws.mode === "stage") bodyHtml = stageViewHTML();
     else bodyHtml = creatorViewHTML();
 
     ws.container.innerHTML =
@@ -1157,7 +1184,7 @@
         modalHTML() +
       '</div>';
 
-    if (ws.mode === "creator" && ws.step === 4) {
+    if (ws.mode === "stage" || (ws.mode === "creator" && ws.step === 4)) {
       var feed = document.getElementById("kyw-stage-feed");
       if (feed) feed.scrollTop = feed.scrollHeight;
     }
@@ -1317,7 +1344,10 @@
       ws.started = true;
       ws.step = 4;
       ws.maxStep = 4;
-      persistWorld({ started: true, step: 4, max_step: 4 }).then(paint).catch(function (e) { toast(e.message); });
+      persistWorld({ started: true, step: 4, max_step: 4 }).then(function () {
+        ws.mode = "stage";
+        paint();
+      }).catch(function (e) { toast(e.message); });
       return;
     }
     ws.generatingScenes = true;
@@ -1343,6 +1373,7 @@
       ws.step = 4;
       ws.maxStep = 4;
       ws.started = true;
+      ws.mode = "stage";
       paint();
       if (res.failed && res.failed.length) {
         toast("成功生成 " + (res.succeeded || []).length + " 张，" + res.failed.length + " 张失败已自动退回 " + money(res.refunded_cents));
@@ -1641,6 +1672,7 @@
           toast("请先完成上一步操作");
           return;
         }
+        ws.mode = "creator";
         ws.step = targetStep;
         paint();
         window.scrollTo(0, 0);
@@ -1804,6 +1836,7 @@
             if (location.hash !== "#/world/" + ws.worldId) {
               history.replaceState(null, "", "#/world/" + ws.worldId);
             }
+            ws.mode = "stage";
             paint();
             window.scrollTo(0, 0);
           }).catch(function (e) { toast(e.message); });
@@ -1949,6 +1982,9 @@
         if (query && query.step) {
           var reqStep = Number(query.step);
           if (reqStep >= 1 && reqStep <= ws.maxStep) ws.step = reqStep;
+        } else if (ws.started) {
+          // 建好并启动过的世界 → 直接进独立群聊舞台（顶部仍留「编辑世界书 / 角色」入口）。
+          ws.mode = "stage";
         }
       } else {
         ws.mode = "hub";

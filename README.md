@@ -132,6 +132,16 @@
   - **轻点带回主聊天**：点击横幅调用 `POST /api/personas/<pid>/phone/reactions/<rid>/handoff`（幂等防重插），将吐槽写入主线 `messages` 并附带 `来自 <角色> 的手机 · <查看内容>` 胶囊，自动跳回 `#/chat/<pid>` 聚焦输入框，仅在接下来一轮对话中携带单句瞬态语境锚点，平时普通聊天零额外 token 负担。
 - **数据一致性**：主线消息编辑、重生成、截断、多选删除或删除角色时，同事务内通过 `phone_item_sources` 级联清理引用该消息的手机条目、标记 `needs_refresh=1`，并对任何在途预扣 100% 退款。
 - **版本**：BUILD `0.12.115-2026-12-27`；`?v=0.12.115`；SW `kliyu-v65-character-phone`（**仅 staging 测试环境，未合 main / 未上正式**）。
+## 0.12.128 1vN 手机端读不了（横向溢出）+ 世界建好后不是独立聊天环境（**仅 staging**）
+
+- 玩家截图反馈（手机 390 宽，staging）：
+  1. **整页被撑到 498px、浏览器缩成小字**：`world.css` 的手机端 media(≤734px) 只隐藏了 brand-sub/sep、缩小了 mode-switch，但 `.gnav-in` 是 nowrap flex（brand + 3 个模式链接 + 钱包 + 主题按钮一行）→ 实测 `documentElement.scrollWidth=498`（viewport 390）。修：≤734px 时 `.gnav` 高度自适应、`.gnav-in` 允许换行（第一行 brand + 钱包，第二行 `.mode-switch` 占满一行、可横向滑动），`.gnav-act` 靠右。实测 390 宽 `scrollWidth=390`（不再缩放）；截图 `_test/screens/012128-world-mobile-390.png`。
+  2. **建好/启动过的世界进去还是整个创建向导**：原来 `#/world/<id>` 一律走 creator view（hero + 4 步 stepper + 上传世界书 + 角色 + 背景 全在上面）。修：新增 `ws.mode="stage"` 的独立舞台视图 `stageViewHTML()`（只有世界名 + 「编辑世界书 / 角色」「背景与空景」「全部世界」入口 + 群聊舞台 `step4HTML()`），已 `started` 的世界直接进它；想改向导 → `#/world/<id>?step=1/3` 或点入口（goto-step 会切回 creator）；刚「确认生成/启动」后也直接切到 stage。世界列表的「进入舞台」现在直达聊天。
+  3. **深链刷新误报「多人世界模块还没加载完成」**：app.js 的 boot() 在 app.js 执行时立即 fetch /api/me → route() 可能早于后面顺序加载的 world.js/phone.js。修：renderWorlds/renderPhone 在 `window.KYWorld`/`window.KYPhone` 未就绪时每 50ms 重试（最多 ~6 秒），不再第一次就报错。
+- 版本：`BUILD 0.12.128-2026-12-28`；index 9 处 `?v=0.12.128`；SW `kliyu-v77-stage-mobile`。
+- 验证：Playwright 390×844 打开 staging `#/world/2`：修前 scrollWidth 498 → 修后 390；截图目视；deep-link 不再误报；已 started 的 world 直接显示群聊舞台（无 hero/stepper）；`?step=1` 仍能回向导；`goto-step` 回到 creator。`_test/test_012127_world_billing.py` 仍 PASS（计费没动）。
+- 部署：`deploy.sh staging`（仅测试环境）。正式仍 `0.12.125`，没动。
+
 ## 0.12.127 1vN 多人世界 · 合入 main 修复 + 计费按站内规则（**仅 staging，未上正式**）
 
 - **开发分支合入 main（0.12.122–0.12.125）**：dev 原来的 1vN 功能基于 0.12.121，缺 0.12.123 聊天发送幂等、0.12.124 超时/传输失败不重试/502 留账、0.12.125 三入口幂等与旧页面兜底、0.12.122 公告。本次把 main 合进 dev（合并提交 `a4e787b`），解决 README / app.py / app.js / index.html / sw.js 冲突，保留 1vN + 手机等 dev 功能与 main 的修复两者。
