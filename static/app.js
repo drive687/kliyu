@@ -4763,7 +4763,7 @@
           $("#rc-pay-hint").textContent = "请按上面的金额付款，并在支付宝的「备注」或「附言」里粘贴订单号。" +
             "付完点「我已付款」，站长核对后到账。";
         }
-        $("#rc-pay-id").textContent = "订单号 " + o.id;
+        $("#rc-pay-id").textContent = o.id;
         if (o.paid_at) {
           $("#rc-msg").textContent = "这张订单已标记付款，等站长核对后到账。";
           $("#rc-paid").disabled = true;
