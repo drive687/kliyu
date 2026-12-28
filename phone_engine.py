@@ -338,6 +338,23 @@ def _contact_events_for_prompt(conn: sqlite3.Connection, pid: int, base_event_id
         return []
 
 
+def _phone_voice_anchor(card: Dict[str, Any], limit: int = 2) -> str:
+    """0.12.152：给手机的生成/实时吐槽带上角色自己的两句原口吻，只学语感不照抄。"""
+    examples = card.get("examples") if isinstance(card.get("examples"), list) else []
+    lines: List[str] = []
+    for ex in examples[:limit]:
+        if isinstance(ex, dict):
+            txt = _clean(ex.get("assistant"), 130)
+        elif isinstance(ex, str):
+            txt = _clean(ex, 130)
+        else:
+            txt = ""
+        if txt:
+            lines.append("- " + txt.replace("\n", " "))
+    if not lines:
+        return ""
+    return "\n【角色自己的口吻样本（只学语感与节奏，不许照抄或复述）】\n" + "\n".join(lines)
+
 def infer_default_theme(card: Dict[str, Any], persona_id: int) -> Tuple[str, str]:
     """按角色性别/气质给一个高辨识度默认 Apple 主题与专属聊天背景。"""
     gender = _clean(card.get("gender"), 20)
@@ -1127,6 +1144,7 @@ def build_phone_generation_messages(
     )
     if source_text:
         card_summary += f"原始设定摘录：{_clean(source_text, 1200)}\n"
+    card_summary += _phone_voice_anchor(card)
 
     mem_block = ""
     if memory:
@@ -1527,8 +1545,9 @@ def build_live_reaction_messages(
             lines.append(f"{who}：{_clean(m['content'], 120)}")
         chat_ctx = "\n最近几句主聊天：\n" + "\n".join(lines)
 
+    voice_anchor = _phone_voice_anchor(card)
     sys_prompt = (
-        f"你现在扮演「{persona_name}」（关系：{relation}；性格：{personality}；口吻：{voice}）。\n"
+        f"你现在扮演「{persona_name}」（关系：{relation}；性格：{personality}；口吻：{voice}）。{voice_anchor}\n"
         "玩家此刻正在拿你的手机翻看，并且刚刚点开了下面这项内容。"
         "请你以第一人称发一条简短的手机顶部弹窗消息给玩家，做出符合你人设性格的即时反应（比如护短、嘴硬、害羞、坦然、调侃或叮嘱）。\n"
         "硬性要求：\n"
