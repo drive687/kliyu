@@ -30,6 +30,14 @@ VALID_RATIOS = ("9:16", "3:4", "16:9")
 VALID_BG_MODES = ("solid", "gen")
 VALID_SCHEDULES = ("natural", "mention", "pov")
 
+# 0.12.149：两张官方世界书的角色原本没写性别 → 列表 ♂/♀ 符号缺失。
+# 方铮/徐嘉衡/简畅/陆止：原卡《梧桐四号》写明「四位女室友」；梁清禾：原卡写明女性；
+# 周叙白/程雾：原卡无性别字段，按同系列《夜航三号车厢》的 BG 语境暂定女性（可再改）。
+SAMPLE_CHAR_GENDERS = {
+    "方铮": "female", "徐嘉衡": "female", "简畅": "female", "陆止": "female",
+    "梁清禾": "female", "周叙白": "female", "程雾": "female",
+}
+
 _world_locks_guard = threading.Lock()
 _world_locks: Dict[int, threading.Lock] = {}
 
@@ -652,6 +660,7 @@ def sync_world_chars_to_personas(
                 "name": cname,
                 "tagline": f"{_clean(c['role']) or '世界成员'} · 互通 {world_name}",
                 "type": "story",
+                "gender": SAMPLE_CHAR_GENDERS.get(cname, "") if is_sample else "",
                 "age": "25",
                 "relation": f"与你同在 {world_name}（{_clean(c['room']) or '共享空间'}），单聊与群聊共用记忆",
                 "personality": [_clean(c["trait"], 120) or "性格鲜明，说话自然克制"],
