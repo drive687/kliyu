@@ -965,19 +965,12 @@
       '<span class="sq-brand-copy"><strong>跨领域</strong><small>在这里，慢慢靠近。</small></span></a>';
   }
 
-  function sqMobileNavHTML() {
-    return '<nav class="sq-mobile-nav" aria-label="主要导航">' +
-      '<a class="is-active" href="#/">' + sqIcon("chat") + "聊天</a>" +
-      '<a href="#/new">' + sqIcon("compose") + "新建</a>" +
-      '<a href="#/me">' + sqIcon("person") + "我的</a>" +
-    "</nav>";
-  }
-
   function sidebarHTML(activeId) {
     var u = state.user || {};
     var userAvatar = avatarHTML("我", u.avatar, "sq-me");
     return '<aside class="sq-side" aria-label="角色与会话">' +
       '<div class="side-brand-row">' + sqBrandHTML() +
+        '<a class="sq-mobile-me" href="#/me" aria-label="我的" title="我的">' + sqIcon("person") + "<span>我的</span></a>" +
         '<a class="sq-new-mobile" href="#/new" aria-label="新建角色" title="新建角色">' + sqIcon("plus") + "</a>" +
       "</div>" +
       '<details class="sq-notices sq-notices-top"' + (anyAnnouncementUnread() ? ' data-unread="1"' : "") + '>' +
@@ -1009,7 +1002,6 @@
           '<a class="sq-gear" href="#/settings" aria-label="外观与设置" title="外观与设置">' + sqIcon("settings") + "</a>" +
         "</div>" +
       "</div>" +
-      sqMobileNavHTML() +
     "</aside>";
   }
 
