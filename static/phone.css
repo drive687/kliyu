@@ -911,3 +911,8 @@
 @media (prefers-reduced-motion:reduce){
   .ky-ios-home *,.ky-ios-lock *{animation:none!important;transition:none!important}
 }
+
+/* 0.12.152 · 让手机正好占满置顶公告以下的可视高度（公告不隐藏、不压掉底部解锁） */
+.ky-phone-page{height:calc(100svh - var(--top-notice-h,0px));min-height:0}
+.ky-phone-page .ky-iphone-outer{height:100%;min-height:0}
+@media (max-width:539px){.ky-phone-page .ky-iphone-outer{height:100%;min-height:0}}
