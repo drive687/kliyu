@@ -110,6 +110,8 @@
 - `static/square-v3.css` 加 `.chat-page .msg-a .msg-text .msg-quote`：左侧 `2px solid var(--line-strong)` 竖杠、左 padding 15px、`color: var(--ink-2)`、字族 / 行高继承正文，margin 10px 0；用主题变量所以日间 / Graphite 夜间都适配。
 - 版本：BUILD `0.12.143-2026-12-29`；index 10 处 `?v=0.12.143`；SW `kliyu-v87-story-blockquote`；frontend_version `0.12.143`（前端资产改了，老 PWA 弹更新）。
 - 验证：`_test/test_012143_story_blockquote.py` **16 PASS**（两份规则都有 blockquote 规则与「对白不加 >」「陪伴/P不套用」、build_system_prompt 通用/Claude 都带、app.js 有 parser 且仅 assistant 非陪伴型、CSS 有左边框、版本号）；`_test/browser/check-012143-blockquote.mjs` **8 PASS**（Chrome 实测：`> 描述` + `“对白”` + `> 描述` → 2 个 blockquote + 1 个 msg-say，`>` 前缀剥掉、对白留普通段；连续 `>` 行合一块；纯文本 / quote-only 都正常；computed border-left 2px、padding 15px）。`test_012142_rule_v14.py` 更新为新 sha / 0.12.143 后 PASS。
+- **已上线 staging**：02:07:47 重启 `kliyu-staging.service`（active），health []；`/api/health` = 0.12.143 / 0.12.143；staging 真 Chrome 用临时 story 角色插一条带 `> 描述 / “对白” / > 描述` 的 assistant 消息 → 页面渲染出 2 个 blockquote + 对白普通段、左边框 2px / padding 15px、无 page error；临时角色已删（staging personas 回 38）。
+- **已上线正式**：main `dca6a46` → `c5b7738`，`/opt/kliyu` pull 后 **2026-12-29 02:10:35** 重启 `kliyu.service`（active），`health_check --json → []`；公网 `/api/health` = `0.12.143-2026-12-29` / frontend `0.12.143`；首页 10 处 `?v=0.12.143`、SW `kliyu-v87-story-blockquote`；app.js 有 `fillStoryQuoteText`、CSS 有 `.msg-quote`、两份 v1.4 rules sha 为 0733dc35… / 5756d487…。部署前备份 `/opt/kliyu/data/kuayulingyu.db.pre-0.12.143-20261229-021017.db`。
 
 ## 0.12.142 扮演执行层 v1.4 上线（通用 + Claude）
 
