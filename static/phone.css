@@ -941,3 +941,7 @@
   .ky-phone-page .ky-ios-bottomrow{margin-bottom:4px}
   .ky-phone-page .ky-ios-dockarea{padding-top:3px;gap:5px}
 }
+
+/* 0.12.152 · 开箱页确认补写是主动作：别被全局 button reset 变成纯文字 */
+.ky-phone-page button.ky-ub-btn{width:100%;min-height:46px;padding:0 16px;border-radius:980px;background:var(--accent);color:#fff;font:600 15px/1 var(--ky-f-text);box-shadow:0 8px 24px rgba(0,0,0,.2)}
+.ky-phone-page button.ky-ub-btn:active{transform:scale(.98)}
