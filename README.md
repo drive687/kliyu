@@ -132,7 +132,7 @@
   - **轻点带回主聊天**：点击横幅调用 `POST /api/personas/<pid>/phone/reactions/<rid>/handoff`（幂等防重插），将吐槽写入主线 `messages` 并附带 `来自 <角色> 的手机 · <查看内容>` 胶囊，自动跳回 `#/chat/<pid>` 聚焦输入框，仅在接下来一轮对话中携带单句瞬态语境锚点，平时普通聊天零额外 token 负担。
 - **数据一致性**：主线消息编辑、重生成、截断、多选删除或删除角色时，同事务内通过 `phone_item_sources` 级联清理引用该消息的手机条目、标记 `needs_refresh=1`，并对任何在途预扣 100% 退款。
 - **版本**：BUILD `0.12.115-2026-12-27`；`?v=0.12.115`；SW `kliyu-v65-character-phone`（**仅 staging 测试环境，未合 main / 未上正式**）。
-## 0.12.132 修改角色卡：不用删角色重建了（**本地已改，未 push / 未部署**）
+## 0.12.132 修改角色卡：不用删角色重建了（**已部署 staging**）
 
 - 玩家反馈：角色有了新设定但没法改，只能删掉重建才麻烦。→ 增加「修改角色卡」。
 - **后端（`app.py` · `api_patch_persona`，原 `PATCH /api/personas/<id>` 只能改 `chat_model`）**：
@@ -151,7 +151,9 @@
 - 验证：`_test/test_012132_persona_edit.py` 16 PASS（HTTP 级：部分字段更新、未提交字段和 examples 保留、年龄 17 → 400 且未落库、空 body/坏 card → 400、chat_model 旧调用仍可、改名字同步世界角色名、别人角色 404）；
   `_test/browser/check-012132-persona-edit-ui.mjs` 10 PASS（本地临时服务器 390×844：chat → #open-card → 编辑角色卡链接 → `#/persona/1/edit` 预填 → 年龄 17 被拦 → 改名/标语/口吻/性格/年龄保存 → 回 chat 显示新名字 → API 确认 → 刷新仍生效 → 0 page error）；
   `_test/test_012127_world_billing.py` 回归仍 PASS。截图 `_test/screens/012132-persona-edit-390.png`。
-- **状态：只在本地 dev 提交，未 push、未部署 staging、正式没动**（用户说「别上线，给我看」）。
+- **状态：已 push `ea10868` 并部署 staging**（用户之后说「上线测试环境」）。`deploy.sh staging` → `/opt/kliyu-staging` `ea10868`，**2026-12-28 17:50:51** 重启 active，`health_check.py --json → []`；`/api/health` → build `0.12.132-2026-12-28` / frontend_version `0.12.132`；index 10 处 `?v=0.12.132`、SW `kliyu-v81-persona-edit`。
+- staging 实测（`_test/browser/check-012132-staging-edit.mjs`）：临时 POST 新建「编辑验收临时角色」(id 137) → `#/chat/137` 开角色卡 → 编辑角色卡 → 改 tagline/voice/personality/age → 保存回 chat → PATCH 200 → `/api/personas/137` 确认新值、旧 relation/background 保留 → 0 page error → 删除临时角色 200（staging 列里已无残留）。截图 `_test/screens/012132-staging-after-edit-390.png`。
+- 正式站没动，仍 `0.12.125`。
 
 ## 0.12.131 大客户价落地：常规老模型小降、破甲小涨、新模型 60%（**仅 staging**）
 
