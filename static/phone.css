@@ -920,3 +920,16 @@
 /* 0.12.152 · 手机页在有置顶公告时只有约 640px 高：把更新条按桌面密度收紧，保证首屏 Dock 不漏 */
 .ky-ios-update .ky-upd-strip{padding:5px 12px;margin-bottom:6px;font-size:11.5px}
 .ky-ios-update .ky-upd-btn{padding:4px 10px;font-size:11px}
+
+/* 0.12.152 · 覆盖 `.ky-phone-page button{padding:0;border:0;background:none}` 的优先级，保住液态玻璃按钮材质 */
+.ky-phone-page button.ky-ios-glasspill{background:var(--ios-pill-bg);border:1px solid var(--ios-pill-border);padding:0 13px}
+.ky-phone-page button.ky-ios-popitem{padding:8px 10px;border:0;background:transparent}
+.ky-phone-page button.ky-ios-notif{background:var(--ios-hero-bg);border:1px solid rgba(255,255,255,.26);padding:13px 15px}
+.ky-phone-page button.ky-ios-lockcircle{background:rgba(18,24,34,.32);border:1px solid rgba(255,255,255,.3);padding:0}
+.ky-phone-page button.ky-ios-unlockbtn{padding:9px 16px}
+.ky-phone-page button.ky-ios-memowidget{background:rgba(16,22,32,.58);border:1px solid rgba(255,255,255,.27);padding:13px 14px 11px}
+.ky-phone-page button.ky-ios-searchpill{background:var(--ios-pill-bg);border:1px solid rgba(255,255,255,.34);padding:0 14px}
+.ky-phone-page .ky-ios-update .ky-upd-btn{background:var(--accent);color:#fff;padding:6px 10px;border-radius:999px}
+.ky-theme-morning-blossom .ky-phone-page button.ky-ios-notif{background:rgba(255,255,255,.44);border-color:rgba(255,255,255,.82)}
+.ky-theme-morning-blossom .ky-phone-page button.ky-ios-memowidget{background:rgba(255,255,255,.48);border-color:rgba(255,255,255,.8)}
+.ky-theme-morning-blossom .ky-phone-page button.ky-ios-lockcircle{background:rgba(255,255,255,.44);border-color:rgba(255,255,255,.82)}
