@@ -77,8 +77,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.144：破甲组指令与 v1.4 对齐：blockquote 格式生效 + 不再被「短 / 一拍」压字数。
-BUILD = "0.12.144-2026-12-29"
+# 0.12.145：扮演执行层 v1.4.1；破甲原指令零改动，只剩文末「对齐补丁」。
+BUILD = "0.12.145-2026-12-29"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -1747,9 +1747,9 @@ MEMORY_UPDATE_PROMPT = """你是「跨领域」的长期记忆整理器。你要
 10. 若旧记忆里已经堆着反复出现的口癖复读，用平实转述清理掉，改用引号以外的说法记录发生过什么。"""
 
 
-ROLEPLAY_LAYER_PATH = HERE / "rules" / "扮演执行层-v1.4.md"
+ROLEPLAY_LAYER_PATH = HERE / "rules" / "扮演执行层-v1.4.1.md"
 
-CLAUDE_LAYER_PATH = HERE / "rules" / "扮演执行层-Claude-v1.4.md"
+CLAUDE_LAYER_PATH = HERE / "rules" / "扮演执行层-Claude-v1.4.1.md"
 _CLAUDE_LAYER_CACHE: Dict[str, Any] = {"key": None, "text": ""}
 
 
@@ -2123,7 +2123,7 @@ def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional
     if claude_mode:
         # Claude 系实测（2026-12-22 沈其微消融）：触发拒演/跳戏的不是行为规格本身，而是命令式
         # 元禁令与对抗性原文进 prompt。因此 Claude 走独立的协作示范版执行层（热加载
-        # rules/扮演执行层-Claude-v1.4.md），剧情型与陪伴型都能完整执行 v1.4 规则（陪伴型再叠加
+        # rules/扮演执行层-Claude-v1.4.1.md），剧情型与陪伴型都能完整执行 v1.4.1 规则（陪伴型再叠加
         # 《古法聊天》覆盖形态）；仅 <source> 原文仍不进请求。
         card_body = base_template.split("【原始设定", 1)[0].format(**values).rstrip()
         claude_layer = load_claude_roleplay_layer() or CLAUDE_STYLE_NOTES_V2
