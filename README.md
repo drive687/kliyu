@@ -102,6 +102,20 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.146 v1.4.1 后端三池路由 + 滑动尾注（**仅 staging，未上正式**）
+
+- 用户问「第三份后端三池路由和滑动尾注我们没办法弄？」→ 按 zip 的 `后端三池路由与滑动尾注-v1.4.1.md` 实现，没动正式。
+- `app.py` 新增池常量 + `chat_model_pool()` / `chat_model_pool_patch()` / `apply_chat_pool_layers()`：A（GPT / Qwen / GLM）、B（DeepSeek / Kimi / 两个中文模型 MiMo、MiniMax）、C（Claude / Gemini）。文档没单列的 **Grok 暂归 A 兜底**；其余未知默认 A。
+- **槽位 3 池补丁**（按 model_id 只挂 1 条，接在主 system 后面）：A「防抢戏/去客服腔/禁升华」、B「去网文戏精腔/套话」、C Pro/Claude「保留叙事温度、禁空镜收尾」、C Gemini Flash 轻量「禁硬拗职业比喻/物理常识/不抠显微镜」。
+- **采样起点**（仅主聊天调用）：A temperature .80 / top_p .90 / freq .15 / presence .25；B .90/.92/.15/.10；C .85/.92（不传 penalty）。`upstream_open`/`upstream_text` 新增可选 top_p / frequency_penalty / presence_penalty 参数。
+- **槽位 4 滑动尾注**：`apply_chat_pool_layers` 在**请求副本**里给最后一条 user 插尾注，不改也不存历史。Claude / Gemini 用 `<sys_note>…</sys_note>` 拼在最后一条 user 末尾；其余（GPT/DeepSeek/Qwen/GLM/Kimi/MiMo/MiniMax/Grok）作为独立 system message 插在最后一条 user 之前（写法 A）。尾注文本照文档原句。
+- **流式兜底**：`sys_note_safe_visible` / `strip_sys_note` 把 `<sys_note>…</sys_note>` 从 SSE delta 与最终正文剥掉（跨 chunk 拆开的标签也会压住）；保存前再 strip 一次，历史库/显示不出现。非尾注文本原样。
+- 没做文档中标记为「建议」的按模式拆包（剧情去 IM 形态律、陪伴去 H17、P7/P8 意图检测），也没有做多轮尾注滑动的自动位置选择；标准 4 层顺序按现有 build（执行层→角色/记忆→池补丁→history→尾注/最新 user）。
+- 后端 only：BUILD `0.12.146-2026-12-29`；frontend 仍 `0.12.143`；index/SW 没动。v1.4.1 与破甲对齐补丁不变。
+- 测试：`_test/test_012146_three_pool_tail.py` **54 PASS**（24+1 模型分池、采样值、A/B/C 补丁内容、A/B 用 system 插在最后 user 前、C 拼 tag 到 user 末、原 base 不变、尾注原文、标签剥离/跨 chunk 模拟、upstream_open 参数、主流程接线、BUILD）。
+- staging 实调（小提示「只回复 OK」）：gpt-6.2-sol A、deepseek-flash B、claude-sonnet-5-5 C、glm-5.3-flash A、kimi-k3.1-pro B、grok-4.7 A、mimo B、minimax B 都接受新采样参数并返回；gemini-3.8-flash C Flash 300 token 返回 OK；gemini-4-argon 900 token 返回 OK（先前 100/300 token 空回复不是报错）。qwen3.7-plus 上游返回 402 余额不足（不是参数错误，未验成）。
+- **staging**：`5507b35` 02:49:15 重启 active，health []；`/api/health` 0.12.146 / frontend 0.12.143。**正式仍 0.12.143（main ef425f5），没推 main。**
+
 ## 0.12.145 执行层 v1.4.1 + 破甲原指令恢复零改写（**仅 staging，未上正式**）
 
 - 用户 02:32 给 `跨领域-扮演执行层-v1.4.1.zip`：`扮演执行层-v1.4.1.md`（40379 B）+ `扮演执行层-Claude-v1.4.1.md`（16523 B）+ `后端三池路由与滑动尾注-v1.4.1.md`（4175 B）。
