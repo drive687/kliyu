@@ -933,3 +933,11 @@
 .ky-theme-morning-blossom .ky-phone-page button.ky-ios-notif{background:rgba(255,255,255,.44);border-color:rgba(255,255,255,.82)}
 .ky-theme-morning-blossom .ky-phone-page button.ky-ios-memowidget{background:rgba(255,255,255,.48);border-color:rgba(255,255,255,.8)}
 .ky-theme-morning-blossom .ky-phone-page button.ky-ios-lockcircle{background:rgba(255,255,255,.44);border-color:rgba(255,255,255,.82)}
+
+@media (max-width:380px){
+  .ky-phone-page .ky-ios-home{padding-top:4px;padding-bottom:calc(env(safe-area-inset-bottom,0px) + 2px)}
+  .ky-phone-page .ky-ios-hero{margin-bottom:8px}
+  .ky-phone-page .ky-ios-mid{margin-bottom:8px}
+  .ky-phone-page .ky-ios-bottomrow{margin-bottom:4px}
+  .ky-phone-page .ky-ios-dockarea{padding-top:3px;gap:5px}
+}
