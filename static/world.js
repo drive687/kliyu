@@ -13,14 +13,6 @@
     "3:4":  { label: "3:4 竖版",  cssClass: "ratio-3-4",  short: "平板/通用" },
     "16:9": { label: "16:9 横屏", cssClass: "ratio-16-9", short: "电脑宽屏" }
   };
-  var ROOM_INFO = {
-    "south-room": "3F 南间：方铮的住处，朝南采光最好，靠窗架着绘图桌。",
-    "attic-store": "3F 储物阁楼：堆着换季被褥和未拆封旧纸箱。",
-    "study": "2F 共享书房：策展画册与合租公约便签都在这里。",
-    "terrace": "2F 露台与录音角：挂着暖黄防风灯，适合晚风小聊。",
-    "wicker-chair": "1F 门厅与旧藤椅：断尾橘白猫「老四」的专属宝座。",
-    "supper-table": "1F 餐厅与宵夜桌：每晚十点半后自然聚人的长木桌。"
-  };
   var DEFAULT_REPLACEMENTS = [
     { name: "深夜预约制私厨吧台", prompt: "低照明预约制私厨吧台，深胡桃木台面与石材肌理，微距暖光克制高级，空景无人物。" },
     { name: "老洋房庭院宵夜长桌", prompt: "雨后老洋房庭院里的长木餐桌与温暖庭院灯，红砖绿植低饱和电影感，空景无人物。" },
@@ -40,15 +32,10 @@
     samples: {
       main_book: "",
       addon_book: "",
-      tpl_images: {
-        exterior: "/static/world-scene-exterior.jpg",
-        supper: "/static/world-scene-supper.jpg",
-        terrace: "/static/world-scene-terrace.jpg",
-        moving: "/static/world-scene-moving.jpg"
-      }
+      tpl_images: {},
+      name: "《夜航三号车厢》",
+      chars: []
     },
-    tplTab: "photo",
-    tplRoomKey: "supper-table",
     preloadTemplate: false,
 
     // Current editing / active world state
@@ -256,7 +243,7 @@
           '<nav class="mode-switch" aria-label="多人世界导航">' +
             '<a href="#/worlds" aria-pressed="' + (ws.mode === "hub" ? "true" : "false") + '">我的世界 (' + ws.worlds.length + ')</a>' +
             '<a href="#/worlds/new" aria-pressed="' + (ws.mode === "creator" && !ws.worldId ? "true" : "false") + '">+ 新建世界</a>' +
-            '<a href="#/worlds/template" aria-pressed="' + (ws.mode === "template" ? "true" : "false") + '">《梧桐四号》示例</a>' +
+            '<a href="#/worlds/template" aria-pressed="' + (ws.mode === "template" ? "true" : "false") + '">《夜航三号车厢》示例</a>' +
           '</nav>' +
           '<div class="gnav-act">' +
             '<a class="balance-pill" href="#/recharge" title="账户真实余额，点击前往充值">' +
@@ -330,7 +317,7 @@
           '<div class="wrap">' +
             '<div class="hub-head">' +
               '<h2 class="h-card">我的多人世界 <span class="caption num">· ' + ws.worlds.length + ' 座</span></h2>' +
-              '<a class="tlink" href="#/worlds/template">浏览《梧桐四号》官方示例 →</a>' +
+              '<a class="tlink" href="#/worlds/template">浏览《夜航三号车厢》官方示例 →</a>' +
             '</div>' +
             '<div class="world-grid">' + cards.join("") + '</div>' +
           '</div>' +
@@ -459,7 +446,7 @@
         '<div class="step-action-bar">' +
           '<span class="small t-soft" id="kyw-step1-status">' + esc(statusText) + '</span>' +
           '<div style="display:flex;flex-wrap:wrap;gap:10px;">' +
-            '<button type="button" class="btn btn-outline" data-act="load-main-sample">加入《梧桐四号》主书</button>' +
+            '<button type="button" class="btn btn-outline" data-act="load-main-sample">加入《夜航三号车厢》示例书</button>' +
             '<button type="button" class="btn btn-ink btn-lg" data-act="start-parse"' + (ws.parsing ? " disabled" : "") + '>' + (ws.parsing ? "正在拆解……" : "开始 AI 整理 →") + '</button>' +
           '</div>' +
         '</div>' +
@@ -983,9 +970,8 @@
                 '<p class="lede">支持挂载多本世界书合并拆解；世界里的角色与「剧情」单人角色实时共享在场记忆与好感度。</p>' +
               '</div>' +
               '<div class="hero-actions">' +
-                '<button type="button" class="btn btn-outline btn-sm" data-act="load-main-sample">加入《梧桐四号》主书</button>' +
-                '<button type="button" class="btn btn-outline btn-sm" data-act="load-addon-sample">+ 追加《雨季附卷》第二本书</button>' +
-              '</div>' +
+                '<button type="button" class="btn btn-outline btn-sm" data-act="load-main-sample">加入《夜航三号车厢》示例书</button>' +
+                  '</div>' +
             '</div>' +
 
             '<nav class="stepper" aria-label="创建步骤">' +
@@ -1148,78 +1134,28 @@
   }
 
   function templateViewHTML() {
-    var imgs = ws.samples.tpl_images;
-    var isPhoto = ws.tplTab === "photo";
-    var roomDesc = isPhoto
-      ? "<strong>三层红砖洋房</strong>：铁门微掩，暖黄门灯照着刚停雨的石砖地，门口摆着老四避雨的木屋。"
-      : esc(ROOM_INFO[ws.tplRoomKey] || ROOM_INFO["supper-table"]);
-
+    var text = String(ws.samples.main_book || "");
+    var chars = ws.samples.chars || [];
+    var cast = chars.map(function (c) {
+      return '<div class="tpl-sample-person"><strong>' + esc(c.name) + '</strong>' +
+        '<span>' + esc(c.role || "") + " · " + esc(c.room || "") + "</span>" +
+        "<p>" + esc(c.trait || "") + "</p></div>";
+    }).join("");
     return (
       '<div class="view-panel">' +
         '<section class="tpl-hero">' +
           '<div class="wrap tpl-hero-inner">' +
             '<a class="tlink back-link" href="#/worlds">← 我的多人世界</a>' +
-            '<p class="eyebrow">官方参考示例模板 · 《梧桐四号》v2.2</p>' +
-            '<h2 class="display">一栋老洋房，四段不串戏的日常。</h2>' +
-            '<p class="lede">这是 1vN 多人世界的完整示范成品。你可以浏览其外景、空间剖面与三组空景图，或一键将它作为模板新建一座世界。</p>' +
+            '<p class="eyebrow">官方参考示例 · 1vN 夜行列车群像</p>' +
+            '<h2 class="display">一夜列车，三张没有署名的便签。</h2>' +
+            '<p class="lede">《夜航三号车厢》只是一个可改的示例：全性向 · 慢热 · 混性别三人，各自赶路。看看示例世界书，或直接用它开一座新世界。</p>' +
             '<div style="margin-top:20px;display:flex;flex-wrap:wrap;gap:12px;justify-content:center;">' +
               '<button type="button" class="btn btn-ink btn-lg" data-act="use-template-new">作为模板新建一座世界 →</button>' +
             '</div>' +
-
             '<div class="signature-wrap">' +
-              '<div class="signature-head">' +
-                '<span><strong>《梧桐四号》</strong> · ' + (isPhoto ? "周六雨停傍晚外景" : "空间剖面（点击房间查看动线）") + '</span>' +
-                '<div class="seg" role="group">' +
-                  '<button type="button" data-act="tpl-tab" data-tab="photo" aria-pressed="' + (isPhoto ? "true" : "false") + '">建筑外景</button>' +
-                  '<button type="button" data-act="tpl-tab" data-tab="plan" aria-pressed="' + (!isPhoto ? "true" : "false") + '">空间剖面</button>' +
-                '</div>' +
-              '</div>' +
-
-              (isPhoto ? (
-                '<div class="hero-media-frame"><img class="hero-photo" src="' + esc(imgs.exterior) + '" alt="梧桐四号三层红砖洋房外景"></div>'
-              ) : (
-                '<div class="arch-stage">' +
-                  '<svg class="arch-svg" viewBox="0 0 840 340" fill="none" role="img" aria-label="梧桐四号三层空间剖面">' +
-                    '<path d="M90 66 L420 18 L750 66 Z" fill="var(--arch-brick)" opacity="0.92"/>' +
-                    '<path d="M74 66 H766" stroke="var(--arch-stroke)" stroke-width="2" stroke-linecap="round"/>' +
-                    '<rect x="108" y="66" width="624" height="252" fill="var(--arch-wall)" stroke="var(--arch-stroke)" stroke-width="2"/>' +
-                    '<rect class="arch-room-rect" data-room="south-room" x="122" y="66" width="388" height="84" fill="' + (ws.tplRoomKey === "south-room" ? "var(--arch-room-active)" : "var(--arch-room)") + '" stroke="var(--arch-floor)" stroke-width="1.5"/>' +
-                    '<rect class="arch-room-rect" data-room="attic-store" x="510" y="66" width="208" height="84" fill="' + (ws.tplRoomKey === "attic-store" ? "var(--arch-room-active)" : "var(--arch-room)") + '" stroke="var(--arch-floor)" stroke-width="1.5"/>' +
-                    '<text x="142" y="90" fill="var(--arch-muted)" font-size="12">3F · 南间（方铮卧室 / 绘图桌）</text>' +
-                    '<text x="530" y="90" fill="var(--arch-muted)" font-size="12">3F · 储物阁楼</text>' +
-                    '<rect class="arch-room-rect" data-room="study" x="122" y="150" width="290" height="84" fill="' + (ws.tplRoomKey === "study" ? "var(--arch-room-active)" : "var(--arch-room)") + '" stroke="var(--arch-floor)" stroke-width="1.5"/>' +
-                    '<rect class="arch-room-rect" data-room="terrace" x="412" y="150" width="306" height="84" fill="' + (ws.tplRoomKey === "terrace" ? "var(--arch-room-active)" : "var(--arch-room)") + '" stroke="var(--arch-floor)" stroke-width="1.5"/>' +
-                    '<text x="142" y="174" fill="var(--arch-muted)" font-size="12">2F · 共享书房与走廊</text>' +
-                    '<text x="432" y="174" fill="var(--arch-muted)" font-size="12">2F · 露台与录音角</text>' +
-                    '<rect class="arch-room-rect" data-room="wicker-chair" x="122" y="234" width="230" height="84" fill="' + (ws.tplRoomKey === "wicker-chair" ? "var(--arch-room-active)" : "var(--arch-room)") + '" stroke="var(--arch-floor)" stroke-width="1.5"/>' +
-                    '<rect class="arch-room-rect" data-room="supper-table" x="352" y="234" width="366" height="84" fill="' + (ws.tplRoomKey === "supper-table" ? "var(--arch-room-active)" : "var(--arch-room)") + '" stroke="var(--arch-floor)" stroke-width="1.5"/>' +
-                    '<text x="142" y="258" fill="var(--arch-muted)" font-size="12">1F · 门厅与旧藤椅</text>' +
-                    '<text x="372" y="258" fill="var(--arch-muted)" font-size="12">1F · 餐厅与宵夜桌</text>' +
-                    '<line x1="56" y1="318" x2="784" y2="318" stroke="var(--arch-stroke)" stroke-width="2" stroke-linecap="round"/>' +
-                    '<text x="200" y="122" fill="var(--ink)" font-size="12" font-weight="600">· 方铮</text>' +
-                    '<text x="200" y="206" fill="var(--ink)" font-size="12" font-weight="600">· 简畅</text>' +
-                    '<text x="490" y="206" fill="var(--ink)" font-size="12" font-weight="600">· 陆止</text>' +
-                    '<text x="456" y="290" fill="var(--ink)" font-size="12" font-weight="600">· 徐嘉衡</text>' +
-                    '<text x="150" y="290" fill="var(--accent)" font-size="12" font-weight="600">· 老四（猫）</text>' +
-                  '</svg>' +
-                '</div>'
-              )) +
-
-              '<div class="signature-foot"><span>' + roomDesc + '</span><span class="caption">纯文字名牌 · 零角色肖像</span></div>' +
-            '</div>' +
-          '</div>' +
-        '</section>' +
-
-        '<section class="sec sec-alt">' +
-          '<div class="wrap">' +
-            '<header class="sec-head">' +
-              '<p class="eyebrow">内置空景场景包</p>' +
-              '<h2 class="h-sec">三组无人物聊天背景图示例</h2>' +
-            '</header>' +
-            '<div class="tpl-scenes-grid">' +
-              '<article class="tpl-scene-card"><img src="' + esc(imgs.supper) + '" alt="雨夜宵夜桌"><div class="tpl-scene-card-body"><strong>主开场 · 雨夜宵夜桌</strong><span>22:40 · 一楼餐厅与旧藤椅 · 暖黄吊灯与细雨窗格</span></div></article>' +
-              '<article class="tpl-scene-card"><img src="' + esc(imgs.terrace) + '" alt="清晨三楼露台"><div class="tpl-scene-card-body"><strong>备选一 · 清晨三楼露台</strong><span>07:50 · 敞开的木格玻璃门 · 红砖矮墙与晨光</span></div></article>' +
-              '<article class="tpl-scene-card"><img src="' + esc(imgs.moving) + '" alt="周末搬箱整理日"><div class="tpl-scene-card-body"><strong>备选二 · 周末搬箱整理日</strong><span>14:20 · 门厅旧藤椅 · 阳光斜照下的待拆纸箱</span></div></article>' +
+              '<div class="signature-head"><span><strong>《夜航三号车厢》</strong> · 示例世界书</span></div>' +
+              '<div class="tpl-sample-cast">' + cast + "</div>" +
+              '<pre class="tpl-sample-book">' + esc(text) + "</pre>" +
             '</div>' +
           '</div>' +
         '</section>' +
@@ -1343,37 +1279,33 @@
     });
   }
 
-  function addSampleBook(kind) {
-    var isMain = kind === "main";
-    var id = isMain ? "sample_main" : "sample_addon";
+  function addSampleBook() {
+    var id = "nt_book1";
     if (ws.books.some(function (b) { return b.id === id; })) {
       ws.step = 1;
       paint();
-      toast(isMain ? "《梧桐四号》主世界书已在列表中" : "《雨季附卷》第二本世界书已在列表中");
+      toast("《夜航三号车厢》示例书已在列表中");
       return;
     }
-    var text = isMain ? ws.samples.main_book : ws.samples.addon_book;
-    var fname = isMain ? "wutong4_v2.2_worldbook_with_chars.md" : "wutong4_addon_rainy_guest.md";
+    var text = ws.samples.main_book || "";
     ws.books.push({
       id: id,
-      name: fname,
+      name: "night_train_car3_worldbook.md",
       chars: text.length,
       text: text,
       is_sample: true,
       charged: true
     });
-    if (!ws.worldName.trim()) {
-      ws.worldName = isMain ? "《梧桐四号》v2.2" : "《梧桐四号》合订世界";
-    }
+    if (!ws.worldName.trim()) ws.worldName = "《夜航三号车厢》";
     ws.step = 1;
     paint();
-    toast(isMain ? "已加入《梧桐四号》主世界书" : "已追加第二本世界书《雨季附卷》（含邻院角色梁清禾）");
+    toast("已加入《夜航三号车厢》示例世界书");
   }
 
   function runParse() {
     var books = collectAllBooks();
     if (!books.length && !ws.uploadedChars.length) {
-      toast("请先上传/粘贴世界书，或点击加入《梧桐四号》示例世界书");
+      toast("请先上传/粘贴世界书，或点击加入《夜航三号车厢》示例世界书");
       return;
     }
     if (!ws.parseIdemKey) {
@@ -1701,13 +1633,6 @@
         return;
       }
 
-      var roomRect = raw.closest(".arch-room-rect");
-      if (roomRect) {
-        ws.tplRoomKey = roomRect.getAttribute("data-room") || "supper-table";
-        paint();
-        return;
-      }
-
       var actEl = raw.closest("[data-act]");
       if (!actEl) return;
       var act = actEl.getAttribute("data-act");
@@ -1718,18 +1643,12 @@
         paint();
         return;
       }
-      if (act === "tpl-tab") {
-        ws.tplTab = actEl.getAttribute("data-tab") || "photo";
-        paint();
-        return;
-      }
       if (act === "use-template-new") {
         ws.preloadTemplate = true;
         location.hash = "#/worlds/new";
         return;
       }
-      if (act === "load-main-sample") { addSampleBook("main"); return; }
-      if (act === "load-addon-sample") { addSampleBook("addon"); return; }
+      if (act === "load-main-sample") { addSampleBook(); return; }
       if (act === "clear-paste") {
         ws.pasteText = "";
         paint();
@@ -2094,10 +2013,10 @@
         resetDraft();
         if (ws.preloadTemplate) {
           ws.preloadTemplate = false;
-          ws.worldName = "《梧桐四号》新副本";
+          ws.worldName = "《夜航三号车厢》新副本";
           ws.books.push({
-            id: "sample_main",
-            name: "wutong4_v2.2_worldbook_with_chars.md",
+            id: "nt_book1",
+            name: "night_train_car3_worldbook.md",
             chars: (ws.samples.main_book || "").length,
             text: ws.samples.main_book || "",
             is_sample: true,

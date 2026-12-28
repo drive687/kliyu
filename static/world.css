@@ -949,3 +949,40 @@
   .kyw-root .kys-feed { padding: 12px 12px 16px; }
   .kyw-root .kys-head { padding: 6px 10px; }
 }
+
+/* 0.12.151 · 官方参考示例改成《夜航三号车厢》：文字示例世界书 + 三位同车人 */
+.kyw-root .tpl-sample-cast {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--line-2);
+  text-align: left;
+}
+.kyw-root .tpl-sample-person {
+  padding: 12px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--bg-alt);
+}
+.kyw-root .tpl-sample-person strong { display: block; color: var(--ink); font-size: 16px; }
+.kyw-root .tpl-sample-person span { display: block; margin-top: 4px; color: var(--ink-3); font-size: 12px; }
+.kyw-root .tpl-sample-person p { margin: 8px 0 0; color: var(--ink-2); font-size: 13px; line-height: 1.7; }
+.kyw-root .tpl-sample-book {
+  margin: 0;
+  padding: 18px;
+  max-height: 62vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--bg-alt);
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.8;
+  text-align: left;
+}
+@media (max-width: 734px) {
+  .kyw-root .tpl-sample-cast { grid-template-columns: 1fr; padding: 14px; }
+  .kyw-root .tpl-sample-book { padding: 14px; font-size: 13px; }
+}

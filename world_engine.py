@@ -30,13 +30,8 @@ VALID_RATIOS = ("9:16", "3:4", "16:9")
 VALID_BG_MODES = ("solid", "gen")
 VALID_SCHEDULES = ("natural", "mention", "pov")
 
-# 0.12.149：两张官方世界书的角色原本没写性别 → 列表 ♂/♀ 符号缺失。
-# 方铮/徐嘉衡/简畅/陆止：原卡《梧桐四号》写明「四位女室友」；梁清禾：原卡写明女性；
-# 周叙白/程雾：原卡无性别字段，按同系列《夜航三号车厢》的 BG 语境暂定女性（可再改）。
-SAMPLE_CHAR_GENDERS = {
-    "方铮": "female", "徐嘉衡": "female", "简畅": "female", "陆止": "female",
-    "梁清禾": "female", "周叙白": "female", "程雾": "female",
-}
+# 0.12.151：随《夜航三号车厢》重写，示例世界只剩这一座。混性别：梁清禾女、周叙白男、程雾女。
+SAMPLE_CHAR_GENDERS = {"梁清禾": "female", "周叙白": "male", "程雾": "female"}
 
 _world_locks_guard = threading.Lock()
 _world_locks: Dict[int, threading.Lock] = {}
@@ -142,97 +137,47 @@ CREATE TABLE IF NOT EXISTS multi_world_idempotency (
 """
 
 
-SAMPLE_WORLDBOOK_TEXT = "\n".join([
-    "# 世界背景：梧桐四号（v2.2）",
-    "一栋三层红砖洋房，老木地板踩上去会轻响。门前有微湿石砖路与木质猫屋，住着断尾橘白猫「老四」。",
-    "",
-    "## 空间地图",
-    "1F：门厅旧藤椅、半开放厨房与六人宵夜桌。",
-    "2F：共享书房（策展画册）与露台录音角。",
-    "3F：朝南绘图间（南间）与储物阁楼。",
-    "",
-    "## 合租公约",
-    "1. 23:00 后走廊轻声，二楼露台留缝给老四避雨。",
-    "2. 宵夜桌用完即收，冰箱第二层按姓名日期摆放。",
-    "3. 各自房门敲两下再进，公共账单每月 1 号核对。",
-    "",
-    "## 内嵌角色设定",
-    "- 方铮｜建筑结构师｜3F 南间：克制务实，说话简短利落，习惯先把灯和窗户检查一遍。",
-    "- 徐嘉衡｜咖啡烘焙师｜1F 吧台：温和细心，记得每个人晚睡习惯，管着冰箱账本。",
-    "- 简畅｜策展文案｜2F 书房：直爽锐利，宵夜桌最爱斗嘴，却最护着屋里人。",
-    "- 陆止｜声音设计师｜2F 露台：慢热观察型，常戴半边耳机，留意雨声和猫的动静。",
-    "",
-    "## 可选聊天场景",
-    "1. 雨夜宵夜桌（22:40 一楼餐厅）",
-    "2. 清晨三楼露台（07:50 露台与南间门口）",
-    "3. 周末搬箱整理日（14:20 门厅与旧藤椅旁）",
-])
+SECOND_SAMPLE_TEXT = '# 世界背景：夜航三号车厢\n\n> 1vN 夜行列车群像 · 全性向 · 慢热 · 全员已成年\n\n北岸港方向的夜航三号，23:40 从临港站发车，次日 06:20 靠港。软卧三号车厢只挂一节，尽头是还亮着旧黄铜台灯的夜班餐车。今夜风浪限速，到港要晚四十分钟。跨海段没有信号；窗外偶尔掠过航标灯，其余时间黑得看不见岸。\n\n你在 7 号下铺的票夹里摸到一把旧钥匙，匙牌上刻着「失物」。压在票根下面的便签只有一行字：零点以后，来餐车。\n\n## 三号车厢\n3A 包厢住梁清禾，3B 包厢住程雾，7 号下铺是你。餐车吧台在车厢尽头，周叙白当夜班。车厢连接处漏进一点海风，过了午夜只剩脚灯。\n\n## 三位同车人\n- 梁清禾｜高级珠宝设计师｜3A 包厢｜女。三十岁，青禾金工的主理人，去北岸送展。说话不快，答话前先看对方的手；丢了东西也宁可自己再找一遍。\n- 周叙白｜夜班餐车调酒师｜餐车吧台｜男。二十九岁，常年在夜车上做夜班。话少，手稳；递杯子时总把杯柄转向你，记得常客不要糖，也不拿客人的沉默开玩笑。\n- 程雾｜纪实摄影记者｜3B 包厢｜女。二十七岁，带一台只用黑白卷的旧相机，来拍跨海段最后一趟旧线。问话直，拒绝也直；不拍同车熟人，不让别人碰取景器。\n\n## 失物箱\n餐车吧台尽头有一只失物箱。箱里只有三样东西：一枚缺主石的旧戒托、一只停摆的旧怀表、一卷没有冲洗的黑白胶卷。三件都系着写有「三号车厢」的旧行李签。\n三个人都看见了那张便签，却没人先承认东西是谁的。零点以后，餐车换夜班；失物箱只开这一晚。\n\n## 同车相处\n他们不是一起来的：梁清禾与周叙白在别的夜车上见过两面；程雾认得这趟车的每一处窗，却叫不出两人的全名。别替谁把话说完，也别急着把三样失物凑成一段现成的故事。\n\n## 可选聊天场景\n1. 午夜跨海餐车吧台（零点十五 · 灯还亮着，失物箱在吧台尽头）\n2. 三号软卧走廊与连接处（凌晨 · 脚灯，海风，车门玻璃上的雾）\n3. 清晨靠港观景车窗（到港前 · 灰蓝海面，列车进站前）'
 
-ADDON_WORLDBOOK_TEXT = "\n".join([
-    "# 梧桐四号 · 雨季附卷与邻里往来",
-    "梅雨季老洋房一楼潮气重，除湿机归方铮定时清理，黑胶架湿度计由陆止盯着。",
-    "",
-    "## 邻里与访客规则",
-    "隔壁「青禾金工」主理人梁清禾偶而在周末傍晚送修好的铜门把手过来，一般在一楼餐厅落座喝茶。",
-    "",
-    "## 内嵌角色设定",
-    "- 梁清禾｜高级珠宝设计师｜邻院访客：克制温柔，语速偏慢，替人圆场但不替人做主。",
-    "",
-    "## 可选聊天场景",
-    "1. 梅雨夜一楼壁炉茶席（21:30 除湿机微响与温茶）",
-])
+SAMPLE_TPL_IMAGES = {}
 
-SECOND_SAMPLE_TEXT = "\n".join([
-    "# 世界背景：夜航三号车厢",
-    "开往北岸港口的跨海夜行列车，三号软卧与尽头餐车灯色微暗，窗外是潮声与偶尔掠过的航标灯。",
-    "",
-    "## 车厢公约",
-    "1. 午夜十二点后走廊放轻脚步，餐车吧台留一盏暖黄台灯。",
-    "2. 车厢信号断续，重要的事当面说清。",
-    "",
-    "## 内嵌角色设定",
-    "- 梁清禾｜高级珠宝设计师｜3A 包厢：带着待送展的金工匣子北上，克制从容，总备着温水。",
-    "- 周叙白｜夜班餐车调酒师｜餐车吧台：话少手稳，能听出谁心里藏着事，只递热饮不追问。",
-    "- 程雾｜纪实摄影记者｜3B 包厢：敏锐坦率，相机不拍同车熟人，喜欢在车厢连接处吹风。",
-    "",
-    "## 可选聊天场景",
-    "1. 午夜跨海餐车吧台（00:15 暖黄台灯与窗外海雾）",
-    "2. 清晨靠港观景车窗（06:20 灰蓝海面与热咖啡）",
-])
-
-SAMPLE_TPL_IMAGES = {
-    "exterior": "/static/world-scene-exterior.jpg",
-    "supper": "/static/world-scene-supper.jpg",
-    "terrace": "/static/world-scene-terrace.jpg",
-    "moving": "/static/world-scene-moving.jpg",
-}
-
-SAMPLE_PARSED = {
-    "entries": [
-        {"id": "wb1", "kind": "空间", "title": "三层红砖洋房动线", "body": "1F 门厅旧藤椅与宵夜桌为主要群聊共享区；2F 书房与露台适合小范围对话；3F 南间与阁楼承载私人空间与主线线索。"},
-        {"id": "wb2", "kind": "公约", "title": "合租公约四则", "body": "晚 23:00 后走廊轻声；宵夜桌用完即收；雨天留半扇窗缝照顾老四；房门敲两下再开，每月 1 号核对账单。"},
-        {"id": "wb3", "kind": "关系", "title": "常驻伙伴与关系网", "body": "四位同屋均处初搬同屋阶段，互不越界。断尾橘白猫「老四」不占发言位，仅通过环境旁白自然穿插。"},
-        {"id": "wb4", "kind": "防串戏", "title": "记忆隔离规则", "body": "仅发生在共享空间且对方在场的对话才会同步进入各自记忆分区；私聊与好感变动彼此不可见。"},
-    ],
-    "chars": [
-        {"id": "c_fz", "name": "方铮", "role": "建筑结构师", "room": "3F 南间", "trait": "克制务实，说话简短利落，习惯先把灯和窗户检查一遍。", "origin": "embedded", "enabled": True, "aff": 35, "replies": ["行，放桌上就行，我把边角那沓图纸挪开点。", "窗缝我刚留了两指宽，老四半夜想透气自己能过去。"]},
-        {"id": "c_xj", "name": "徐嘉衡", "role": "咖啡烘焙师", "room": "1F 吧台", "trait": "温和细心，记得每个人晚睡的习惯，管着冰箱账本。", "origin": "embedded", "enabled": True, "aff": 32, "replies": ["刚温了一壶大麦茶，不顶眠，顺手给你倒半杯。", "记在小黑板上了，回头月结的时候大家一起看。"]},
-        {"id": "c_jc", "name": "简畅", "role": "策展文案", "room": "2F 书房", "trait": "直爽锐利，最容易在宵夜桌起头斗嘴，却最护着屋里人。", "origin": "embedded", "enabled": True, "aff": 34, "replies": ["算你有眼光，这家的热宵夜晚二十分钟都抢不到。", "下周六那个小展我正好有票，想去的话早点吱声。"]},
-        {"id": "c_lz", "name": "陆止", "role": "声音设计师", "room": "2F 露台", "trait": "慢热观察型，总戴着半边耳机，常留意雨声和猫的动静。", "origin": "embedded", "enabled": True, "aff": 31, "replies": ["嗯，刚录完一段檐口滴水的声底，挺安静的。", "你慢慢说，我耳机挂脖子上呢，没放音乐。"]},
-    ],
-    "scenes": [
-        {"id": "s_supper", "title": "雨夜宵夜桌", "meta": "22:40 · 一楼餐厅与旧藤椅", "prompt": "细雨打湿红砖窗格，暖黄吊灯下的长木宵夜桌与角落旧藤椅，空景无人物。", "tplKey": "supper", "selected": True, "generated": False},
-        {"id": "s_terrace", "title": "清晨三楼露台", "meta": "07:50 · 露台与南间门口", "prompt": "敞开的木格玻璃门、红砖矮墙、帆布躺椅与清晨阳光下的红陶地砖，空景无人物。", "tplKey": "terrace", "selected": True, "generated": False},
-        {"id": "s_moving", "title": "周末搬箱整理日", "meta": "14:20 · 门厅与旧藤椅旁", "prompt": "斜照午后阳光下的旧藤椅、未拆封纸箱与老木走廊，空景无人物。", "tplKey": "moving", "selected": False, "generated": False},
-    ],
-    "aesthetic": {
-        "era": "当代上海梧桐区 · 历史红砖洋房",
-        "classTone": "隐形老钱与独立创作人混居 · 克制松弛",
-        "material": "低饱和电影自然光 · 实木红砖亚麻真实材质",
-        "customNote": "",
-    },
-}
-
+SAMPLE_PARSED = {'entries': [{'id': 'nt_e1', 'kind': '总则', 'title': '夜航三号 · 这一夜', 'body': '1vN 夜行列车群像（全性向 · 慢热）。23:40 从临港站发车，次日 06:20 靠港；风浪限速，到港晚四十分钟。跨海段无信号。你住 7 号下铺，票夹里有失物箱钥匙。零点后餐车换夜班，失物箱只开这一晚。'},
+             {'id': 'nt_e2', 'kind': '空间', 'title': '三号车厢动线', 'body': '3A 包厢住梁清禾，3B 包厢住程雾，7 号下铺是你。餐车吧台在车厢尽头，周叙白当夜班。车厢连接处漏进一点海风，过了午夜只剩脚灯。'},
+             {'id': 'nt_e3', 'kind': '人物', 'title': '三位同车人', 'body': '梁清禾，女，30 岁，高级珠宝设计师，3A 包厢；说话慢，答话前先看对方的手。周叙白，男，29 岁，夜班餐车调酒师，餐车吧台；话少手稳，递杯子总把杯柄朝你。程雾，女，27 岁，纪实摄影记者，3B 包厢；问话直，拒绝也直，相机不离手。'},
+             {'id': 'nt_e4', 'kind': '主线', 'title': '失物箱里的三样东西', 'body': '吧台尽头的失物箱里只有三样东西：缺主石的旧戒托、停摆的旧怀表、没冲洗的黑白胶卷。三件都系着「三号车厢」的旧行李签。三个人都看过便签，却没人先承认东西是谁的。失物只开这一晚。'},
+             {'id': 'nt_e5', 'kind': '群像', 'title': '同车人的说话规矩', 'body': '三个人各忙各的、各有所求，不是一串等你点名的选项。每轮至多两位接话，其余人可以把话留到下一轮。别替谁把话说完，也别一次把秘密全倒出来；失物的事，一份一份认。'},
+             {'id': 'nt_e6', 'kind': '防串戏', 'title': '记忆隔离与单聊', 'body': '只在同一场景且在场的人共享刚发生过的对话；剧情单聊内容与好感变动仅该角色本人知晓，同车其他人不可见。'}],
+ 'chars': [{'id': 'nt_lqh',
+            'name': '梁清禾',
+            'role': '高级珠宝设计师',
+            'room': '3A 包厢',
+            'trait': '说话慢，答话前先看对方的手；手边常有一块擦银布。丢了东西也宁可自己再找。',
+            'origin': 'embedded',
+            'enabled': True,
+            'aff': 32,
+            'replies': ['车窗晃，杯子往里放一放。', '先坐。今晚谁都别想睡个整觉。']},
+           {'id': 'nt_zxb',
+            'name': '周叙白',
+            'role': '夜班餐车调酒师',
+            'room': '餐车吧台',
+            'trait': '话少手稳，记得常客的口味；递杯子总把杯柄朝你，不拿沉默开玩笑。',
+            'origin': 'embedded',
+            'enabled': True,
+            'aff': 30,
+            'replies': ['陈皮水刚煮好，海风凉，喝一口。', '吧台不熄灯。睡不着就过来。']},
+           {'id': 'nt_cw',
+            'name': '程雾',
+            'role': '纪实摄影记者',
+            'room': '3B 包厢',
+            'trait': '说话直，拒绝也直；相机不离手，不拍同车熟人，不让别人碰取景器。',
+            'origin': 'embedded',
+            'enabled': True,
+            'aff': 28,
+            'replies': ['别动。那不是烟，是海雾。', '镜头盖扣着。放心，不拍你。']}],
+ 'scenes': [{'id': 'nt_bar', 'title': '午夜跨海餐车吧台', 'meta': '零点十五 · 餐车吧台与海雾车窗', 'prompt': '跨海夜行列车胡桃木餐车吧台，低照度暖黄台灯与窗外深蓝海雾，空景无人物。', 'tplKey': None, 'selected': True, 'generated': False},
+            {'id': 'nt_corridor', 'title': '三号软卧走廊与连接处', 'meta': '凌晨 · 脚灯与海风', 'prompt': '夜行列车的软卧走廊，暖黄脚灯落在深色地毯上，尽头车门玻璃外一点海雾与航标灯，空景无人物。', 'tplKey': None, 'selected': True, 'generated': False},
+            {'id': 'nt_dawn', 'title': '清晨靠港观景车窗', 'meta': '到港前 · 灰蓝海面与空木桌', 'prompt': '晨光微熹的列车宽幅车窗，灰蓝海面与干净木桌白瓷杯，空景无人物。', 'tplKey': None, 'selected': False, 'generated': False}],
+ 'aesthetic': {'era': '当代近海夜行铁道 · 老式软卧与夜班餐车', 'classTone': '独立匠人、夜行旅人与靠手艺吃饭的人 · 克制自持', 'material': '低照度暖黄台灯 · 旧胡桃木与黄铜的真实肌理', 'customNote': ''}}
 
 WORLDBOOK_PARSE_PROMPT = """你是「跨领域」1vN 多人世界结构化拆解与阶层审美校验器。
 玩家上传了一本或多本世界书文本。请将其拆解为严格合法的 JSON 对象（不要输出解释、Markdown 围栏或多余文字）：
@@ -251,9 +196,9 @@ WORLDBOOK_PARSE_PROMPT = """你是「跨领域」1vN 多人世界结构化拆解
     }
   ],
   "aesthetic": {
-    "era": "时代与地域语境（如：当代上海梧桐区 · 旧红砖洋房）",
-    "classTone": "核心角色阶层与气质基准（如：隐形老钱与独立设计师混居 · 克制松弛）",
-    "material": "空间材质与光影基调（如：低饱和电影自然光 · 实木红砖亚麻真实肌理）"
+    "era": "时代与地域语境（如：当代临港夜行铁道 · 老式软卧与餐车）",
+    "classTone": "核心角色阶层与气质基准（如：独立匠人与夜行旅人 · 克制自持）",
+    "material": "空间材质与光影基调（如：低照度暖黄台灯 · 旧胡桃木与黄铜真实肌理）"
   },
   "scenes": [
     {
@@ -342,7 +287,7 @@ def fallback_parse_books(books: List[Dict[str, Any]], include_embedded: bool) ->
         raw = _clean(book.get("text"))
         if not raw:
             continue
-        is_sample = bool(book.get("is_sample")) or ("梧桐四号（v2.2）" in raw and "断尾橘白猫" in raw)
+        is_sample = bool(book.get("is_sample")) or ("夜航三号车厢" in raw and "失物箱" in raw)
         if is_sample:
             src = json.loads(json.dumps(SAMPLE_PARSED))
             for en in src["entries"]:
@@ -708,7 +653,7 @@ def seed_sample_worlds_if_needed(
     default_model: str,
     normalize_card_fn: Callable[[Any, str], Dict[str, Any]],
 ) -> None:
-    """首次进入时为账号预置 2 座可玩的 1vN 多人世界（展示多世界并存、单世界多世界书、以及与剧情栏双向互通）。"""
+    """首次进入时为账号预置 1 座可玩的 1vN 示例世界：《夜航三号车厢》。"""
     flag_key = f"multi_world_seeded_{owner_id}"
     already = conn.execute("SELECT value FROM settings WHERE key = ?", (flag_key,)).fetchone()
     if already:
@@ -722,112 +667,42 @@ def seed_sample_worlds_if_needed(
         return
 
     ts = _now()
-    # 世界 1：《梧桐四号》v2.2（挂载 2 本世界书 + 2 张预置空景图）
-    w1_books = [
-        {"id": "sample_main", "name": "wutong4_v2.2_worldbook_with_chars.md", "chars": len(SAMPLE_WORLDBOOK_TEXT), "text": SAMPLE_WORLDBOOK_TEXT, "is_sample": True, "charged": True},
-        {"id": "sample_rain", "name": "wutong4_rainy_notes.md", "chars": 96, "text": "# 雨季附记\n梅雨季一楼除湿机每晚十点清空水箱，门厅伞桶常备两把长柄黑伞。", "is_sample": True, "charged": True},
-    ]
-    w1_entries = list(SAMPLE_PARSED["entries"]) + [
-        {"id": "wb_rain", "kind": "附卷 · 书2", "title": "雨季除湿与门厅备忘", "body": "梅雨季一楼除湿机每晚十点清空水箱，门厅伞桶常备两把公用长柄黑伞。"}
-    ]
-    w1_scenes = json.loads(json.dumps(SAMPLE_PARSED["scenes"]))
-    w1_scenes[0]["generated"] = True
-    w1_scenes[0]["generatedRatio"] = "9:16"
-    w1_scenes[0]["imageUrl"] = SAMPLE_TPL_IMAGES["supper"]
-    w1_scenes[1]["generated"] = True
-    w1_scenes[1]["generatedRatio"] = "9:16"
-    w1_scenes[1]["imageUrl"] = SAMPLE_TPL_IMAGES["terrace"]
-
-    cur1 = conn.execute(
-        "INSERT INTO multi_worlds(owner_id, name, books_json, entries_json, scenes_json, aesthetic_json, "
-        "bg_mode, aspect_ratio, active_scene_id, pov_char_id, schedule_mode, chat_model, step, max_step, started, is_sample, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, 'gen', '9:16', 's_supper', 'c_fz', 'natural', ?, 4, 4, 1, 1, ?, ?)",
-        (
-            owner_id,
-            "《梧桐四号》v2.2",
-            json.dumps(w1_books, ensure_ascii=False),
-            json.dumps(w1_entries, ensure_ascii=False),
-            json.dumps(w1_scenes, ensure_ascii=False),
-            json.dumps(SAMPLE_PARSED["aesthetic"], ensure_ascii=False),
-            default_model,
-            ts - 120,
-            ts - 60,
-        ),
-    )
-    w1_id = int(cur1.lastrowid)
-    w1_present = [c["id"] for c in SAMPLE_PARSED["chars"]]
-    for idx, ch in enumerate(SAMPLE_PARSED["chars"]):
-        conn.execute(
-            "INSERT INTO multi_world_chars(world_id, owner_id, char_key, name, role, room, trait, origin, enabled, aff, sync_mode, replies_json, sort_order) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 'embedded', 1, ?, 'synced', ?, ?)",
-            (w1_id, owner_id, ch["id"], ch["name"], ch["role"], ch["room"], ch["trait"], ch["aff"], json.dumps(ch["replies"], ensure_ascii=False), idx),
-        )
-    seed_msgs_1 = [
-        ("char", "c_fz", "方铮", "建筑结构师", "院子雨棚刚修好？干毛巾在门厅架子上，三楼窗缝我留好了。"),
-        ("char", "c_jc", "简畅", "策展文案", "算你赶得巧，宵夜桌刚热上生煎，晚十分钟连汤汁都没了。"),
-    ]
-    for mtype, ckey, sname, srole, text in seed_msgs_1:
-        conn.execute(
-            "INSERT INTO multi_world_messages(world_id, owner_id, msg_type, char_key, speaker_name, speaker_role, scene_id, scene_title, content, present_keys_json, model, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, 's_supper', '雨夜宵夜桌', ?, ?, 'greeting', ?)",
-            (w1_id, owner_id, mtype, ckey, sname, srole, text, json.dumps(w1_present), ts - 60),
-        )
-    sync_world_chars_to_personas(conn, owner_id, w1_id, default_model, normalize_card_fn)
-
-    # 世界 2：《夜航三号车厢》（展示同一账号可并存多座独立世界，且纯色/纸纹免费模式开箱可聊）
-    w2_books = [
+    books = [
         {"id": "nt_book1", "name": "night_train_car3_worldbook.md", "chars": len(SECOND_SAMPLE_TEXT), "text": SECOND_SAMPLE_TEXT, "is_sample": True, "charged": True}
     ]
-    w2_entries = [
-        {"id": "nt_e1", "kind": "空间", "title": "跨海夜行列车动线", "body": "三号软卧连接尽头餐车吧台；跨海段手机信号断续，窗外能看见北岸航标灯。"},
-        {"id": "nt_e2", "kind": "公约", "title": "车厢夜间默契", "body": "午夜十二点后走廊轻声，餐车留一盏暖黄台灯，相机不拍同车熟人。"},
-        {"id": "nt_e3", "kind": "防串戏", "title": "记忆隔离与单聊互通规则", "body": "包厢单聊与不在场对话严格隔离，仅餐车同场对话计入在场成员共享记忆。"},
-    ]
-    w2_scenes = [
-        {"id": "nt_bar", "title": "午夜跨海餐车吧台", "meta": "00:15 · 餐车吧台与海雾车窗", "prompt": "跨海夜行列车胡桃木餐车吧台，低照度暖黄台灯与窗外深蓝海雾，空景无人物。", "tplKey": None, "selected": True, "generated": False},
-        {"id": "nt_dawn", "title": "清晨靠港观景车窗", "meta": "06:20 · 灰蓝海面与空木桌", "prompt": "晨光微熹的列车宽幅车窗，灰蓝海面与干净木桌白瓷杯，空景无人物。", "tplKey": None, "selected": False, "generated": False},
-    ]
-    w2_aes = {
-        "era": "当代近海夜行铁道 · 复古软卧餐车",
-        "classTone": "独立匠人与纪实创作者 · 内敛沉静",
-        "material": "低照度暖黄台灯与胡桃木黄铜真实肌理",
-        "customNote": "",
-    }
-    cur2 = conn.execute(
+    entries = list(SAMPLE_PARSED["entries"])
+    scenes = json.loads(json.dumps(SAMPLE_PARSED["scenes"]))
+    cur = conn.execute(
         "INSERT INTO multi_worlds(owner_id, name, books_json, entries_json, scenes_json, aesthetic_json, "
         "bg_mode, aspect_ratio, active_scene_id, pov_char_id, schedule_mode, chat_model, step, max_step, started, is_sample, created_at, updated_at) "
         "VALUES (?, ?, ?, ?, ?, ?, 'solid', '9:16', 'nt_bar', 'nt_lqh', 'natural', ?, 4, 4, 1, 1, ?, ?)",
         (
             owner_id,
             "《夜航三号车厢》",
-            json.dumps(w2_books, ensure_ascii=False),
-            json.dumps(w2_entries, ensure_ascii=False),
-            json.dumps(w2_scenes, ensure_ascii=False),
-            json.dumps(w2_aes, ensure_ascii=False),
+            json.dumps(books, ensure_ascii=False),
+            json.dumps(entries, ensure_ascii=False),
+            json.dumps(scenes, ensure_ascii=False),
+            json.dumps(SAMPLE_PARSED["aesthetic"], ensure_ascii=False),
             default_model,
             ts - 90,
             ts - 30,
         ),
     )
-    w2_id = int(cur2.lastrowid)
-    w2_chars = [
-        ("nt_lqh", "梁清禾", "高级珠宝设计师", "3A 包厢", "带着待送展的金工匣子北上，克制从容，总备着温水。", 36, ["车过跨海大桥时有点晃，杯子往里放一放。", "离靠港还有四个钟头，慢慢聊。"]),
-        ("nt_zxb", "周叙白", "夜班餐车调酒师", "餐车吧台", "话少手稳，能听出谁心里藏着事，只递热饮不追问。", 32, ["热陈皮水刚煮好，夜里海上风凉，喝一口。", "吧台今晚不打烊，睡不着就过来坐。"]),
-        ("nt_cw", "程雾", "纪实摄影记者", "3B 包厢", "敏锐坦率，相机不拍同车熟人，喜欢在车厢连接处吹风。", 31, ["刚在车尾拍到海雾散开的一道灯塔光，挺难得。", "镜头盖扣着呢，放心，这桌聊天不入镜。"]),
-    ]
-    w2_present = [x[0] for x in w2_chars]
-    for idx, (ckey, cname, crole, croom, ctrait, caff, creps) in enumerate(w2_chars):
+    world_id = int(cur.lastrowid)
+    chars = SAMPLE_PARSED["chars"]
+    for idx, ch in enumerate(chars):
         conn.execute(
             "INSERT INTO multi_world_chars(world_id, owner_id, char_key, name, role, room, trait, origin, enabled, aff, sync_mode, replies_json, sort_order) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, 'embedded', 1, ?, 'synced', ?, ?)",
-            (w2_id, owner_id, ckey, cname, crole, croom, ctrait, caff, json.dumps(creps, ensure_ascii=False), idx),
+            (world_id, owner_id, ch["id"], ch["name"], ch["role"], ch["room"], ch["trait"], ch["aff"], json.dumps(ch["replies"], ensure_ascii=False), idx),
         )
+    present = [ch["id"] for ch in chars]
     conn.execute(
         "INSERT INTO multi_world_messages(world_id, owner_id, msg_type, char_key, speaker_name, speaker_role, scene_id, scene_title, content, present_keys_json, model, created_at) "
-        "VALUES (?, ?, 'char', 'nt_lqh', '梁清禾', '高级珠宝设计师', 'nt_bar', '午夜跨海餐车吧台', '跨海段信号断了正好清静，过来坐吧，水刚温好。', ?, 'greeting', ?)",
-        (w2_id, owner_id, json.dumps(w2_present), ts - 30),
+        "VALUES (?, ?, 'char', 'nt_lqh', '梁清禾', '高级珠宝设计师', 'nt_bar', '午夜跨海餐车吧台', '灯还亮着。先坐吧，零点前还有半小时。', ?, 'greeting', ?)",
+        (world_id, owner_id, json.dumps(present), ts - 30),
     )
-    sync_world_chars_to_personas(conn, owner_id, w2_id, default_model, normalize_card_fn)
+    sync_world_chars_to_personas(conn, owner_id, world_id, default_model, normalize_card_fn)
 
 
 def persona_linked_worlds_map(conn: sqlite3.Connection, owner_id: int) -> Dict[int, List[Dict[str, Any]]]:

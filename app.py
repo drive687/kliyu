@@ -77,8 +77,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.150：手机端舒适度：去掉底栏占位、顶部我的入口、加宽列表/安全区。
-BUILD = "0.12.150-2026-12-29"
+# 0.12.151：夜航三号车厢重写（混性别/失物箱主线）；删梧桐示例；恢复底部三栏导航。
+BUILD = "0.12.151-2026-12-29"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -7853,9 +7853,14 @@ class Handler(BaseHTTPRequestHandler):
             "scene_image_cost_cents": world_engine.SCENE_IMAGE_COST_CENTS,
             "story_personas": story_personas,
             "samples": {
-                "main_book": world_engine.SAMPLE_WORLDBOOK_TEXT,
-                "addon_book": world_engine.ADDON_WORLDBOOK_TEXT,
-                "tpl_images": world_engine.SAMPLE_TPL_IMAGES,
+                "main_book": world_engine.SECOND_SAMPLE_TEXT,
+                "addon_book": "",
+                "tpl_images": {},
+                "name": "《夜航三号车厢》",
+                "chars": [
+                    {"name": c["name"], "role": c["role"], "room": c["room"], "trait": c["trait"]}
+                    for c in world_engine.SAMPLE_PARSED["chars"]
+                ],
             },
         })
 
@@ -7960,11 +7965,7 @@ class Handler(BaseHTTPRequestHandler):
             if not tx:
                 continue
             is_sample = bool(b.get("is_sample")) or (
-                tx.strip() in (
-                    world_engine.SAMPLE_WORLDBOOK_TEXT.strip(),
-                    world_engine.ADDON_WORLDBOOK_TEXT.strip(),
-                    world_engine.SECOND_SAMPLE_TEXT.strip(),
-                )
+                tx.strip() == world_engine.SECOND_SAMPLE_TEXT.strip()
             )
             books.append({
                 "id": clean_text(b.get("id"), 40) or f"b_{idx}",

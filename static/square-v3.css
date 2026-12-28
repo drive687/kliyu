@@ -672,31 +672,6 @@ body.sq-shell-mode {
   color: var(--accent-2);
 }
 
-.sq-mobile-me {
-  display: none;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  gap: 5px;
-  height: 44px;
-  padding: 0 8px;
-  border-radius: var(--sq-radius);
-  color: var(--ink-2);
-  font-size: 11px;
-  line-height: 1;
-  text-decoration: none;
-}
-
-.sq-mobile-me:hover {
-  background: #e8ece8;
-  color: var(--accent-2);
-}
-
-.sq-mobile-me .sq-icon {
-  width: 18px;
-  height: 18px;
-}
-
 .sq-search {
   display: flex;
   align-items: center;
@@ -2815,28 +2790,20 @@ body.has-top-notice .sq-app {
   }
 }
 
-/* ---------- 0.12.150 手机端舒适度：移除底栏占位，列表更宽、触控更稳 ---------- */
+/* ---------- 0.12.151 手机端：底部导航回来；售后按钮继续隐藏；列表更宽/触控更稳 ---------- */
 
 @media (max-width: 760px) {
-  /* 截图框出的两块：侧栏售后/意见按钮 + 底部三栏导航。手机上隐藏；桌面侧栏保留。
-     #/me 的售后卡片、顶部的新建 + 我的入口仍可达。 */
-  .sq-support,
-  .sq-mobile-nav {
+  .sq-support {
     display: none !important;
   }
 
   .sq-side {
     padding-right: 16px;
-    padding-bottom: env(safe-area-inset-bottom);
     padding-left: 16px;
   }
 
   .side-brand-row {
     height: 88px;
-  }
-
-  .sq-mobile-me {
-    display: inline-flex;
   }
 
   .sq-list-head {
@@ -2857,10 +2824,14 @@ body.has-top-notice .sq-app {
   }
 
   .conversation-list {
-    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+    padding-bottom: 12px;
   }
 
-  /* 其它页面的顶栏也留同样的 16px 呼吸边，而不是 20px。 */
+  .sq-mobile-nav {
+    margin-right: -16px;
+    margin-left: -16px;
+  }
+
   .topbar {
     gap: 8px;
     padding: 14px 16px;
