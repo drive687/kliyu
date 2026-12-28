@@ -189,6 +189,21 @@
 
   function api(path, options) {
     var opts = Object.assign({}, options || {});
+    // 0.12.131：世界模块调用 api(path, {body: 对象})（0.12.126 起这样写，见 world.js 的
+    // persistWorld / worlds/parse / worlds/<id>/chat / generate-scenes）。
+    // fetch 不认普通对象，会把它 String() 成 "[object Object]" → 服务端 read_json 直接
+    // 400「请求格式不对。」（玩家在「进入 1vN 聊天舞台 →」时撞到）。这里统一把
+    // 非字符串 body（FormData / Blob / URLSearchParams / ArrayBuffer 除外）序列化成 JSON。
+    var rawBody = opts.body;
+    if (rawBody && typeof rawBody !== "string") {
+      var isFormLike = (typeof FormData !== "undefined" && rawBody instanceof FormData) ||
+        (typeof Blob !== "undefined" && rawBody instanceof Blob) ||
+        (typeof URLSearchParams !== "undefined" && rawBody instanceof URLSearchParams) ||
+        (typeof ArrayBuffer !== "undefined" && (rawBody instanceof ArrayBuffer || ArrayBuffer.isView(rawBody)));
+      if (!isFormLike) {
+        try { opts.body = JSON.stringify(rawBody); } catch (e) {}
+      }
+    }
     if (opts.body && !opts.headers) {
       opts.headers = { "Content-Type": "application/json" };
     }

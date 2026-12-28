@@ -147,6 +147,15 @@
 - 验证 `_test/test_012131_partner_price.py` 全 PASS；staging `/api/pricing` 25 个、20 个 price_change（16 down / 4 up）、`/api/models` 25；正式仍 0.12.125 未动。
 - 试错留档：d363a8b（×2.2）→ 199ff28（新3×2.2）→ d7b4449（×2.4/×2.5）→ 400147c（新3回到×2.5）→ 本轮（×2.34 + 破甲旧价+2%）。
 
+## 0.12.131 修「请求格式不对。」：world.js 用对象 body 调 host().api()，fetch 把它变成 [object Object]（**本地已改，未部署/未 push**）
+
+- 玩家截图：step3 扣费规则页点「进入 1vN 聊天舞台 →」弹 toast「请求格式不对。」。
+- 根因：`static/app.js` 的 `api(path, options)` 把 `options.body` 原样交给 fetch；它只接受字符串 / FormData 等，**普通对象会被 `String()` 成 `"[object Object]"`** → 服务端 `read_json()` JSON.parse 失败 → 400 `{"error":"请求格式不对。"}`。0.12.126 antigravity 的 `world.js` 所有写请求都是 `host().api(path, {method:"POST"/"PATCH", body:{...}})`（persistWorld、worlds/parse、generate-scenes、chat、reset-chat、extract-docx、PATCH 保存世界），因此全部写接口都会 400；GET 正常，所以页面能打开，只有一点按钮才报错（截图就是 confirm-step3 的 persistWorld PATCH）。staging 实测：同一个 PATCH 用对象 body → 400；用 JSON.stringify → 200。
+- 修复（`static/app.js` 的 api()）：`options.body` 不是字符串时（FormData / Blob / URLSearchParams / ArrayBuffer 除外）**统一 JSON.stringify 并补 Content-Type: application/json**；原有传字符串的调用不受影响。phone.js 本来就是 JSON.stringify，无需改。
+- 验证（本地临时服务器 + Playwright，`_test/browser/check-012131-api-body.mjs`）：step3 世界加载 → 点「进入 1vN 聊天舞台 →」→ PATCH `/api/worlds/1` 200 → 进 `kyw-stage-mode` 舞台、无「请求格式不对」toast；`KYWorldHost.api(... body:{})` PATCH 也 200；0 page error。修前同一页面实测 400。
+- 版本：BUILD `0.12.131-2026-12-28`；index 10 处 `?v=0.12.131`；SW `kliyu-v80-world-api-body`。
+- **状态：只在本地 dev 提交，没 push、没部署 staging、没动正式**（用户说「别上线，给我看」）。staging 仍 `0.12.130`；正式仍 `0.12.125`。
+
 ## 0.12.130 跨领域夜间主题（Graphite）+ 置顶公告每次出现 + 露骨色情生图前置拦截（**仅 staging**）
 
 - **用户 4 条要求**：① 找 suzhe-graphite（Antigravity 客户端暗色主题补丁）和 ai-dev-setup-guide 文档 → 两者都在 `/Users/Admin/.dsh/skills/{suzhe-graphite,ai-dev-setup}`（已装、已读 `references/design.md` + `performance.md`，没有去 git 另找）；② 照 Graphite 给跨领域做深色主题、不动日间；③ 置顶公告每次刷新/打开出现一次、可点 X 关，同时写进公告栏和「我的」；④ 明显露骨色情生图禁止、直接提示「本站不允许生成」。
