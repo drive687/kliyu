@@ -108,6 +108,7 @@
 - `static/app.js` 两处充值默认文案都改成：`充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。由于为人工手动批阅，下单后一定要点已确认付款，以免订单失效。`
 - BUILD `0.12.141-2026-12-28`；index 10 处 `?v=0.12.141`；SW `kliyu-v86-recharge-typo`；frontend_version `0.12.141`（老 PWA 会弹更新）。
 - 测试：`test_012139_copy_and_version.py` 加断言「由于未人工手动批阅」已消失、新句两处都在并随 0.12.141 更新版本断言，PASS；`test_012139_verify_code.py` 47 PASS。
+- **已上线正式**：staging 先发 0.12.141；main `1676698` → `f2ea6bd`，`/opt/kliyu` pull 后 **2026-12-28 23:55:25** 重启 `kliyu.service`（active），`health_check --json → []`；公网 `/api/health` = `0.12.141-2026-12-28` / frontend `0.12.141`；首页 10 处 `?v=0.12.141`、SW `kliyu-v86-recharge-typo`；app.js 里 `由于未人工手动批阅` 0 处、`由于为人工手动批阅` 2 处。部署前备份 `/opt/kliyu/data/kuayulingyu.db.pre-0.12.141-20261228-235511.db`。
 
 ## 0.12.140 验证码邮件排版：6 位码和「10 分钟」拆开（**已上线正式**）
 
