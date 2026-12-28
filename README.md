@@ -102,6 +102,20 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.150 手机端舒适度：去掉底部占位（**仅 staging**）
+
+- 用户手机截图框出侧栏底部「售后 QQ 群 / 意见收集箱」+「聊天 / 新建 / 我的」三栏导航：「删掉，很挡位置。页面都弄的窄窄的」；手机用户多，每个页面按手机舒适度改进。
+- 手机端（≤760px）：
+  - `.sq-support` 隐藏；`sqMobileNavHTML()` 与它的调用删掉 → 页面不再出现底部导航（DOM 里也没有）。桌面侧栏的售后按钮保留。
+  - **顶部新增紧凑「我的」入口**（`a.sq-mobile-me` 图标+「我的」→ `#/me`，仅手机显示，44px 高）；「＋新建」保留。`#/me` 里仍有售后/意见按钮，意见收集箱仍可从公告里的链接进。
+  - 侧栏左右内边距 19→16px；顶部 `.topbar`（其他页面）左右 20→16、上下 18→14，gap 调小；`side-brand-row` 高 100→88。
+  - 分组头触控高度 ≥44px（原约 31px）；组名 11→12px、数量 10→11px；list head 上下留白 15/10→12/8；会话列表底部 16px + env(safe-area-inset-bottom)；侧栏本身也加 safe-area 底部。
+  - `.topbar` 是其它页面（我的/设置/意见/新建等）的头部，所以也一起受益；`top-right` gap 12→10。
+- 验证（手机 Chrome staging 390px）：`.sq-support` computed display=none、`.sq-mobile-nav` 不在 DOM、顶部「我的」可见并跳 `#/me`、侧栏左右 computed padding=16px、分组头高度 44px、无横向溢出；我的页仍能点到售后/意见。390/360 宽逐页 `#/` `/new` `/settings` `/feedback` `/worlds` `/install` 全部 scrollWidth==clientWidth，无横向溢出。
+- 版本：BUILD `0.12.150-2026-12-29`；frontend 0.12.150；index 10 处 `?v=0.12.150`；SW `kliyu-v90-mobile-comfort`。
+- 测试：`_test/test_012150_mobile_comfort.py` **14 PASS**、012143-149 版本断言更新后仍 PASS；截图 `_test/screens/012150-after-story-list-390.png`（删后）/`012150-after-me-390.png`。
+- staging：`0a93650`，03:56:18 重启 active；`/api/health` 0.12.150 / frontend 0.12.150 / model gemini-3.8-flash。**正式仍 0.12.147，未动。**
+
 ## 0.12.149 补齐 7 个示例多世界角色的性别（**仅 staging**）
 
 - 用户 03:48：7 个多人世界同步角色没性别符号，Gemini 没给性别；「你去给我弄」。**「已加」定义不用改 → 没动。**
