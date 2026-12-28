@@ -112,6 +112,8 @@
 - **性别**：删掉列表头的 `#roster-gender` 下拉（全部/男/女）和 state.rosterGender 过滤；在 `conversationHTML` 名字后加 `genderMarkHTML(p.gender)`（♂/♀），**只在列表页**（侧栏会话），chat header 不加。符号样式：14–15px 细圆框、10px 字符、var(--ink-3)、细边 var(--line-strong)（`square-v3.css` 的 `.conversation-name .gender-mark`）。名字文本另包 `.conversation-name-text` 保 ellipsis，符号/互通标签不挤名字。没有 gender 的角色不显示符号（原多世界同步角色缺 gender 数据，例：样例多世界 7 人无符号）。
 - 版本：BUILD `0.12.148-2026-12-29`；frontend 0.12.148；index 10 处 `?v=0.12.148`；SW `kliyu-v89-roster-groups-gender`。
 - 验证：`_test/test_012148_roster_groups_samples.py` PASS（新示例字段、18 世界书/5 示例不被截、删 3 留 3 retired、proactive、9 文案、分组标签/接线/性别过滤移除/列表性别符号/CSS/版本）；Chrome staging：陪伴 2 组、剧情 3 组、已加 3 组、折叠/展开、无 gender 下拉、列表有 ♂/♀（4/7 次）、chat header 0 个符号、无 page error。
+- staging 已部署：`9dc33b0` + README `d1294d3`，03:44:59 重启 active，health []；`/api/health` 0.12.148 / 0.12.148 / model gemini-3.8-flash。迁移备份 `/opt/kliyu-staging/data/kuayulingyu.db.pre-0.12.148-20261229-034510.db`（备份里删前 6 张旧示例 / 共 6 条消息；迁移后总 personas 34、is_sample 31、程晏如 2、旧 3 名字 0）。`test_012148` 34 PASS、UI Chrome 10 项 PASS（story 4/3/7、companion 4、added 3，会话 header 无 gender mark）。
+- **正式仍 0.12.147 / main c175d06，未动。**
 
 ## 0.12.147 下掉 qwen3.7+不鸣 key；默认 Gemini 3.8 Flash；活动公告（**上线正式**）
 
