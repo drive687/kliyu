@@ -1607,6 +1607,7 @@
         '<a class="chat-menu-item" role="menuitem" href="#/memory/' + persona.id + '">导入旧对话</a>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="image">生成插画 · 按张收费</button>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="card">查看角色卡</button>' +
+        '<a class="chat-menu-item" role="menuitem" href="#/persona/' + persona.id + '/edit">修改角色卡</a>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-chat-menu="select">多选消息</button>' +
         '<button type="button" class="chat-menu-item" role="menuitem" data-theme-toggle>切换夜间 / 日间主题</button>' +
         '<a class="chat-menu-item" role="menuitem" href="#/settings">头像与显示设置</a>' +
@@ -2974,7 +2975,9 @@
     if (persona.source_text) {
       html += '<details class="source-details"><summary>原始设定</summary><pre>' + esc(persona.source_text) + "</pre></details>";
     }
-    html += '<div class="sheet-foot"><button type="button" class="danger-link" id="delete-persona">删除这个角色</button></div>';
+    html += '<div class="sheet-foot" style="display:flex;flex-wrap:wrap;align-items:center;gap:18px;">' +
+      '<a class="text-link" id="edit-persona-link" style="margin-top:0;font-size:13px;" href="#/persona/' + persona.id + '/edit">编辑角色卡</a>' +
+      '<button type="button" class="danger-link" id="delete-persona">删除这个角色</button></div>';
     html += "</div>";
     return html;
   }
@@ -5668,6 +5671,136 @@
     });
   }
 
+  function renderPersonaEdit(pid) {
+    var seq = ++state.renderSeq;
+    state.chat = null;
+    app.innerHTML = '<div class="loading">……</div>';
+    api("/api/personas/" + pid).then(function (data) {
+      if (seq !== state.renderSeq) return;
+      var p = data.persona;
+      var c = p.card || {};
+      var type = c.type === "story" ? "story" : "companion";
+      var gender = c.gender === "female" ? "female" : (c.gender === "male" ? "male" : "");
+      var personality = Array.isArray(c.personality) ? c.personality.join("\n") : String(c.personality || "");
+      var hasAgencyFields = ["goal_now", "secret", "stake", "stress_tell", "attitude", "body"].some(function (k) { return !!c[k]; });
+      var typeOption = function (value, title, desc) {
+        return '<label class="type-option">' +
+          '<input type="radio" name="edit-type" value="' + value + '"' + (type === value ? " checked" : "") + ">" +
+          "<span><b>" + title + "</b><small>" + desc + "</small></span>" +
+        "</label>";
+      };
+      var genderOption = function (value, icon, label) {
+        return '<label class="gender-option" title="' + label + '">' +
+          '<input type="radio" name="edit-gender" value="' + value + '" aria-label="' + label + '"' +
+          (gender === value ? " checked" : "") + ">" +
+          "<span>" + icon + "</span></label>";
+      };
+      app.innerHTML = '<div class="page new-page">' + topbarHTML() +
+        '<main class="new-main">' +
+          '<div class="review-head">' +
+            '<p class="eyebrow">修改角色卡</p>' +
+            '<h1 class="step-title">把 ' + esc(c.name || p.name) + ' 的设定改到对。</h1>' +
+            '<p class="lede">保存后，之后的聊天会按新设定来；聊天记录、长期记忆和好感度都不会被清空。</p>' +
+          '</div>' +
+          '<form id="persona-edit-form" class="review-form" novalidate>' +
+            '<div class="field-row">' +
+              fieldHTML({ id: "e-name", label: "名字", value: c.name || p.name || "", required: true, placeholder: "TA 叫什么？" }) +
+              fieldHTML({ id: "e-age", label: "年龄", value: c.age || "", required: true, inputmode: "numeric", placeholder: "例如 25", hint: "必须为 18 岁以上。这是硬门槛。" }) +
+            "</div>" +
+            fieldHTML({ id: "e-tagline", label: "一句话", value: c.tagline || "", placeholder: "用一句话介绍 TA" }) +
+            '<div class="field">' +
+              '<p class="field-label" id="edit-type-label">类型</p>' +
+              '<p class="hint type-choice-note">是纯粹的陪伴还是极致的演绎。世上无后悔药，请慎重选择你与TA的路。</p>' +
+              '<div class="type-options" role="radiogroup" aria-labelledby="edit-type-label">' +
+                typeOption("companion", "陪伴型", typeDesc("companion")) +
+                typeOption("story", "剧情型", typeDesc("story")) +
+              "</div>" +
+            "</div>" +
+            '<div class="field">' +
+              '<p class="field-label" id="edit-gender-label">性别</p>' +
+              '<div class="gender-options" role="radiogroup" aria-labelledby="edit-gender-label">' +
+                genderOption("male", "♂", "男性") +
+                genderOption("female", "♀", "女性") +
+              "</div>" +
+            "</div>" +
+            fieldHTML({ id: "e-relation", label: "与你的关系", value: c.relation || "", placeholder: "例如：住在同一条街的旧识" }) +
+            fieldHTML({ id: "e-personality", label: "性格", value: personality, area: true, rows: 3, placeholder: "一行一条", hint: "一行一条，最多 8 条。" }) +
+            fieldHTML({ id: "e-voice", label: "口吻", value: c.voice || "", area: true, rows: 2, placeholder: "语气、句子长短、称呼、不会说的话" }) +
+            fieldHTML({ id: "e-background", label: "背景", value: c.background || "", area: true, rows: 4 }) +
+            fieldHTML({ id: "e-scenario", label: "现在所在", value: c.scenario || "", area: true, rows: 2, placeholder: "这个场景里，你们现在在哪里？" }) +
+            fieldHTML({ id: "e-greeting", label: "开场白", value: c.greeting || "", area: true, rows: 2, hint: "这里只改角色卡；已经发出去的第一句话不会被改写。" }) +
+            fieldHTML({ id: "e-boundaries", label: "边界", value: c.boundaries || "", area: true, rows: 2, placeholder: "不希望 TA 主动提的事" }) +
+            '<details class="source-details"' + (hasAgencyFields ? " open" : "") + ">" +
+              "<summary>角色动力（可选 · 让 TA 更像一个活着的人）</summary>" +
+              fieldHTML({ id: "e-goal-now", label: "此刻想办的事", value: c.goal_now || "", area: true, rows: 2, placeholder: "TA 现在正忙着什么？" }) +
+              fieldHTML({ id: "e-secret", label: "不想被知道的事", value: c.secret || "", area: true, rows: 2, placeholder: "没说出口的话 / 秘密" }) +
+              fieldHTML({ id: "e-stake", label: "在意、会失去的东西", value: c.stake || "" }) +
+              fieldHTML({ id: "e-stress-tell", label: "有压力时的小动作", value: c.stress_tell || "", placeholder: "例如：拧紧袖口、把杯子转两圈" }) +
+              fieldHTML({ id: "e-attitude", label: "对玩家的初始态度", value: c.attitude || "", placeholder: "戒备 / 试探 / 熟络 / 亲近……" }) +
+              fieldHTML({ id: "e-body", label: "外观与身体限制", value: c.body || "", area: true, rows: 2, placeholder: "外貌、惯常衣着、身体的限制" }) +
+            "</details>" +
+            '<p class="hint">「说话的样子（示例对话）」沿用创建时的内容，不在这里修改；保存不会动它。</p>' +
+            '<div class="form-actions">' +
+              '<a class="btn btn-ghost" href="#/chat/' + pid + '">取消</a>' +
+              '<button type="submit" class="btn btn-ink" id="persona-edit-save">保存角色卡</button>' +
+            "</div>" +
+          "</form>" +
+        "</main>" +
+      "</div>";
+
+      $("#persona-edit-form").addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var name = $("#e-name").value.trim();
+        if (!name) { showToast("先给角色起个名字。"); $("#e-name").focus(); return; }
+        var age = $("#e-age").value.trim();
+        if (!ageIsAdult(age)) { showToast("角色年龄必须是 18 岁或以上。"); $("#e-age").focus(); return; }
+        var t = document.querySelector('input[name="edit-type"]:checked');
+        var g = document.querySelector('input[name="edit-gender"]:checked');
+        if (!g) { showToast("选一下性别图标。"); return; }
+        var newCard = {
+          name: name,
+          tagline: $("#e-tagline").value.trim(),
+          type: t ? t.value : "companion",
+          gender: g.value,
+          age: age,
+          relation: $("#e-relation").value.trim(),
+          personality: $("#e-personality").value.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 8),
+          voice: $("#e-voice").value.trim(),
+          background: $("#e-background").value.trim(),
+          scenario: $("#e-scenario").value.trim(),
+          greeting: $("#e-greeting").value.trim(),
+          boundaries: $("#e-boundaries").value.trim(),
+          goal_now: $("#e-goal-now").value.trim(),
+          secret: $("#e-secret").value.trim(),
+          stake: $("#e-stake").value.trim(),
+          stress_tell: $("#e-stress-tell").value.trim(),
+          attitude: $("#e-attitude").value.trim(),
+          body: $("#e-body").value.trim()
+        };
+        var btn = $("#persona-edit-save");
+        btn.disabled = true;
+        btn.textContent = "正在保存…";
+        api("/api/personas/" + pid, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ card: newCard })
+        }).then(function (res) {
+          invalidateChatCache(pid);
+          state.chat = null;
+          showToast("角色卡已更新。");
+          location.hash = "#/chat/" + pid;
+        }).catch(function (err) {
+          showToast(err.message || "保存失败，再试一次。");
+          btn.disabled = false;
+          btn.textContent = "保存角色卡";
+        });
+      });
+    }).catch(function (err) {
+      if (seq !== state.renderSeq) return;
+      app.innerHTML = errorPageHTML(err.message || "角色卡加载失败。");
+    });
+  }
+
   function renderAppearance(pid) {
     var seq = ++state.renderSeq;
     state.chat = null;
@@ -5972,6 +6105,8 @@
     if (wm) { renderWorlds("world", Number(wm[1]), parsed.query); return; }
     var ap = hash.match(/^#\/appearance\/(\d+)$/);
     if (ap) { renderAppearance(Number(ap[1])); return; }
+    var pe = hash.match(/^#\/persona\/(\d+)\/edit$/);
+    if (pe) { renderPersonaEdit(Number(pe[1])); return; }
     var ph = hash.match(/^#\/phone\/(\d+)$/);
     if (ph) { renderPhone(Number(ph[1])); return; }
     var m = hash.match(/^#\/chat\/(\d+)$/);

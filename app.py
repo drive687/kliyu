@@ -76,7 +76,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.131-2026-12-28"
+BUILD = "0.12.132-2026-12-28"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -5501,20 +5501,57 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(201, {"persona": persona_payload(row), "id": pid})
 
     def api_patch_persona(self, pid: int) -> None:
+        """改聊天模型（旧）和 / 或改角色卡（0.12.132）。
+        body: {"chat_model": "..."} 或 {"card": {...}}（card 可只带想改的字段，没提交的字段含
+        examples/lorebook 原样保留）。改名字时把 1vN 世界里绑定的多世界角色名也一起改。
+        """
         u = self.require_verified()
+        uid = int(u["id"])
         body = self.read_json()
-        if "chat_model" not in body:
-            raise ApiError(400, "这里只能改聊天模型。")
-        model = clean_text(body.get("chat_model"), 80)
-        if not is_known_chat_model(model):
-            raise ApiError(400, "没有这个聊天模型。")
-        with db() as conn:
-            get_persona(conn, pid, int(u["id"]))
+        has_card = "card" in body
+        if "chat_model" not in body and not has_card:
+            raise ApiError(400, "要改聊天模型或角色卡，至少给我一样。")
+        with _db_lock, db() as conn:
+            row = get_persona(conn, pid, uid)
+            sets = ["updated_at = ?"]
+            vals: List[Any] = [now_ts()]
+            old_name = row["name"] or ""
+            new_name = None
+            if "chat_model" in body:
+                model = clean_text(body.get("chat_model"), 80)
+                if not is_known_chat_model(model):
+                    raise ApiError(400, "没有这个聊天模型。")
+                sets.append("chat_model = ?")
+                vals.append(model)
+            if has_card:
+                raw_card = body.get("card")
+                if not isinstance(raw_card, dict):
+                    raise ApiError(400, "角色卡格式不对。")
+                old_card = card_from_row(row)
+                merged = dict(old_card)
+                merged.update(raw_card)
+                new_name = clean_text(raw_card.get("name"), 60) if "name" in raw_card else old_name
+                if not new_name:
+                    raise ApiError(400, "角色需要一个名字。")
+                merged["name"] = new_name
+                new_card = normalize_card(merged, fallback_name=old_name)
+                new_card["name"] = new_name
+                validate_adult_persona(new_card)
+                sets.append("card = ?")
+                vals.append(json.dumps(new_card, ensure_ascii=False))
+                sets.append("name = ?")
+                vals.append(new_name)
             conn.execute(
-                "UPDATE personas SET chat_model = ?, updated_at = ? WHERE id = ? AND owner_id = ?",
-                (model, now_ts(), pid, u["id"]),
+                "UPDATE personas SET " + ", ".join(sets) + " WHERE id = ? AND owner_id = ?",
+                vals + [pid, uid],
             )
-            row = get_persona(conn, pid, int(u["id"]))
+            if new_name is not None and new_name != old_name:
+                # 世界里的角色名牌跟着改，不然单人卡与 1vN 舞台会两个名字。
+                conn.execute(
+                    "UPDATE multi_world_chars SET name = ? WHERE owner_id = ? AND persona_id = ?",
+                    (new_name, uid, pid),
+                )
+            row = get_persona(conn, pid, uid)
             return self.send_json(200, {"persona": persona_payload(row)})
 
     def api_patch_settings(self) -> None:

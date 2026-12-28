@@ -132,6 +132,27 @@
   - **轻点带回主聊天**：点击横幅调用 `POST /api/personas/<pid>/phone/reactions/<rid>/handoff`（幂等防重插），将吐槽写入主线 `messages` 并附带 `来自 <角色> 的手机 · <查看内容>` 胶囊，自动跳回 `#/chat/<pid>` 聚焦输入框，仅在接下来一轮对话中携带单句瞬态语境锚点，平时普通聊天零额外 token 负担。
 - **数据一致性**：主线消息编辑、重生成、截断、多选删除或删除角色时，同事务内通过 `phone_item_sources` 级联清理引用该消息的手机条目、标记 `needs_refresh=1`，并对任何在途预扣 100% 退款。
 - **版本**：BUILD `0.12.115-2026-12-27`；`?v=0.12.115`；SW `kliyu-v65-character-phone`（**仅 staging 测试环境，未合 main / 未上正式**）。
+## 0.12.132 修改角色卡：不用删角色重建了（**本地已改，未 push / 未部署**）
+
+- 玩家反馈：角色有了新设定但没法改，只能删掉重建才麻烦。→ 增加「修改角色卡」。
+- **后端（`app.py` · `api_patch_persona`，原 `PATCH /api/personas/<id>` 只能改 `chat_model`）**：
+  - 现在可传 `{"card": {...}}`（可只带要改的字段），与旧卡合并后 `normalize_card` + `validate_adult_persona`（年龄仍必须 ≥18）；
+    没提交的字段（`examples` / `lorebook` 等）原样保留；`name` 改了会同步 `personas.name` 和绑定的 1vN 世界 `multi_world_chars.name`；
+    `updated_at` 刷新，返回 `{persona}`。
+  - 旧调用 `{"chat_model": "..."}` 照旧可用；空 body → 400「要改聊天模型或角色卡，至少给我一样」；非本人角色 404。
+- **前端（`static/app.js`）**：
+  - 「查看角色卡」弹层底部新增 **编辑角色卡** 链接（原只有「删除这个角色」）；聊天「⋯」菜单新增「修改角色卡」。
+  - 新路由 `#/persona/<id>/edit` → `renderPersonaEdit`：复用新建角色的表单样式，可改 名字 / 年龄 / 一句话 / 类型 / 性别 / 关系 /
+    性格（一行一条，最多 8）/ 口吻 / 背景 / 现在所在 / 开场白 / 边界 / 此刻想办的事 / 秘密 / 在意的东西 / 压力小动作 / 初始态度 / 外观与身体限制；
+    「说话的样子（示例）」沿用创建时内容并在页脚说明；保存 PATCH `{"card": {...}}` → toast「角色卡已更新。」→ 回 `#/chat/<id>`，并 `invalidateChatCache`。
+  - 提交前做名字必填 / 年龄 ≥18 的前端校验；服务端同样校验。
+- 不影响：聊天记录、长期记忆、好感度都不清空；之后的聊天 system prompt 每轮重读 `personas.card`，新设定立即生效；开场白字段只改卡，已经发出的第一条不重写（表单里有提示）。
+- 版本：BUILD `0.12.132-2026-12-28`；index 10 处 `?v=0.12.132`；SW `kliyu-v81-persona-edit`。
+- 验证：`_test/test_012132_persona_edit.py` 16 PASS（HTTP 级：部分字段更新、未提交字段和 examples 保留、年龄 17 → 400 且未落库、空 body/坏 card → 400、chat_model 旧调用仍可、改名字同步世界角色名、别人角色 404）；
+  `_test/browser/check-012132-persona-edit-ui.mjs` 10 PASS（本地临时服务器 390×844：chat → #open-card → 编辑角色卡链接 → `#/persona/1/edit` 预填 → 年龄 17 被拦 → 改名/标语/口吻/性格/年龄保存 → 回 chat 显示新名字 → API 确认 → 刷新仍生效 → 0 page error）；
+  `_test/test_012127_world_billing.py` 回归仍 PASS。截图 `_test/screens/012132-persona-edit-390.png`。
+- **状态：只在本地 dev 提交，未 push、未部署 staging、正式没动**（用户说「别上线，给我看」）。
+
 ## 0.12.131 大客户价落地：常规老模型小降、破甲小涨、新模型 60%（**仅 staging**）
 
 - 2026-12-28 02:24 用户转领域通知：新加 grok-4.6 / grok-4.7 / qwen3.8-flash；glm-5.3-flash-uncensored 降价；“已升级到大客户组，一把 key 直接调”。用户先说“先装进测试环境里”，随后明确不要按大客户成本 × 旧 2.2 倍率自动降价（“那就等于我没有变化”）。
