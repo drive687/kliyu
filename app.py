@@ -1765,6 +1765,13 @@ _ANCIENT_CHAT_LAYER_CACHE: Dict[str, Any] = {"key": None, "text": ""}
 POJIA_INSTRUCTION_PATH = HERE / "rules" / "破甲组指令-v5.4-破甲最有效+补充-冲突已处理.txt"
 _POJIA_INSTRUCTION_CACHE: Dict[str, Any] = {"key": None, "text": ""}
 
+# 0.12.145：破甲剧情型把「格式+长度」提醒放在 system 的最后（不改 v5.4 原文件）。
+# 之前对齐补丁放在破甲层里，后面还跟着角色资料和历史，轻量模型偶尔仍缩到 100 字以下。
+POJIA_STORY_TAIL_REMINDER = (
+    "【最后检查 · 剧情型】对白不加 `>`；除对白外所有描述段落以 `> ` 开头。"
+    "当前这一拍按 v1.4.1 默认 120–300 字写完整（玩家明确要短除外），不得压成三五句。"
+)
+
 
 def load_pojia_instruction() -> str:
     try:
@@ -2174,7 +2181,10 @@ def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional
         return body
     if not is_story and companion_layer:
         layer = layer + "\n\n" + companion_layer
-    return layer + "\n\n===== 以下是这次角色扮演的角色资料与世界观原文 =====\n\n" + body
+    prompt = layer + "\n\n===== 以下是这次角色扮演的角色资料与世界观原文 =====\n\n" + body
+    if is_story and (pojia or is_pojia_model(model)):
+        prompt += "\n\n" + POJIA_STORY_TAIL_REMINDER
+    return prompt
 
 
 def _message_text_with_image(row: sqlite3.Row) -> str:
