@@ -102,6 +102,17 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.148 新示例「程晏如」；列表分组折叠；性别符号；删 3 张旧示例（**仅 staging，未上正式**）
+
+- 用户 03:37：加 `/Users/Admin/Downloads/card_chengyanru.md`；剧情型/陪伴型/已加改分组折叠；去掉男女按钮、改角色性别符号（只在列表页）；删示例唐未、虞清禾（实际站内名「虞清和」）、谢燃。仍只上测试环境。
+- **新示例**：`samples/gemini-16-story_chengyanru.json`，程晏如，31 女，story。来源原 MD 的 frontmatter（name/scenario/system_prompt）+ Description/Personality/Scenario/Example Dialogue/Lorebook；`system_prompt`→`boundaries`（679 字），Description+Personality→background（1610 字），voice 202 字。**主开场从 HTML 原稿改写成 454 字纯文本**（本站不渲染 HTML，也把演绎指导的「HTML 折叠块」改成纯文本；主开场无状态栏）；`{{user}}`/`{{char}}` 全换「你/程晏如」。保留 18 条世界书、5 组示例（把 `LOREBOOK_MAX_ENTRIES` 16→20、示例数组 4→6，否则最后两条/最后 1 组会被截）。原卡另有 2 个备选开场（本站 schema 只有 1 个 greeting，未入库）；Creator Notes 不进模型。
+- **示例删除**：`samples/gemini-02-story_art_director.json`（虞清和）、`gemini-03-companion_climber.json`（谢燃）、`gemini-05-story_showrunner.json`（唐未）移到 `samples/retired/`；`proactive_engine.OFFICIAL_SOFT_PROMPTS` 去掉这 3 个，加程晏如；运行文案「11 个示例角色」→「9 个」。`samples/gemini-*.json` 现 9 张。
+- **staging 数据迁移**（脚本 `_test/migrate_012148_samples.py`）：删除所有账号里 `is_sample=1` 的 3 个旧示例（staging 6 条 = 3 名×2 个账号；含 messages 等关联清理）；给所有 verified 账号补一张程晏如（staging 2 个 verified，插入 2 张，skipped 0；各带 greeting）。迁移后 staging personas 34、is_sample 31、程晏如 2、旧三名字 0。
+- **分组**（仅前端）：`剧情` tab →「系统好友」「自添好友」「多人世界好友」；`陪伴` →「系统好友」「自添好友」；`已加` →「陪伴」「剧情」「多人世界」；`多人` tab 原样。定义：`多人世界好友` = `linked_worlds` 非空（含 sample **和** 自添；优先于系统/自添），其它剧情员按 is_sample 分系统/自添。`已加` 继续沿用 `!is_sample` 的旧定义，再按 陪伴/剧情 + 自添多人世界 分。分组头是 `<button data-roster-group-toggle aria-expanded>`，点一下把 `state.rosterCollapsed[id]` 取反并重画；默认全展开。搜索时只显示命中的分组。`剧情`/`陪伴` 的分组数 = 原 tab 数；`已加` 三组数 = 原 added 数。
+- **性别**：删掉列表头的 `#roster-gender` 下拉（全部/男/女）和 state.rosterGender 过滤；在 `conversationHTML` 名字后加 `genderMarkHTML(p.gender)`（♂/♀），**只在列表页**（侧栏会话），chat header 不加。符号样式：14–15px 细圆框、10px 字符、var(--ink-3)、细边 var(--line-strong)（`square-v3.css` 的 `.conversation-name .gender-mark`）。名字文本另包 `.conversation-name-text` 保 ellipsis，符号/互通标签不挤名字。没有 gender 的角色不显示符号（原多世界同步角色缺 gender 数据，例：样例多世界 7 人无符号）。
+- 版本：BUILD `0.12.148-2026-12-29`；frontend 0.12.148；index 10 处 `?v=0.12.148`；SW `kliyu-v89-roster-groups-gender`。
+- 验证：`_test/test_012148_roster_groups_samples.py` PASS（新示例字段、18 世界书/5 示例不被截、删 3 留 3 retired、proactive、9 文案、分组标签/接线/性别过滤移除/列表性别符号/CSS/版本）；Chrome staging：陪伴 2 组、剧情 3 组、已加 3 组、折叠/展开、无 gender 下拉、列表有 ♂/♀（4/7 次）、chat header 0 个符号、无 page error。
+
 ## 0.12.147 下掉 qwen3.7+不鸣 key；默认 Gemini 3.8 Flash；活动公告（**上线正式**）
 
 - 用户 02:59：「下掉 qwen3.7，把不鸣的 key 删了，不要他了；默认模型换成 Gemini3.8flash；更新活动公告：本次更新我们提升了文风指令，角色对话默认模型从 Claude 切换为 Gemini3.8flash，让玩家们更好去感受。同时我们希望能征集到玩家们意见，让我们跨领域更进一步，给玩家更好的体验感。弄完这些上线正式。」
