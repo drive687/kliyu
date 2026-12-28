@@ -716,11 +716,11 @@
 
 /* 真景深壁纸：只换手机内部，不再用纯色渐变代替 */
 .ky-phone-page .ky-phone[data-wall="true"]{background-size:cover;background-position:center;background-repeat:no-repeat}
-.ky-phone-page .ky-theme-obsidian-silver .ky-phone[data-wall="true"]{background-image:url('/static/phone-art/rock.jpg')}
-.ky-phone-page .ky-theme-morning-blossom .ky-phone[data-wall="true"]{background-image:url('/static/phone-art/lake.jpg')}
-.ky-phone-page .ky-theme-warm-titanium .ky-phone[data-wall="true"]{background-image:url('/static/phone-art/winter.jpg')}
-.ky-phone-page .ky-theme-cobalt-silk .ky-phone[data-wall="true"]{background-image:url('/static/phone-art/sea.jpg')}
-.ky-phone-page .ky-theme-forest-mist .ky-phone[data-wall="true"]{background-image:linear-gradient(160deg,rgba(31,78,63,.28),rgba(4,16,16,.12)),url('/static/phone-art/rock.jpg')}
+.ky-phone-page .ky-theme-obsidian-silver .ky-phone[data-wall="true"]{background-image:url('/static/phone-art-rock.jpg')}
+.ky-phone-page .ky-theme-morning-blossom .ky-phone[data-wall="true"]{background-image:url('/static/phone-art-lake.jpg')}
+.ky-phone-page .ky-theme-warm-titanium .ky-phone[data-wall="true"]{background-image:url('/static/phone-art-winter.jpg')}
+.ky-phone-page .ky-theme-cobalt-silk .ky-phone[data-wall="true"]{background-image:url('/static/phone-art-sea.jpg')}
+.ky-phone-page .ky-theme-forest-mist .ky-phone[data-wall="true"]{background-image:linear-gradient(160deg,rgba(31,78,63,.28),rgba(4,16,16,.12)),url('/static/phone-art-rock.jpg')}
 
 .ky-ios-scrim{
   position:absolute;inset:0;z-index:1;pointer-events:none;

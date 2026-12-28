@@ -18,11 +18,11 @@
 
   // 0.12.152：每个角色主题的专属小手机壁纸与三张情绪相片（从 iOS 27 视觉稿拆分）
   var IOS_THEME_ART = {
-    "obsidian-silver": { name: "玄武极光", wall: "/static/phone-art/rock.jpg", moods: ["/static/phone-art/rock-1.jpg", "/static/phone-art/rock-2.jpg", "/static/phone-art/rock-3.jpg"] },
-    "morning-blossom": { name: "云巅冰湖", wall: "/static/phone-art/lake.jpg", moods: ["/static/phone-art/lake-1.jpg", "/static/phone-art/lake-2.jpg", "/static/phone-art/lake-3.jpg"] },
-    "warm-titanium": { name: "凛冬雪岭", wall: "/static/phone-art/winter.jpg", moods: ["/static/phone-art/winter-1.jpg", "/static/phone-art/winter-2.jpg", "/static/phone-art/winter-3.jpg"] },
-    "cobalt-silk": { name: "子夜冰海", wall: "/static/phone-art/sea.jpg", moods: ["/static/phone-art/sea-1.jpg", "/static/phone-art/sea-2.jpg", "/static/phone-art/sea-3.jpg"] },
-    "forest-mist": { name: "玄武极光", wall: "/static/phone-art/rock.jpg", moods: ["/static/phone-art/rock-1.jpg", "/static/phone-art/rock-2.jpg", "/static/phone-art/rock-3.jpg"] }
+    "obsidian-silver": { name: "玄武极光", wall: "/static/phone-art-rock.jpg", moods: ["/static/phone-art-rock-1.jpg", "/static/phone-art-rock-2.jpg", "/static/phone-art-rock-3.jpg"] },
+    "morning-blossom": { name: "云巅冰湖", wall: "/static/phone-art-lake.jpg", moods: ["/static/phone-art-lake-1.jpg", "/static/phone-art-lake-2.jpg", "/static/phone-art-lake-3.jpg"] },
+    "warm-titanium": { name: "凛冬雪岭", wall: "/static/phone-art-winter.jpg", moods: ["/static/phone-art-winter-1.jpg", "/static/phone-art-winter-2.jpg", "/static/phone-art-winter-3.jpg"] },
+    "cobalt-silk": { name: "子夜冰海", wall: "/static/phone-art-sea.jpg", moods: ["/static/phone-art-sea-1.jpg", "/static/phone-art-sea-2.jpg", "/static/phone-art-sea-3.jpg"] },
+    "forest-mist": { name: "玄武极光", wall: "/static/phone-art-rock.jpg", moods: ["/static/phone-art-rock-1.jpg", "/static/phone-art-rock-2.jpg", "/static/phone-art-rock-3.jpg"] }
   };
 
   function iosArtFor(profile) {
