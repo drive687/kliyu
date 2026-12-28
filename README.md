@@ -102,6 +102,21 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.153 TA 的小手机 iOS 27 景深液态玻璃视觉；每个角色有自己的主题/壁纸/口吻（**仅 staging**）
+
+- 用户给 `ios_27.html`：「这个是小手机功能的视觉效果，更新好。每个角色都有每个角色的专属小手机和语气风格回应」。0.12.152 中途版之后，**最终 BUILD 0.12.153**（换 ?v 避免旧缓存）。
+- 视觉：手机页不再只有平色渐变 + 普通图标。取 `ios_27.html` 的视觉骨架：景深真实照片壁纸（4 张 main + 12 张 mood，共 16 个 `static/phone-art-*.jpg`，全部从用户稿里拆出、压成扁平 static 文件；静态服务只允许根层文件，子目录 404 已改）。
+  - 主题→壁纸：obsidian-silver=玄武极光 rock；morning-blossom=云巅冰湖 lake；warm-titanium=凛冬雪岭 winter；cobalt-silk=子夜冰海 sea；forest-mist=rock+绿调。wallpaper / mood 图由 `IOS_THEME_ART` 映射，仍来自每个角色 `theme_preset`。
+  - 锁屏：SVG 3D 液态玻璃时钟（渐变填充 + specular bevel 滤镜）、日期/天气/温度、玻璃通知卡（真实 `lock_notifications` 最多 2 条可点跳）、温度弧形表、解锁胶囊（`data-act=unlock` 保留）；旧锁屏重画。轻轻点解锁后照常 `ensureLiveSession` + 1.5s 居住触发实时反应。
+  - 桌面：3 张角色 mood 相片的大玻璃 hero（标题=profile.lock_tagline，副标=城市/天气 + 实时反应余 N/4）、左侧 2×2 玻璃图标、右侧双倍高备忘录玻璃 widget（pinned_memo 的真实标题/正文）、底排搜索/回聊天/时钟/锁屏、玻璃 Search 胶囊、底部 Liquid Glass Dock（信息 / 跨领域回聊 / 购物 / 锁屏）；原「更新」条保留为顶部玻璃条。
+  - 顶部：status 下加液态玻璃「返回」+ 当前角色名胶囊。角色名按钮打开**角色专属手机切换浮层**（全量人物，当前项✓；直链进 phone 时 `state.personas` 没加载会自动 GET `/api/personas`，不会空）。切换= `#/phone/<id>` 到那只角色的手机；未补写的仍走原「确认整机补写」开箱页（topbar 同样在，确认按钮补回 accent）。原外部 fixed `.ky-stage-back` 保留桌面端；手机端顶部 now 可返回。
+- **每角色专属、口吻回应**：视觉/壁纸/配色/三张 mood 图/标题/天气/通知/钱包/联系人/购物/备忘等，全都按当前 persona 的 phone profile + 数据（主题 preset、tagline、city_weather...）。prompt 另加 `_phone_voice_anchor(card)`：把每个角色自己卡片 `examples` 的**前 2 句 assistant 原台词**（≤130 字/句，仅学语感）注入既有的 `build_phone_generation_messages` 和 `build_live_reaction_messages`；`voice` 仍保留。手机内容生成/实时吐槽不再拿通用句式。
+- 手机页适配：`.ky-phone-page` 高度改 `calc(100svh - var(--top-notice-h,0px))`（置顶公告不隐藏，但不把解锁按钮挤到屏幕外）。390px：page 733 / screen 643，home `scrollHeight=clientHeight`；360px：screen 580，home 580/580（≤380px 再收 5px）。手机端全屏内无横向溢出；390 截图有 hero、3 图、2×2、memo、底排、Dock 全可见。开顶公告时仍 844 高整页不滚。
+- 文件：`phone.js`（topbar/字符切换/新 lock+home/主题 artwork）、`phone.css`（iOS27 液态玻璃层，button reset 优先级修复：玻璃按钮/通知/memo/确认补写保留底色+padding）、`phone_engine.py`（voice anchor）、`static/index.html`、`static/sw.js`、16 个 `static/phone-art-*.jpg`。**无 DB 迁移、没改任何角色数据**。
+- 验证：`_test/test_012152_ios27_phone.py` **17 PASS**；Chrome staging `check-012152-phone-ios27.mjs` **18 PASS**：glass clock visible、theme bg includes dedicated art、顶部 返回+游关山、两条 glass 通知+解锁、390/360 无内滚、三 mood/memo/dock/update、字符浮层（12 个可切换）、切到程雾的 `#/phone/165` 并 own topbar、打开信息 app 隐藏 topbar/返回恢复、0 404、0 pageerror。截图：`_test/screens/012153-ios27-phone-lock-390.png` / `...-home-390.png` / `...-switcher-390.png`；360 截图 `012152-ios27-home-360.png`；未补写样例 `012152-phone-unbox-390.png`。
+- 现状：staging `0.12.153-2026-12-29` / frontend 0.12.153 / SW `kliyu-v93-ios27-phone` / model gemini-3.8-flash；`297f43f`（代码最终版），README 随后。**正式仍 0.12.147，未动。**
+- 中间尝试（都在 staging、已被最终版覆盖）：`0.12.152` 的 CSS 子目录 404→扁平、顶部公告高度适配、按钮 reset 覆盖、直链角色浮层 lazy load、390/360 密度压缩。最终一次部署是 0.12.153。
+
 ## 0.12.151 删梧桐四号；按 SOP 重写《夜航三号车厢》；底部三栏导航回来（**仅 staging**）
 
 - 用户 03:59：①「把梧桐四号删了，只留三号车厢。三号车厢也只是作为例子参考」②「三号车厢重新写，用完给你的 sop，别再给我全男全女了」③「底部『聊天 / 新建 / 我的』三栏导航，给我弄回来，你这一改我公告栏也不见了」。
