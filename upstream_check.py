@@ -3,12 +3,15 @@
 """跨领域 · 上游体检 + 利润通知（香港正式主机 cron，每 30 分钟）
 
 看三样东西：
-  1. 领域上游还能不能访问：/api/pricing（粉丝价）、/api/service-status、
+  1. 领域上游还能不能访问：/api/pricing（当前账号价：fan 或大客户 partner）、/api/service-status、
      以及站内三把 key（ZL / 破甲 / 不鸣）的 /v1/models 权限；
   2. 站内在用的模型有没有 unhealthy、掉出上游目录、或 token 权限被收回；
      上游有没有新增文本模型（未定价，还没上架）；
   3. 上游成本变了没有；按站内现价重算每个模型的毛利率（文本按输入/输出，
      Gemini 4 Argon 按次，GPT Image 2.5 按张）。低于预警线 → 利润通知。
+     上游成本一变动，就按 pricing_policy.json 里的「上一次设价时的成本」锚点，
+     用 新售价=ceil(旧售价×新成本/锚点成本) 自动改 chat_prices.json 并轮转
+     baseline（下一次请求就生效，不用重启、不用人拉价格表）。
 
 告警走和 health_check.py 同一条路：SSH 到无限主机调 notify.py → 同一个
 企业微信机器人；标题与正文都带「跨领域」。不依赖站长电脑 / DSH 会话。
@@ -23,17 +26,16 @@
   python3 upstream_check.py --dry-run         # 打印本次会推的文字，不写状态
   python3 upstream_check.py --force           # 跳过 6 小时节流（测试用）
   python3 upstream_check.py --test            # 发一条测试消息
-  python3 upstream_check.py --set-threshold 50       # 文本毛利率预警线（%）
+  python3 upstream_check.py --set-threshold 53       # 文本毛利率预警线（%）
   python3 upstream_check.py --set-image-threshold 15 # 图片毛利率预警线（%）
 
-阈值在 /opt/kliyu/data/margin_alert_config.json（不进仓库）。默认文本 50%、
-图片 15%。文本现在按「成本 ×2.20 / 部分 ×2.40」定价，毛利率 54.5%～58.3%；
-图片 43 分/张、成本约 33.70 分，毛利率约 21.6%。上游一涨价，毛利率掉到
-阈值下面就会推到企业微信。
+阈值在 /opt/kliyu/data/margin_alert_config.json（不进仓库）。默认文本 53%、
+图片 15%。上游一涨价，毛利率掉到阈值下面就会推到企业微信。
 """
 from __future__ import annotations
 
 import ast
+import copy
 import json
 import math
 import os
@@ -43,12 +45,17 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from decimal import Decimal, ROUND_CEILING
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
 APP_FILE = HERE / "app.py"
 PRICES_FILE = HERE / "chat_prices.json"
+BASELINE_FILE = HERE / "chat_prices_baseline.json"
+POLICY_FILE = Path(
+    os.environ.get("KY_PRICING_POLICY") or (HERE / "pricing_policy.json")
+)
 STATE_FILE = Path(
     os.environ.get("KY_UPSTREAM_CHECK_STATE") or (HERE / "data" / "upstream_check_state.json")
 )
@@ -62,7 +69,7 @@ THROTTLE_H = 6.0                 # 上游/权限类问题同一 key 的重复提
 MARGIN_THROTTLE_H = 24.0         # 利润预警次日再提醒一次
 NEW_MODEL_THROTTLE_H = 12.0
 STATUS_STALE_H = 2.0             # service-status 生成时间超过多久算过期
-DEFAULT_TEXT_THRESHOLD = 50.0
+DEFAULT_TEXT_THRESHOLD = 53.0
 DEFAULT_IMAGE_THRESHOLD = 15.0
 
 # 不鸣 AI 没有公开价目接口：这两个数来自 2026-12-24 的 BY-default 记录，
@@ -125,10 +132,118 @@ def load_chat_prices() -> Dict[str, Dict[str, Any]]:
         return {}
 
 
+def load_pricing_policy() -> Dict[str, Any]:
+    """定价锚点：最近一次设价时的上游成本，用来在上游调价时按原比例自动改价。"""
+    try:
+        d = json.loads(POLICY_FILE.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _write_json_atomic(path: Path, obj: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _reprice_from_ratio(old_price: Any, old_cost: Any, new_cost: Any) -> Optional[int]:
+    """新售价 = ceil(旧售价 × 新成本 / 旧成本)，向上取整到分。"""
+    try:
+        op = Decimal(str(old_price))
+        oc = Decimal(str(old_cost))
+        nc = Decimal(str(new_cost))
+    except Exception:
+        return None
+    if op <= 0 or oc <= 0 or nc < 0:
+        return None
+    val = op * nc / oc
+    try:
+        return int(val.to_integral_value(rounding=ROUND_CEILING))
+    except Exception:
+        return None
+
+
+def plan_auto_reprice(
+    prices: Dict[str, Dict[str, Any]],
+    current_costs: Dict[str, Any],
+    policy: Dict[str, Any],
+) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]], Dict[str, Any]]:
+    """按 pricing_policy.json 的锚点成本，对上游成本变动的模型按原比例自动改售价。
+
+    返回 (新价格的 deep copy, 变动列表, 已更新锚点的 policy deep copy)。
+    没有锚点 / 改价后不合法 / 型别不符的模型不碰——不会把新模型乱定价。
+    """
+    new_prices = copy.deepcopy(prices)
+    new_policy = copy.deepcopy(policy)
+    anchors = new_policy.get("models")
+    if not isinstance(anchors, dict):
+        anchors = {}
+    changes: List[Dict[str, Any]] = []
+
+    for model in sorted(prices):
+        pcfg = prices.get(model) or {}
+        cur = current_costs.get(model)
+        anchor = anchors.get(model)
+        if not isinstance(cur, dict) or not isinstance(anchor, dict):
+            continue
+        kind = str(cur.get("kind") or "")
+        if str(anchor.get("kind") or kind) != kind:
+            continue
+        cur_cost = cur.get("cost") or {}
+        anchor_cost = anchor.get("cost")
+        if not isinstance(cur_cost, dict) or not isinstance(anchor_cost, dict):
+            continue
+        if kind == "token":
+            pairs = (("in", "in", "输入"), ("out", "out", "输出"))
+        elif kind == "per_call":
+            pairs = (("standard", "per_call", "标准"), ("long", "per_call_long", "长上下文"))
+        else:
+            continue
+
+        for cost_key, price_key, label in pairs:
+            if cost_key not in cur_cost or cost_key not in anchor_cost:
+                continue
+            try:
+                oc = Decimal(str(anchor_cost[cost_key]))
+                nc = Decimal(str(cur_cost[cost_key]))
+            except Exception:
+                continue
+            if oc <= 0 or nc < 0 or nc == oc:
+                continue
+            # 成本变了：锚点用新成本（即使四舍五入后售价暂时没变，也要记住这个成本）。
+            anchor_cost[cost_key] = cur_cost[cost_key]
+            old_price = pcfg.get(price_key)
+            np = _reprice_from_ratio(old_price, oc, nc)
+            if np is None or np <= 0:
+                continue
+            try:
+                old_int = int(round(float(old_price)))
+            except (TypeError, ValueError):
+                old_int = None
+            if np == old_int:
+                continue
+            new_prices[model][price_key] = np
+            try:
+                margin = (Decimal(np) - nc * 100) / Decimal(np) * 100
+            except Exception:
+                margin = None
+            changes.append({
+                "model": model, "field": cost_key, "label": label,
+                "old_price": old_int, "new_price": np,
+                "old_cost": float(oc), "new_cost": float(nc),
+                "margin_pct": round(float(margin), 2) if margin is not None else None,
+            })
+
+    return new_prices, changes, new_policy
+
+
 def load_config() -> Dict[str, Any]:
     cfg: Dict[str, Any] = {
         "text_threshold_pct": DEFAULT_TEXT_THRESHOLD,
         "image_threshold_pct": DEFAULT_IMAGE_THRESHOLD,
+        "auto_reprice": True,
         "manual_costs": dict(DEFAULT_MANUAL_COSTS),
     }
     try:
@@ -140,6 +255,8 @@ def load_config() -> Dict[str, Any]:
                         cfg[k] = float(raw[k])
                     except (TypeError, ValueError):
                         pass
+            if "auto_reprice" in raw:
+                cfg["auto_reprice"] = bool(raw["auto_reprice"])
             if isinstance(raw.get("manual_costs"), dict):
                 cfg["manual_costs"] = raw["manual_costs"]
     except Exception:
@@ -402,20 +519,21 @@ def analyze(
     elif not isinstance(pricing, dict):
         add("upstream_pricing_bad", "upstream", "领域 /api/pricing 返回的不是 JSON 对象")
     else:
+        tier = str(pricing.get("pricing_tier") or "")
         if pricing.get("success") is False:
             add("upstream_pricing_success", "upstream", "领域 /api/pricing success=false")
         if pricing.get("authenticated") is not True:
             add("upstream_pricing_auth", "upstream",
-                "领域 /api/pricing 不是登录后的粉丝价（authenticated=%r, tier=%r）—— 上游 key 可能失效，利润核算已跳过"
+                "领域 /api/pricing 不是登录后的价目（authenticated=%r, tier=%r）—— 上游 key 可能失效，利润核算已跳过"
                 % (pricing.get("authenticated"), pricing.get("pricing_tier")))
-        elif str(pricing.get("pricing_tier") or "") not in ("fan", ""):
+        elif tier not in ("fan", "partner", ""):
             add("upstream_pricing_tier", "upstream",
-                "领域 /api/pricing 的 pricing_tier=%r，不是粉丝价 —— 利润核算已跳过"
+                "领域 /api/pricing 的 pricing_tier=%r，不认识（只认 fan / partner）—— 利润核算已跳过"
                 % pricing.get("pricing_tier"))
         else:
             pricing_usable = isinstance(pricing.get("data"), list) and bool(pricing.get("data"))
-        if not pricing_usable and pricing.get("authenticated") is True:
-            add("upstream_pricing_empty", "upstream", "领域 /api/pricing 没有 data 列表")
+            if not pricing_usable:
+                add("upstream_pricing_empty", "upstream", "领域 /api/pricing 没有 data 列表")
 
     text_rows: Dict[str, Dict[str, Any]] = {}
     if pricing_usable:
@@ -710,13 +828,15 @@ def analyze(
 
 
 def compose_message(report: Dict[str, Any]) -> str:
-    order = ["upstream", "permission", "pricing", "new_model", "price_change", "margin"]
+    order = ["upstream", "permission", "pricing", "new_model", "price_change",
+             "auto_price", "margin"]
     titles = {
         "upstream": "🩺 上游服务",
         "permission": "🔐 上游目录 / 权限",
         "pricing": "💱 上游价目",
         "new_model": "🆕 上游新增文本模型",
         "price_change": "💸 上游调价 / 利润变化",
+        "auto_price": "🤖 已按当前配置自动调价",
         "margin": "📉 利润预警",
     }
     issues = report.get("issues") or []
@@ -729,7 +849,8 @@ def compose_message(report: Dict[str, Any]) -> str:
         for i in group:
             lines.append("- " + i["msg"])
         lines.append("")
-    lines.append("（每 30 分钟自动看一次；同样的 6 小时内不重复推，恢复后下次再有会立刻推）")
+    lines.append("（每 30 分钟自动看一次；上游成本变动会按当前配置自动改售价；"
+                 "同样的 6 小时内不重复推，恢复后下次再有会立刻推）")
     return "\n".join(lines).strip()
 
 
@@ -865,6 +986,52 @@ def main(argv: Optional[List[str]] = None) -> int:
     if dry:
         print(compose_message(report) if report["issues"] else "OK " + _summary_line(report))
         return 1 if report["issues"] else 0
+
+    auto_repriced: List[Dict[str, Any]] = []
+    if cfg.get("auto_reprice", True) and report.get("current_costs"):
+        try:
+            policy = load_pricing_policy()
+            if isinstance(policy.get("models"), dict):
+                new_prices, auto_repriced, new_policy = plan_auto_reprice(
+                    prices, report["current_costs"], policy)
+                if new_policy != policy:
+                    _write_json_atomic(POLICY_FILE, new_policy)
+                if auto_repriced:
+                    old_doc = json.loads(PRICES_FILE.read_text(encoding="utf-8"))
+                    _write_json_atomic(BASELINE_FILE, {
+                        "date": time.strftime("%Y-%m-%d"),
+                        "source": "上一轮价目（自动调价前，%s）"
+                                  % time.strftime("%Y-%m-%d %H:%M:%S"),
+                        "chat": old_doc.get("chat") or {},
+                    })
+                    new_doc = dict(old_doc)
+                    new_doc["chat"] = new_prices
+                    new_doc["auto_updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                    _write_json_atomic(PRICES_FILE, new_doc)
+                    prices = load_chat_prices()
+                    report = analyze(ctx, prices, cfg, constants, prev_costs=prev_costs)
+                    report["auto_repriced"] = auto_repriced
+                    bits = []
+                    for c in auto_repriced:
+                        bit = "%s %s %s→%s 分（成本 %.4g→%.4g）" % (
+                            c["model"], c["label"], c["old_price"], c["new_price"],
+                            c["old_cost"], c["new_cost"])
+                        if c.get("margin_pct") is not None:
+                            bit += "，毛利 %.1f%%" % c["margin_pct"]
+                        bits.append(bit)
+                    report["issues"].append({
+                        "key": "auto_price:" + ",".join(sorted(
+                            "%s:%s:%.7g" % (c["model"], c["field"], c["new_cost"])
+                            for c in auto_repriced
+                        )),
+                        "kind": "auto_price",
+                        "msg": "上游成本变了，已按当前配置自动调价：" + "；".join(bits),
+                    })
+                    print(time.strftime("%F %T"), "auto repriced:",
+                          [(c["model"], c["field"], c["old_price"], c["new_price"])
+                           for c in auto_repriced], flush=True)
+        except Exception as e:
+            print(time.strftime("%F %T"), "auto reprice failed:", str(e)[:200], flush=True)
 
     now = time.time()
     if "checked_at" in report:

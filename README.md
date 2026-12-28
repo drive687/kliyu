@@ -132,6 +132,21 @@
   - **轻点带回主聊天**：点击横幅调用 `POST /api/personas/<pid>/phone/reactions/<rid>/handoff`（幂等防重插），将吐槽写入主线 `messages` 并附带 `来自 <角色> 的手机 · <查看内容>` 胶囊，自动跳回 `#/chat/<pid>` 聚焦输入框，仅在接下来一轮对话中携带单句瞬态语境锚点，平时普通聊天零额外 token 负担。
 - **数据一致性**：主线消息编辑、重生成、截断、多选删除或删除角色时，同事务内通过 `phone_item_sources` 级联清理引用该消息的手机条目、标记 `needs_refresh=1`，并对任何在途预扣 100% 退款。
 - **版本**：BUILD `0.12.115-2026-12-27`；`?v=0.12.115`；SW `kliyu-v65-character-phone`（**仅 staging 测试环境，未合 main / 未上正式**）。
+## 0.12.135 上游调价自动跟价 + 利润线 53%（仅 staging）
+
+**用户：新的配置弄出来了，根据上游涨价降价自动调价，不要每次拉价格表才改；利润监控低于 53% 要提醒。**
+
+- **接受大客户 partner 价**：`upstream_check.py` 的 `/api/pricing` 之前只认 `fan`，2:10 升级大客户组后一直报“pricing_tier=partner，不是粉丝价 + 没有 data 列表”（后者是 `pricing_usable=false` 的连锁假警报，实际 data 48 条）。现在 `fan`/`partner` 都认；partner 的 `billing_expr` 就是大客户净价，不再乘倍率。仍拒绝不认识的 tier。
+- **新配置（0.12.131 最终价目）自动跟上游成本**：
+  - 新增 `pricing_policy.json`：25 个模型的**定价锚点成本**（当前这套价目定价时的 partner 成本；argon 标准/长上下文；qwen3.7-plus 是手工成本）。
+  - 每 30 分钟 `upstream_check.py` 成功拉价后，若某模型当前成本 ≠ 锚点成本，就按**原比例**自动算：`新售价 = ceil(旧售价 × 新成本 / 锚点成本)`，token in/out 各自算；argon 按 standard/long；不碰新模型/无锚点模型，不动图片价。不需要重启，price 文件每次请求都重读。
+  - 改价时轮转 `chat_prices_baseline.json` = 改前 `chat_prices.json`（`date` 设为当天）→ 前端「涨价 / 降价」标签自动出；并把锚点更新到新成本。若成本变但四舍五入后价格没变，只更新锚点，不改价不滋标签。
+  - 变动当天会推一条「🤖 已按当前配置自动调价」通知（同一成本 6h 静默，沿用 `_cooldown_h`）；同时原来“上游调价/利润变化”的提示还会按新价给毛利率。
+  - 本轮没改 `app.py` 页面/接口；只动运营脚本+价目锚点。`--json`/`--dry-run` 仍不写文件。
+- **利润预警线 53%**：`DEFAULT_TEXT_THRESHOLD` 50→**53**（图片仍 15）；线上 `/opt/kliyu/data/margin_alert_config.json` 的 `text_threshold_pct` 也要设 53（`--set-threshold 53`）。低于 53% 发「📉 利润预警」，消息内含现有售价 / 成本 / 要回到 53% 的保底售价。
+- 验证：`_test/test_012135_auto_pricing.py` **27 PASS**（partner 接受、最低毛利率 54.56% ≥53、53% 边界 53.06 不报 51.9 报、涨价 10% 97/485→107/534、降价 10%→88/437、argon→40/61、小数变化只更新锚点、e2e 写价格/轮 baseline/发通知 + 第二次不重复改）。
+- **仅 staging**；正式仍 0.12.125.1。`BUILD=0.12.135-2026-12-28`。
+
 ## 0.12.134 充值页订单号从 KY 开头（**staging**）
 
 - 用户反馈：一键复制订单号那里不要「订单号」三个字，从 `KY` 开头。`showOrder` 把 `#rc-pay-id` 从 `"订单号 " + o.id` 改成 `o.id`；复制按钮本来就复制纯订单号，没动。

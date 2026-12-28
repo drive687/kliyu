@@ -1,0 +1,182 @@
+{
+  "version": 1,
+  "note": "0.12.131 新价目配置的自动调价锚点。cost 是这套售价定下时的上游 partner 成本（元/百万 token；argon 为元/次；qwen3.7-plus 为手工成本）。上游成本一变化，upstream_check.py 就用 新售价=ceil(旧售价×新成本/锚点成本) 重算，并轮转 baseline。",
+  "source_version": "0.12.131-2026-12-28",
+  "models": {
+    "claude-sonnet-5-5": {
+      "kind": "token",
+      "cost": {
+        "in": 0.414,
+        "out": 2.07
+      }
+    },
+    "deepseek-flash": {
+      "kind": "token",
+      "cost": {
+        "in": 0.2024,
+        "out": 0.8096
+      }
+    },
+    "deepseek-v4-pro": {
+      "kind": "token",
+      "cost": {
+        "in": 11.803968,
+        "out": 35.411904
+      }
+    },
+    "gemini-4-argon": {
+      "kind": "per_call",
+      "cost": {
+        "standard": 0.16,
+        "long": 0.25
+      }
+    },
+    "gemini-3.8-flash": {
+      "kind": "token",
+      "cost": {
+        "in": 0.9936,
+        "out": 4.9312
+      }
+    },
+    "gemini-4-carbon": {
+      "kind": "token",
+      "cost": {
+        "in": 7.728,
+        "out": 38.502
+      }
+    },
+    "gemini-4-hydrogen": {
+      "kind": "token",
+      "cost": {
+        "in": 2.3736,
+        "out": 11.7576
+      }
+    },
+    "gemini-4-neon": {
+      "kind": "token",
+      "cost": {
+        "in": 9.4392,
+        "out": 47.1408
+      }
+    },
+    "glm-5.3-flash": {
+      "kind": "token",
+      "cost": {
+        "in": 3.726,
+        "out": 9.936
+      }
+    },
+    "gpt-6-astra": {
+      "kind": "token",
+      "cost": {
+        "in": 1.656,
+        "out": 8.28
+      }
+    },
+    "gpt-6.2-sol": {
+      "kind": "token",
+      "cost": {
+        "in": 0.8832,
+        "out": 4.3332
+      }
+    },
+    "gpt-6.3-astra": {
+      "kind": "token",
+      "cost": {
+        "in": 1.3248,
+        "out": 6.624
+      }
+    },
+    "mimo-v2.6-pro": {
+      "kind": "token",
+      "cost": {
+        "in": 1.242,
+        "out": 2.484
+      }
+    },
+    "minimax-m4": {
+      "kind": "token",
+      "cost": {
+        "in": 1.6836,
+        "out": 6.5044
+      }
+    },
+    "glm-5.3": {
+      "kind": "token",
+      "cost": {
+        "in": 2.5392,
+        "out": 7.9672
+      }
+    },
+    "glm-5.3-flashx": {
+      "kind": "token",
+      "cost": {
+        "in": 0.2024,
+        "out": 0.7544
+      }
+    },
+    "kimi-k3.1-pro": {
+      "kind": "token",
+      "cost": {
+        "in": 1.7112,
+        "out": 8.9332
+      }
+    },
+    "qwen3.7-plus": {
+      "kind": "token",
+      "cost": {
+        "in": 2.0184,
+        "out": 8.0388
+      }
+    },
+    "deepseek-v4.1-flash-abliterated": {
+      "kind": "token",
+      "cost": {
+        "in": 2.116,
+        "out": 7.2036
+      }
+    },
+    "glm-5.3-abliterated": {
+      "kind": "token",
+      "cost": {
+        "in": 10.304,
+        "out": 34.96
+      }
+    },
+    "glm-5.3-flash-uncensored": {
+      "kind": "token",
+      "cost": {
+        "in": 1.8952,
+        "out": 6.3112
+      }
+    },
+    "deepseek-v4.1-flash-1214-abliterated": {
+      "kind": "token",
+      "cost": {
+        "in": 2.576,
+        "out": 10.2856
+      }
+    },
+    "grok-4.7": {
+      "kind": "token",
+      "cost": {
+        "in": 0.7636,
+        "out": 2.2908
+      }
+    },
+    "grok-4.6": {
+      "kind": "token",
+      "cost": {
+        "in": 1.3064,
+        "out": 3.9284
+      }
+    },
+    "qwen3.8-flash": {
+      "kind": "token",
+      "cost": {
+        "in": 0.3956,
+        "out": 0.5152
+      }
+    }
+  }
+}
