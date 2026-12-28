@@ -115,6 +115,7 @@
 - 测试：`_test/test_012146_three_pool_tail.py` **54 PASS**（24+1 模型分池、采样值、A/B/C 补丁内容、A/B 用 system 插在最后 user 前、C 拼 tag 到 user 末、原 base 不变、尾注原文、标签剥离/跨 chunk 模拟、upstream_open 参数、主流程接线、BUILD）。
 - staging 实调（小提示「只回复 OK」）：gpt-6.2-sol A、deepseek-flash B、claude-sonnet-5-5 C、glm-5.3-flash A、kimi-k3.1-pro B、grok-4.7 A、mimo B、minimax B 都接受新采样参数并返回；gemini-3.8-flash C Flash 300 token 返回 OK；gemini-4-argon 900 token 返回 OK（先前 100/300 token 空回复不是报错）。qwen3.7-plus 上游返回 402 余额不足（不是参数错误，未验成）。
 - **staging**：`5507b35` 02:49:15 重启 active，health []；`/api/health` 0.12.146 / frontend 0.12.143。**正式仍 0.12.143（main ef425f5），没推 main。**
+- **staging API 级实测**：临时 story 角色 / 临时 session 用户 3；`claude-sonnet-5-5` 和 `glm-5.3-flash-uncensored` 各发一条 → 都 200，SSE 输出都是 `>` blockquote、没出现 `<sys_note>`；临时角色已删（staging 恢复原样）。`claude-sonnet-5-5` 571 completion tokens，`glm-5.3-flash-uncensored` 92 tokens（约 74 字，依然可能短，提示词是软约束）。
 
 ## 0.12.145 执行层 v1.4.1 + 破甲原指令恢复零改写（**仅 staging，未上正式**）
 
