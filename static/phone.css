@@ -830,14 +830,14 @@
 .ky-ios-update .ky-engraver{margin-bottom:10px}
 
 .ky-ios-hero{
-  position:relative;flex:none;display:flex;flex-direction:column;gap:10px;
-  padding:13px 13px 11px;margin-bottom:16px;border-radius:30px;color:var(--ios-ink);
+  position:relative;flex:none;display:flex;flex-direction:column;gap:8px;
+  padding:11px 13px 10px;margin-bottom:10px;border-radius:30px;color:var(--ios-ink);
   background:var(--ios-hero-bg);border:1px solid rgba(255,255,255,.3);
   -webkit-backdrop-filter:blur(12px) saturate(165%);backdrop-filter:blur(12px) saturate(165%);
   box-shadow:var(--ios-glass-glow),inset 0 1.1px 0 rgba(255,255,255,.52),inset 0 -.8px 0 rgba(255,255,255,.22);
 }
 .ky-ios-moods{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-.ky-ios-mood{aspect-ratio:1/1;border-radius:17px;overflow:hidden;border:.5px solid rgba(255,255,255,.3);box-shadow:0 6px 16px rgba(0,0,0,.22);background:#253342}
+.ky-ios-mood{height:clamp(70px,21vw,84px);border-radius:17px;overflow:hidden;border:.5px solid rgba(255,255,255,.3);box-shadow:0 6px 16px rgba(0,0,0,.22);background:#253342}
 .ky-ios-mood img{display:block;width:100%;height:100%;object-fit:cover}
 .ky-ios-herofoot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 4px}
 .ky-ios-herot{margin:0;font:600 14.5px/1.28 var(--ky-f-text);letter-spacing:-.005em;text-shadow:var(--ios-glass-text-shadow);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -845,11 +845,11 @@
 .ky-ios-ring{position:relative;width:30px;height:30px;display:grid;place-items:center;flex:none}
 .ky-ios-ring svg{position:absolute;inset:0;width:100%;height:100%}
 
-.ky-ios-mid{display:grid;grid-template-columns:1fr 1fr;gap:15px;align-items:start;margin-bottom:16px}
-.ky-ios-left4{display:grid;grid-template-columns:1fr 1fr;gap:15px 12px;justify-items:center}
+.ky-ios-mid{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:stretch;margin-bottom:10px}
+.ky-ios-left4{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;justify-items:center;align-content:space-between}
 .ky-ios-app{display:flex;flex-direction:column;align-items:center;gap:6px;transition:transform .16s var(--ky-ease-spring);color:var(--ios-ink);text-decoration:none}
 .ky-ios-app:active{transform:scale(.9)}
-.ky-ios-app .ky-sq{width:58px;height:58px;border-radius:16px;overflow:visible;box-shadow:0 9px 20px rgba(0,0,0,.3),0 2px 5px rgba(0,0,0,.15)}
+.ky-ios-app .ky-sq{width:54px;height:54px;border-radius:15px;overflow:visible;box-shadow:0 9px 20px rgba(0,0,0,.3),0 2px 5px rgba(0,0,0,.15)}
 .ky-ios-app .ky-sq::after{
   content:"";position:absolute;inset:0;border-radius:inherit;padding:1.4px;pointer-events:none;z-index:6;
   background:linear-gradient(136deg,rgba(255,255,255,.92),rgba(225,242,255,.35) 28%,rgba(255,255,255,.05) 54%,rgba(210,235,255,.42) 82%,rgba(255,255,255,.82));
@@ -863,7 +863,7 @@
 .ky-ios-app .ky-badge{pointer-events:none}
 
 .ky-ios-memowidget{
-  position:relative;width:100%;aspect-ratio:1/1.06;border-radius:27px;padding:14px 14px 12px;text-align:left;color:var(--ios-ink);
+  position:relative;width:100%;border-radius:27px;padding:13px 14px 11px;text-align:left;color:var(--ios-ink);
   background:rgba(16,22,32,.58);border:1px solid rgba(255,255,255,.27);
   -webkit-backdrop-filter:blur(18px) saturate(180%);backdrop-filter:blur(18px) saturate(180%);
   box-shadow:0 15px 36px rgba(0,0,0,.28),inset 0 1.1px 0 rgba(255,255,255,.44),inset 0 -.7px 0 rgba(255,255,255,.16);
@@ -878,13 +878,13 @@
 .ky-theme-morning-blossom .ky-ios-memowidget{background:rgba(255,255,255,.48);border-color:rgba(255,255,255,.8);box-shadow:0 15px 34px rgba(34,50,69,.18),inset 0 1.1px 0 rgba(255,255,255,.72)}
 .ky-theme-morning-blossom .ky-ios-hero{border-color:rgba(255,255,255,.75)}
 
-.ky-ios-bottomrow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;justify-items:center;margin-bottom:12px}
-.ky-ios-bottomrow .ky-ios-app .ky-sq{width:56px;height:56px;border-radius:16px}
+.ky-ios-bottomrow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;justify-items:center;margin-bottom:8px}
+.ky-ios-bottomrow .ky-ios-app .ky-sq{width:52px;height:52px;padding:6px;border-radius:15px}
 .ky-ios-bottomrow .ky-ios-applabel{font-size:11px}
 .ky-ios-bottomrow .ky-ios-more{display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--ios-ink);font:500 11px/1.2 var(--ky-f-text);text-shadow:var(--ios-glass-text-shadow)}
-.ky-ios-bottomrow .ky-ios-more .ky-ios-moreicon{width:56px;height:56px;border-radius:16px;display:grid;place-items:center;background:var(--ios-pill-bg);border:1px solid rgba(255,255,255,.35);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 9px 20px rgba(0,0,0,.22)}
+.ky-ios-bottomrow .ky-ios-more .ky-ios-moreicon{width:52px;height:52px;border-radius:16px;display:grid;place-items:center;background:var(--ios-pill-bg);border:1px solid rgba(255,255,255,.35);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 9px 20px rgba(0,0,0,.22)}
 
-.ky-ios-dockarea{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:8px}
+.ky-ios-dockarea{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:7px;padding-top:5px}
 .ky-ios-searchpill{
   position:relative;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 14px;border-radius:999px;
   color:var(--ios-ink);font:500 12px/1 var(--ky-f-text);background:var(--ios-pill-bg);border:1px solid rgba(255,255,255,.34);
@@ -893,11 +893,11 @@
 }
 .ky-ios-dock{
   width:100%;display:grid;grid-template-columns:repeat(4,1fr);justify-items:center;gap:10px;
-  padding:13px 16px;border-radius:34px;background:var(--ios-dock-bg);border:1px solid rgba(255,255,255,.28);
+  padding:9px 16px;border-radius:30px;background:var(--ios-dock-bg);border:1px solid rgba(255,255,255,.28);
   -webkit-backdrop-filter:blur(12px) saturate(195%);backdrop-filter:blur(12px) saturate(195%);
   box-shadow:0 18px 42px rgba(0,0,0,.3),inset 0 1.3px 0 rgba(255,255,255,.54),inset 0 -.8px 0 rgba(255,255,255,.2);
 }
-.ky-ios-dock .ky-sq{width:57px;height:57px;border-radius:16px}
+.ky-ios-dock .ky-sq{width:53px;height:53px;border-radius:15px}
 .ky-ios-dock .ky-ios-app{position:relative}
 .ky-ios-docklink{display:inline-flex;align-items:center;justify-content:center}
 .ky-ios-docklink .ky-sq-phone-brand{background:linear-gradient(180deg,#f6f3ec,#e4dfd2);color:#23343b}
@@ -916,3 +916,7 @@
 .ky-phone-page{height:calc(100svh - var(--top-notice-h,0px));min-height:0}
 .ky-phone-page .ky-iphone-outer{height:100%;min-height:0}
 @media (max-width:539px){.ky-phone-page .ky-iphone-outer{height:100%;min-height:0}}
+
+/* 0.12.152 · 手机页在有置顶公告时只有约 640px 高：把更新条按桌面密度收紧，保证首屏 Dock 不漏 */
+.ky-ios-update .ky-upd-strip{padding:5px 12px;margin-bottom:6px;font-size:11.5px}
+.ky-ios-update .ky-upd-btn{padding:4px 10px;font-size:11px}
