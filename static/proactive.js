@@ -56,6 +56,12 @@
     if (platform === "ios" && !isStandalone) {
       return "ios-need-install";
     }
+    // 0.12.133：安卓版 Edge 的 Web Push 目前是坏的——就算浏览器/系统通知都允许，
+    // pushManager.subscribe() 也会抛 "push service error"，或者给 https://permanently-removed.invalid/…
+    // 这种占位 endpoint（服务器根本送不到）。单独识别出来，别让它一直显示「尚未授权通知栏」。
+    if (platform === "android" && /\bEdgA\//i.test(ua)) {
+      return "edge-android";
+    }
     if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
       return "unsupported";
     }
@@ -127,10 +133,22 @@
     await navigator.serviceWorker.ready;
     var sub = await reg.pushManager.getSubscription();
     if (!sub) {
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey)
-      });
+      try {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidPublicKey)
+        });
+      } catch (subErr) {
+        var smsg = String((subErr && (subErr.message || subErr.name)) || subErr || "");
+        if (/push service|permission denied|could not connect|Registration failed/i.test(smsg)) {
+          throw new Error("这个浏览器注册推送服务失败（常见于安卓版 Edge）。请换 Chrome 或 Firefox 打开本站再试。");
+        }
+        throw subErr;
+      }
+    }
+    if (!sub || !sub.endpoint) throw new Error("这个浏览器没有给出推送地址，请换 Chrome 或 Firefox 再试。");
+    if (/^https:\/\/permanently-removed\.invalid/i.test(String(sub.endpoint))) {
+      throw new Error("这个浏览器给的是占位推送地址（安卓版 Edge 的已知问题），通知送不到。请换 Chrome 或 Firefox 打开本站再开启。");
     }
     var tz = "Asia/Shanghai";
     try {
@@ -155,7 +173,7 @@
       return '<div class="proactive-env-banner"><strong>当前在应用内置浏览器中，无法直接弹系统通知</strong>' +
         "请点右上角「···」选择「在浏览器中打开」：" +
         '<ul class="proactive-steps">' +
-        "<li><b>安卓手机</b>：用 Chrome、Edge 或手机自带浏览器打开，点允许即可。</li>" +
+        "<li><b>安卓手机</b>：用 Chrome、Firefox 或手机自带浏览器打开，点允许即可（安卓版 Edge 目前收不到网页推送）。</li>" +
         "<li><b>iPhone / iPad</b>：用 Safari 打开，添加到主屏幕后再从桌面打开。</li>" +
         "</ul></div>";
     }
@@ -165,6 +183,13 @@
         "<li>点击 Safari 底部的 <b>分享图标</b>（方框向上箭头）</li>" +
         "<li>选择「<b>添加到主屏幕</b>」，再从桌面图标打开，即可接收 " + esc(name) + " 的锁屏推送。</li>" +
         "</ol></div>";
+    }
+    if (env === "edge-android") {
+      return '<div class="proactive-env-banner"><strong>安卓版 Edge 目前收不到网页推送通知</strong>' +
+        "这不是你没开权限：就算「浏览器通知已允许 + 手机系统通知已允许」，安卓版 Edge 现在也送不到推送" +
+        "（它可能直接报 push service error，或者只给一个 permanently-removed.invalid 的占位地址）。" +
+        "请把本站链接复制到 <b>Chrome</b>、<b>Firefox</b> 或手机自带浏览器打开，再点「开启通知栏提醒」；" +
+        "同一个账号，换一个浏览器重新开启就可以。</div>";
     }
     if (env === "denied") {
       if (platform === "android") {
@@ -181,7 +206,7 @@
     if (env === "unsupported") {
       if (platform === "android") {
         return '<div class="proactive-env-banner"><strong>当前安卓浏览器暂不支持网页通知栏推送</strong>' +
-          "部分精简/厂商自带浏览器会屏蔽网页推送，建议复制本站链接到 <b>Chrome、Edge 或 Firefox</b> 打开，点允许即可直接收到通知栏消息（无需装 App）。</div>";
+          "部分精简/厂商自带浏览器会屏蔽网页推送，建议复制本站链接到 <b>Chrome、Firefox 或手机自带浏览器</b> 打开，点允许即可直接收到通知栏消息（无需装 App；安卓版 Edge 目前收不到网页推送）。</div>";
       }
       return '<div class="proactive-env-banner"><strong>当前浏览器不支持网页通知推送</strong>' +
         "请更换为最新版 <b>Chrome、Edge、Firefox 或 Safari</b> 打开本站。</div>";
@@ -203,7 +228,7 @@
     return '<details class="proactive-guide">' +
       "<summary>不同设备怎么开启通知栏？（安卓 / 电脑 / iPhone）</summary>" +
       '<div class="proactive-guide-body">' +
-        "<p><b>安卓手机（华为 / 小米 / OPPO / vivo / 三星等）</b>：无需装 App。用 <b>Chrome、Edge 或支持推送的系统浏览器</b>打开本站，点上方开启并选择「允许」即可；建议在手机「设置 → 通知」打开该浏览器的锁屏与横幅通知。</p>" +
+        "<p><b>安卓手机（华为 / 小米 / OPPO / vivo / 三星等）</b>：无需装 App。用 <b>Chrome、Firefox 或支持推送的系统浏览器</b>打开本站（安卓版 Edge 目前收不到网页推送，别用它），点上方开启并选择「允许」即可；建议在手机「设置 → 通知」打开该浏览器的锁屏与横幅通知。</p>" +
         "<p><b>Windows / Mac 电脑</b>：用 Chrome、Edge、Firefox 或 Safari 打开本站，点开启并允许通知即可在电脑右上/右下角收到提醒。</p>" +
         "<p><b>iPhone / iPad（iOS 16.4+）</b>：用 Safari 打开 → 点底部分享 →「添加到主屏幕」→ 从桌面图标进入后再点开启。</p>" +
         "<p><b>微信 / QQ / 小红书内打开</b>：内置网页不支持推送，需先点右上角「···」→「在浏览器中打开」。</p>" +
@@ -335,7 +360,9 @@
 
     var statusHtml = isSubscribed
       ? '<span class="proactive-status-pill">● 通知栏已连接</span>'
-      : '<span class="proactive-status-pill is-off">○ 尚未授权通知栏</span>';
+      : (env === "edge-android"
+          ? '<span class="proactive-status-pill is-off">○ 安卓版 Edge 收不到网页推送，请换 Chrome / Firefox</span>'
+          : '<span class="proactive-status-pill is-off">○ 尚未授权通知栏</span>');
 
     var authActionHtml = "";
     if (env === "ready" || (env === "granted" && !isSubscribed)) {

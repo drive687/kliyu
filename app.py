@@ -76,7 +76,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.132-2026-12-28"
+BUILD = "0.12.133-2026-12-28"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -7446,6 +7446,12 @@ class Handler(BaseHTTPRequestHandler):
         auth = str(keys.get("auth") or "").strip()
         if not endpoint.startswith("https://") or not p256dh or not auth:
             raise ApiError(400, "无效的浏览器推送订阅参数。")
+        # 0.12.133：安卓版 Edge 的 pushManager.subscribe() 会给占位 endpoint
+        # https://permanently-removed.invalid/…（它不是真的推送服务，服务器送不到）。
+        # 以前会当成正常订阅存下来 → 界面显示「已连接」但永远收不到。这里直接 400 告诉玩家换浏览器。
+        _ep_host = (urlparse(endpoint).hostname or "").lower()
+        if _ep_host.endswith(".invalid") or _ep_host == "permanently-removed.invalid":
+            raise ApiError(400, "这个浏览器给的是占位推送地址（安卓版 Edge 的已知问题），通知送不到。请换 Chrome / Firefox 或电脑浏览器打开本站再开启通知栏。")
         tz = str(body.get("timezone") or "Asia/Shanghai").strip()[:64] or "Asia/Shanghai"
         ua_hint = str(self.headers.get("User-Agent") or "")[:180]
         persona_id = int(body.get("persona_id") or 0)
