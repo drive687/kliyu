@@ -77,8 +77,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.138：新用户赠送名额 800 → 1500（金额仍 ¥0.20）。
-BUILD = "0.12.138-2026-12-28"
+# 0.12.139：邮箱验证改 6 位验证码；安装页加小米/HyperOS 排障；充值提示补「已确认付款」。
+BUILD = "0.12.139-2026-12-28"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -407,6 +407,9 @@ except ValueError:
     SMTP_PORT = 465
 MAIL_FROM_NAME = "跨领域"
 VERIFY_TTL_H = 48
+# 0.12.139：邮箱验证从链接改成 6 位验证码（10 分钟、错 5 次失效）。
+VERIFY_CODE_TTL_MIN = 10
+VERIFY_CODE_MAX_ATTEMPTS = 5
 RESET_TTL_MIN = 30
 PAY_CALLBACK_TOKEN = os.environ.get("KY_PAY_CALLBACK_TOKEN", "").strip()
 WECHAT_RECHARGE_ENABLED = (
@@ -460,6 +463,35 @@ def send_mail(to: str, subject: str, body: str) -> bool:
     except Exception as e:
         print("mail failed: %s" % str(e)[:160], flush=True)
         return False
+
+
+def _is_verify_code(value: str) -> bool:
+    return bool(re.fullmatch(r"\d{6}", str(value or "")))
+
+
+def _new_verify_code(conn: sqlite3.Connection) -> str:
+    """生成未被其他未验证用户占用的 6 位数字验证码。"""
+    for _ in range(30):
+        code = "%06d" % secrets.randbelow(1000000)
+        hit = conn.execute(
+            "SELECT 1 FROM users WHERE verify_token = ? AND verified = 0 LIMIT 1", (code,)
+        ).fetchone()
+        if not hit:
+            return code
+    return "%06d" % secrets.randbelow(1000000)
+
+
+def verify_code_email_body(code: str, offer: str) -> str:
+    return (
+        "你好，\n\n欢迎来到跨领域。\n\n"
+        "你的邮箱验证码是：%s\n\n"
+        "%d 分钟内有效，只能使用一次。请回到注册页面填入这个验证码。\n"
+        "如果页面已经关闭，重新登录后填这个验证码也可以。\n"
+        "验证完成后会送你 %s。\n"
+        "直接回复这封邮件不会完成验证；有问题请加 QQ 群 467086608。\n"
+        "如果不是你注册的，忽略这封邮件即可。\n"
+        % (code, VERIFY_CODE_TTL_MIN, offer)
+    )
 
 
 def _read_price_table(path: Path) -> Dict[str, Dict[str, Any]]:
@@ -961,6 +993,7 @@ CREATE TABLE IF NOT EXISTS users (
     verified INTEGER NOT NULL DEFAULT 0,
     verify_token TEXT NOT NULL DEFAULT '',
     verify_expires INTEGER NOT NULL DEFAULT 0,
+    verify_attempts INTEGER NOT NULL DEFAULT 0,
     reset_token TEXT NOT NULL DEFAULT '',
     reset_expires INTEGER NOT NULL DEFAULT 0,
     seed_done INTEGER NOT NULL DEFAULT 0,
@@ -1197,6 +1230,7 @@ def init_db() -> None:
             ("verified", "ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0"),
             ("verify_token", "ALTER TABLE users ADD COLUMN verify_token TEXT NOT NULL DEFAULT ''"),
             ("verify_expires", "ALTER TABLE users ADD COLUMN verify_expires INTEGER NOT NULL DEFAULT 0"),
+            ("verify_attempts", "ALTER TABLE users ADD COLUMN verify_attempts INTEGER NOT NULL DEFAULT 0"),
             ("reset_token", "ALTER TABLE users ADD COLUMN reset_token TEXT NOT NULL DEFAULT ''"),
             ("reset_expires", "ALTER TABLE users ADD COLUMN reset_expires INTEGER NOT NULL DEFAULT 0"),
             ("seed_done", "ALTER TABLE users ADD COLUMN seed_done INTEGER NOT NULL DEFAULT 0"),
@@ -4163,7 +4197,7 @@ class Handler(BaseHTTPRequestHandler):
     def require_verified(self) -> sqlite3.Row:
         u = self.require_user()
         if not u["verified"]:
-            raise ApiError(403, "请先验证邮箱：去邮箱点验证链接，或在验证页点重新发送。")
+            raise ApiError(403, "请先验证邮箱：去邮箱查看 6 位验证码，在验证页填入；或点重新发送验证码。")
         return u
 
     def require_recharge_open(self) -> None:
@@ -4605,12 +4639,12 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "密码至少 8 位。")
         if not body.get("age_ok"):
             raise ApiError(400, "请勾选确认你已满 18 岁。")
-        vtoken = secrets.token_urlsafe(32)
-        vexp = now_ts() + VERIFY_TTL_H * 3600
         signup_ip = self.client_ip()
         with _db_lock, db() as conn:
             if conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
                 raise ApiError(409, "这个邮箱已经注册过了，直接登录吧。")
+            vtoken = _new_verify_code(conn)
+            vexp = now_ts() + VERIFY_CODE_TTL_MIN * 60
             pwhash, salt = hash_password(password)
             cur = conn.execute(
                 "INSERT INTO users(email, pwhash, salt, balance_cents, is_admin, created_at, "
@@ -4622,15 +4656,8 @@ class Handler(BaseHTTPRequestHandler):
             row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
             signup_bonus = register_bonus_status(conn)
             offer = register_bonus_offer(conn)
-        link = "%s/#/verify?token=%s" % (SITE_URL.rstrip("/"), vtoken)
-        body_text = (
-            "你好，\n\n欢迎来到跨领域。\n\n"
-            "点下面的链接验证邮箱（48 小时内有效）：\n%s\n\n"
-            "验证完成后会送你 %s。\n"
-            "直接回复这封邮件不会完成验证；有问题请加 QQ 群 467086608。\n"
-            "如果不是你注册的，忽略这封邮件即可。\n" % (link, offer)
-        )
-        mailed = send_mail(email, "【跨领域】请验证你的邮箱", body_text)
+        body_text = verify_code_email_body(vtoken, offer)
+        mailed = send_mail(email, "【跨领域】邮箱验证码", body_text)
         return self.send_json(200, {"ok": True, "user": user_payload(row),
                                     "mail_sent": mailed, "signup_bonus": signup_bonus},
                               [session_cookie_header(uid)])
@@ -4658,18 +4685,54 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_verify_email(self) -> None:
         body = self.read_json()
-        token = str(body.get("token") or "").strip()
-        if not token:
-            raise ApiError(400, "缺少验证 token。")
+        raw_token = str(body.get("token") or "").strip()
+        email = clean_text(body.get("email"), 200).lower()
+        code = str(body.get("code") or "").strip()
+        # 旧邮件里的 43 位 token 继续可用；新的 6 位数字验证码必须带 email + code。
+        use_legacy_token = bool(raw_token) and not _is_verify_code(raw_token)
+        if not use_legacy_token and not (email and code):
+            raise ApiError(400, "请填写邮箱和 6 位验证码。")
+        if not use_legacy_token and not _is_verify_code(code):
+            raise ApiError(400, "验证码是 6 位数字。")
         seeded = 0
         bonus = 0
         with _db_lock, db() as conn:
-            u = conn.execute("SELECT * FROM users WHERE verify_token = ?", (token,)).fetchone()
-            if not u:
-                raise ApiError(400, "链接无效或已使用。")
+            if use_legacy_token:
+                u = conn.execute("SELECT * FROM users WHERE verify_token = ?", (raw_token,)).fetchone()
+                if not u:
+                    raise ApiError(400, "链接无效或已使用。")
+            else:
+                u = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+                if not u:
+                    raise ApiError(400, "邮箱或验证码不对。")
+                if not u["verified"]:
+                    attempts = int(u["verify_attempts"] or 0)
+                    expected = str(u["verify_token"] or "").strip()
+                    if attempts >= VERIFY_CODE_MAX_ATTEMPTS:
+                        raise ApiError(400, "验证码错误次数太多，请重新发送验证码。")
+                    if not _is_verify_code(expected):
+                        raise ApiError(400, "验证码已失效，请重新发送验证码。")
+                    if int(u["verify_expires"] or 0) < now_ts():
+                        raise ApiError(400, "验证码过期了，请重新发送验证码。")
+                    if not secrets.compare_digest(expected, code):
+                        attempts += 1
+                        if attempts >= VERIFY_CODE_MAX_ATTEMPTS:
+                            conn.execute(
+                                "UPDATE users SET verify_attempts = ?, verify_token = '', "
+                                "verify_expires = 0 WHERE id = ?", (attempts, u["id"]))
+                        else:
+                            conn.execute(
+                                "UPDATE users SET verify_attempts = ? WHERE id = ?",
+                                (attempts, u["id"]))
+                        conn.commit()
+                        if attempts >= VERIFY_CODE_MAX_ATTEMPTS:
+                            raise ApiError(400, "验证码错误次数太多，请重新发送验证码。")
+                        raise ApiError(400, "验证码不对，再试一次。")
             if not u["verified"]:
                 if int(u["verify_expires"] or 0) < now_ts():
-                    raise ApiError(400, "验证链接过期了，请重新发送验证邮件。")
+                    if use_legacy_token:
+                        raise ApiError(400, "验证链接过期了，请重新发送验证码。")
+                    raise ApiError(400, "验证码过期了，请重新发送验证码。")
                 ip = (u["signup_ip"] or "").strip()
                 same_ip_used = False
                 if ip:
@@ -4682,7 +4745,8 @@ class Handler(BaseHTTPRequestHandler):
                 bal_after = int(u["balance_cents"] or 0) + bonus
                 conn.execute(
                     "UPDATE users SET verified = 1, verify_token = '', verify_expires = 0, "
-                    "bonus_cents = ?, balance_cents = balance_cents + ? WHERE id = ?",
+                    "verify_attempts = 0, bonus_cents = ?, balance_cents = balance_cents + ? "
+                    "WHERE id = ?",
                     (bonus, bonus, u["id"]),
                 )
                 if bonus:
@@ -4708,33 +4772,33 @@ class Handler(BaseHTTPRequestHandler):
         token = ""
         with _db_lock, db() as conn:
             u = conn.execute(
-                "SELECT id, verified, verify_token, verify_expires FROM users WHERE email = ?",
+                "SELECT id, verified, verify_token, verify_expires, verify_attempts "
+                "FROM users WHERE email = ?",
                 (email,),
             ).fetchone()
             if u and not u["verified"]:
                 now = now_ts()
                 old_token = str(u["verify_token"] or "").strip()
                 old_exp = int(u["verify_expires"] or 0)
-                if old_token and old_exp > now:
-                    # 0.12.96：重发沿用仍然有效的同一个 token 并续期。
-                    # 用户连点「重新发送」时，刚收到的上一封邮件链接不会立刻变成「无效或已使用」。
+                old_attempts = int(u["verify_attempts"] or 0)
+                if (_is_verify_code(old_token) and old_exp > now
+                        and old_attempts < VERIFY_CODE_MAX_ATTEMPTS):
+                    # 0.12.96：重发沿用仍有效的旧凭据并续期；验证码同样沿用这 6 位。
                     token = old_token
                 else:
-                    token = secrets.token_urlsafe(32)
-                exp = now + VERIFY_TTL_H * 3600
-                conn.execute("UPDATE users SET verify_token = ?, verify_expires = ? WHERE id = ?",
-                             (token, exp, u["id"]))
+                    token = _new_verify_code(conn)
+                exp = now + VERIFY_CODE_TTL_MIN * 60
+                conn.execute(
+                    "UPDATE users SET verify_token = ?, verify_expires = ?, verify_attempts = 0 "
+                    "WHERE id = ?",
+                    (token, exp, u["id"]),
+                )
             signup_bonus = register_bonus_status(conn)
             offer = register_bonus_offer(conn)
         mailed = False
         if u and not u["verified"]:
-            link = "%s/#/verify?token=%s" % (SITE_URL.rstrip("/"), token)
-            body_text = (
-                "你好，\n\n这是重新发送的邮箱验证链接（48 小时内有效）：\n%s\n\n"
-                "验证完成后会送你 %s。\n"
-                "直接回复这封邮件不会完成验证；有问题请加 QQ 群 467086608。\n" % (link, offer)
-            )
-            mailed = send_mail(email, "【跨领域】请验证你的邮箱", body_text)
+            body_text = verify_code_email_body(token, offer)
+            mailed = send_mail(email, "【跨领域】邮箱验证码", body_text)
         return self.send_json(200, {"ok": True, "mail_sent": mailed,
                                     "signup_bonus": signup_bonus})
 

@@ -4346,7 +4346,7 @@
         '<section class="auth-card">' +
           '<p class="eyebrow">' + (isReg ? "第一次来" : "欢迎回来") + "</p>" +
           "<h1>" + (isReg ? "先给自己留个位置。" : "回到你的角色身边。") + "</h1>" +
-          '<p class="lede">跨领域现在需要账号。邮箱是登录名，验证邮件会发到它，也是找回密码的地方。' +
+          '<p class="lede">跨领域现在需要账号。邮箱是登录名，验证码会发到它，也是找回密码的地方。' +
             signupBonusCopy("login") + "</p>" +
           '<form id="auth-form" class="auth-form" novalidate>' +
             '<div class="field"><label for="auth-email">邮箱</label>' +
@@ -4667,7 +4667,7 @@
         if (!el) return;
         el.classList.toggle("is-closed", rechargeClosed);
         el.textContent = rechargeClosed ? rechargeNotice
-          : "充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。";
+          : "充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。由于未人工手动批阅，下单后一定要点已确认付款，以免订单失效。";
       }
 
       app.innerHTML = '<div class="page wallet-page">' + topbarHTML() +
@@ -4676,7 +4676,7 @@
             '<h1>充一点，接着聊。</h1>' +
             '<p class="lede">按模型用量扣费。跨领域的余额独立，只在跨领域用。</p></div>' +
           '<p class="wallet-notice' + (rechargeClosed ? " is-closed" : "") + '" role="note" id="rc-wallet-notice">' +
-            esc(rechargeClosed ? rechargeNotice : "充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。") + '</p>' +
+            esc(rechargeClosed ? rechargeNotice : "充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。由于未人工手动批阅，下单后一定要点已确认付款，以免订单失效。") + '</p>' +
           '<section class="wallet-card wallet-balance-card"><span class="eyebrow">当前余额</span>' +
             '<div class="wallet-balance" id="wallet-balance">' + esc(money(state.user.balance_cents)) + "</div>" +
             '<p class="muted">订单号以 KY- 开头；订单和余额都在这里单独记账。</p></section>' +
@@ -5353,12 +5353,26 @@
         "</ol>" +
         '<p class="muted small">Safari 17+：菜单栏「文件」→「添加到程序坞」。</p>';
     }
+    var xiaomiHelp = android ? (
+      '<details style="margin-top:16px">' +
+        '<summary>红米 / 小米（HyperOS）装到桌面没图标？点这里。</summary>' +
+        '<ol class="install-steps">' +
+          "<li>设置 → 应用设置 → <strong>默认应用 → 桌面</strong> → 选「系统桌面」。</li>" +
+          "<li>设置 → 应用管理 → Chrome → 权限管理 → 其他权限 → <strong>桌面快捷方式</strong> → 始终允许。</li>" +
+          "<li>设置 → 应用设置 → 特殊权限 → <strong>安装未知应用</strong> → Chrome → 允许。</li>" +
+          "<li>强行停止 Chrome 再打开，回到这页重新「安装应用 / 添加到主屏幕」。</li>" +
+        "</ol>" +
+        '<p class="muted small">小米自带浏览器只能建普通快捷方式；要全屏图标请用 Chrome。' +
+          "装了没图标，多半是「桌面快捷方式」权限或默认桌面没设好。</p>" +
+      "</details>"
+    ) : "";
     app.innerHTML = '<div class="page auth-page">' + topbarHTML() +
       '<main class="auth-main"><section class="auth-card">' +
         '<p class="eyebrow">安装到桌面</p>' +
         "<h1>把它装到桌面上。</h1>" +
         '<p class="lede">装成一个应用：从桌面图标打开，独立窗口，没有地址栏。</p>' +
         main +
+        xiaomiHelp +
         '<div class="wallet-actions">' +
           (stand ? "" : '<button type="button" class="btn btn-ink" id="install-one">一键安装</button>') +
           '<button type="button" class="btn btn-ghost" id="install-copy">复制网址</button>' +
@@ -5838,6 +5852,7 @@
     state.chat = null;
     if (state.user && state.user.verified) { location.replace("#/"); return; }
     if (token) {
+      // 旧邮件里的 #/verify?token= 链接仍兼容（新邮件已改发 6 位验证码）。
       app.innerHTML = '<div class="loading">正在验证邮箱……</div>';
       api("/api/verify", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -5863,24 +5878,60 @@
     }
     if (!state.user) { location.replace("#/login"); return; }
     var mailNote = state.verifyMailSent === false
-      ? '<p class="auth-warn">刚才的验证邮件没发出去。可以点下面重新发送。</p>'
-      : (state.verifyMailSent === true ? '<p class="muted small">验证邮件已发出，去收件箱看看，也看一下垃圾箱。</p>' : "");
+      ? '<p class="auth-warn">刚才的验证码邮件没发出去。可以点下面重新发送。</p>'
+      : (state.verifyMailSent === true ? '<p class="muted small">验证码已发到邮箱，去收件箱看看，也看一下垃圾箱。</p>' : "");
     state.verifyMailSent = null;
     var pageSeq = state.renderSeq;
     app.innerHTML = '<div class="page auth-page">' + topbarHTML() +
       '<main class="auth-main"><section class="auth-card">' +
         '<p class="eyebrow">还差一步</p>' +
-        "<h1>去邮箱里点一下那条链接。</h1>" +
-        '<p class="lede">验证邮件发到了 <strong>' + esc(state.user.email) + "</strong>，48 小时内有效。" +
+        "<h1>填一下邮箱验证码。</h1>" +
+        '<p class="lede">验证码已发到 <strong>' + esc(state.user.email) + "</strong>，10 分钟内有效。" +
           signupBonusCopy("verify") + "</p>" +
-        '<p class="muted small">请点击邮件里的验证链接；直接回复邮件不会完成验证。</p>' +
+        '<form id="verify-code-form" class="auth-form" novalidate>' +
+          '<div class="field"><label for="verify-code">6 位邮箱验证码</label>' +
+            '<input id="verify-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="例如 123456"></div>' +
+          '<button type="submit" class="btn btn-ink auth-submit" id="verify-code-submit">验证邮箱</button>' +
+        "</form>" +
         mailNote +
-        '<p class="muted small">如果已经在手机或另一个浏览器点过邮件里的链接，这个页面几秒内会自动跳到角色列表；也可以点下面手动刷新。</p>' +
-        '<button type="button" class="btn btn-ghost auth-submit" id="verify-check" style="margin-top:10px">我已点过验证，刷新状态</button>' +
-        '<button type="button" class="btn btn-ink auth-submit" id="verify-resend">重新发送验证邮件</button>' +
+        '<p class="muted small">验证码在邮件正文里，直接回复邮件不会完成验证；没有收到就看下垃圾箱，或点下面重发。</p>' +
+        '<button type="button" class="btn btn-ghost auth-submit" id="verify-resend" style="margin-top:10px">重新发送验证码</button>' +
         '<button type="button" class="btn btn-ghost auth-submit" id="verify-logout" style="margin-top:10px">退出登录</button>' +
         '<p class="auth-alt"><a href="#/login">用另一个账号登录</a></p>' +
       "</section></main></div>";
+    var codeInput = $("#verify-code");
+    if (codeInput) {
+      codeInput.focus();
+      codeInput.addEventListener("input", function () {
+        this.value = String(this.value || "").replace(/\D/g, "").slice(0, 6);
+      });
+    }
+    $("#verify-code-form").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var code = String($("#verify-code").value || "").trim();
+      if (!/^\d{6}$/.test(code)) { showToast("请输入 6 位数字验证码。", 3600); return; }
+      var btn = $("#verify-code-submit");
+      btn.disabled = true;
+      btn.textContent = "正在验证…";
+      api("/api/verify", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: state.user.email, code: code })
+      }).then(function (data) {
+        state.user = data.user;
+        if (data.signup_bonus) state.signupBonus = data.signup_bonus;
+        var bits = [];
+        if (data.bonus_cents) bits.push(money(data.bonus_cents) + " 余额");
+        if (data.seeded) bits.push(data.seeded + " 个示例角色");
+        showToast(bits.length ? "邮箱验证成功，已到账：" + bits.join(" + ") + "。" : "邮箱验证成功。", 5200);
+        location.replace("#/");
+      }).catch(function (err) {
+        btn.disabled = false;
+        btn.textContent = "验证邮箱";
+        showToast(err.message || "验证失败，再试一次。", 4500);
+        var inp = $("#verify-code");
+        if (inp) inp.focus();
+      });
+    });
     $("#verify-resend").addEventListener("click", function () {
       var btn = this;
       btn.disabled = true;
@@ -5889,7 +5940,7 @@
         body: JSON.stringify({ email: state.user.email })
       }).then(function (d) {
         btn.disabled = false;
-        showToast(d.mail_sent ? "验证邮件已重发。" : "邮件没发出去，稍后再试。", 4200);
+        showToast(d.mail_sent ? "验证码已重发。" : "邮件没发出去，稍后再试。", 4200);
       }).catch(function (err) {
         btn.disabled = false;
         showToast(err.message || "发送失败。", 4200);
@@ -5907,20 +5958,10 @@
         return false;
       }).catch(function () { return false; });
     };
-    var poll = setInterval(function () {
-      if (pageSeq !== state.renderSeq) { clearInterval(poll); return; }
+    setInterval(function () {
+      if (pageSeq !== state.renderSeq) return;
       checkVerified();
     }, 2500);
-    $("#verify-check").addEventListener("click", function () {
-      var btn = this;
-      btn.disabled = true;
-      checkVerified().then(function (ok) {
-        if (!ok && pageSeq === state.renderSeq) {
-          btn.disabled = false;
-          showToast("还没看到验证完成。再等几秒，或者重新发送邮件。", 4200);
-        }
-      });
-    });
     $("#verify-logout").addEventListener("click", function () {
       api("/api/logout", { method: "POST" }).then(function (d) {
         state.user = null;
