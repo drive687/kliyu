@@ -4667,7 +4667,7 @@
         if (!el) return;
         el.classList.toggle("is-closed", rechargeClosed);
         el.textContent = rechargeClosed ? rechargeNotice
-          : "充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。由于未人工手动批阅，下单后一定要点已确认付款，以免订单失效。";
+          : "充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。由于为人工手动批阅，下单后一定要点已确认付款，以免订单失效。";
       }
 
       app.innerHTML = '<div class="page wallet-page">' + topbarHTML() +
@@ -4676,7 +4676,7 @@
             '<h1>充一点，接着聊。</h1>' +
             '<p class="lede">按模型用量扣费。跨领域的余额独立，只在跨领域用。</p></div>' +
           '<p class="wallet-notice' + (rechargeClosed ? " is-closed" : "") + '" role="note" id="rc-wallet-notice">' +
-            esc(rechargeClosed ? rechargeNotice : "充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。由于未人工手动批阅，下单后一定要点已确认付款，以免订单失效。") + '</p>' +
+            esc(rechargeClosed ? rechargeNotice : "充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。由于为人工手动批阅，下单后一定要点已确认付款，以免订单失效。") + '</p>' +
           '<section class="wallet-card wallet-balance-card"><span class="eyebrow">当前余额</span>' +
             '<div class="wallet-balance" id="wallet-balance">' + esc(money(state.user.balance_cents)) + "</div>" +
             '<p class="muted">订单号以 KY- 开头；订单和余额都在这里单独记账。</p></section>' +
