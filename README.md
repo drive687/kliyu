@@ -12,7 +12,7 @@
 |---|---|---|
 | 整理 | GLM 5.3 FlashX（`glm-5.3-flashx`，领域上游） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
 | 创意 | GLM 5.3 FlashX（`glm-5.3-flashx`，领域上游） | 只补空字段：一句话、开场白、当前场景、示例对话 |
-| 聊天（默认） | Claude Sonnet 5.5（`claude-sonnet-5-5`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
+| 聊天（默认） | Gemini 3.8 Flash（`gemini-3.8-flash`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
 | 角色发图 | GPT Image 2.5（`gpt-image-2.5`） | P8 `photo` 块自动出 1K 图，**43 分/张**；手动「生成插画」同价 |
 | 备选 | DeepSeek Flash（`deepseek-flash`） | 玩家选的模型（或整理/创意的主模型）打不开或空回复时，自动顶上 |
 | 长期记忆整理 | GLM 5.3 FlashX（`glm-5.3-flashx`，领域上游） | 把旧记忆 + 新对话合并成 summary / state / facts；导入旧对话也用它（可用 `KY_MEMORY_MODEL` 覆盖） |
@@ -101,6 +101,17 @@
 - **修复**：未设 `KY_MEMORY_MODEL` 时，记忆整理默认改用 `glm-5.3-flashx`（领域上游，输入/输出 ¥0.17 / ¥0.63 每百万，和 DeepSeek Flash 几乎同价）；`MEMORY_MAX_TOKENS=2400`；解析失败会用「重新只回 JSON」再试一次；`upstream_text(..., meta=...)` 可回填 finish_reason / reasoning tokens；`data/memory_failures.log` 记失败的长度/token（**不写对话正文**）。
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
+
+## 0.12.147 下掉 qwen3.7+不鸣 key；默认 Gemini 3.8 Flash；活动公告（**上线正式**）
+
+- 用户 02:59：「下掉 qwen3.7，把不鸣的 key 删了，不要他了；默认模型换成 Gemini3.8flash；更新活动公告：本次更新我们提升了文风指令，角色对话默认模型从 Claude 切换为 Gemini3.8flash，让玩家们更好去感受。同时我们希望能征集到玩家们意见，让我们跨领域更进一步，给玩家更好的体验感。弄完这些上线正式。」
+- **qwen3.7-plus / 不鸣**：`DISABLED_CHAT_MODELS` 加 `qwen3.7-plus`；删掉 `BUMING_BASE`、`BUMING_KEY`、`BUMING_CHAT_MODELS`、`EXTRA_CHAT_MODELS`、`_with_extra_chat_models` 和 `upstream_open` 的 Buming 分支；health 去掉 `buming_configured`；`upstream_check.py` 不再读/查 buming（默认 disabled 带 qwen；手工成本表清空；members 组只剩 zl/pojia）。**staging+正式 app.env 的 `KY_BUMING_KEY`、`KY_BUMING_BASE` 两行已删**（key 不再在服务器 env 里）。旧 `chat_prices*.json` / `pricing_policy.json` 的 qwen 存档行没删，但它已经 disabled，不会进目录、不会被 `upstream_check` 当 active。
+- **默认 Gemini 3.8 Flash**：`CHAT_MODEL` 代码默认从 `claude-sonnet-5-5` 改 `gemini-3.8-flash`；staging+正式 `KY_CHAT_MODEL` 也改成 `gemini-3.8-flash`。数据迁移：两库所有 `chat_model='claude-sonnet-5-5'` 的 `personas` 改成 `gemini-3.8-flash`（staging 34 / 正式 12837），`multi_worlds` 同样改（staging 4 / 正式 182）；其它手动选择的模型不动；`qwen3.7-plus` 旧角色为 0。迁移前 DB 备份 + app.env 备份。
+- **活动公告**：`ACTIVITY_NOTICE_ID` 从 `2026-12-25-free-parse` 换 `2026-12-29-v141-gemini-feedback`（老用户老 seen 里没这个 id，所以重新亮红点）；活动公告文案换新（见下），旧「破甲组…免单」文案删；加站内 `<a href="#/feedback">意见收集箱</a>` 与 QQ 群 467086608：
+  > 本次更新我们提升了文风指令，角色对话默认模型从 Claude 切换为 Gemini 3.8 Flash，让玩家们更好地感受故事与角色。同时，我们希望能征集到玩家们的意见，让「跨领域」更进一步，给玩家更好的体验感。欢迎到站内 意见收集箱 或 QQ 群 467086608 留言。
+- 前端：`static/app.js` 改活动公告；index 10 处 `?v=0.12.147`；SW `kliyu-v88-gemini-default-feedback`；frontend_version 0.12.147。BUILD `0.12.147-2026-12-29`。
+- 同时把 staging 卡着的 0.12.144–0.12.146（v1.4.1 执行层、破甲对齐补丁、三池路由+滑动尾注）一起带上正式。
+- 验证：`_test/test_012147_defaults_announcement.py` **19 PASS**（CHAT_MODEL 默认、qwen disabled/不在目录、无 BUMING refs、模型 API default+无 qwen、公告新 id/新文案/反馈链接/旧活动文案消失、frontend/index/SW/BUILD）；`_test/test_012146_three_pool_tail.py` **53 PASS**、`_test/test_012145_rule_v141.py` **30 PASS**、`_test/test_012143_story_blockquote.py` **16 PASS**。
 
 ## 0.12.146 v1.4.1 后端三池路由 + 滑动尾注（**仅 staging，未上正式**）
 
@@ -1572,7 +1583,7 @@ python3 app.py
 |---|---|---|
 | `KY_ZL_KEY` | 无（必须） | 上游 key；也兼容 `ZL_KEY` |
 | `KY_UPSTREAM_BASE` | `https://api.zhankaiai.cn` | 上游地址；兼容 `ZL_BASE` |
-| `KY_CHAT_MODEL` | `claude-sonnet-5-5` | 聊天模型（旧变量 `KY_MODEL` 仍兼容） |
+| `KY_CHAT_MODEL` | `gemini-3.8-flash` | 聊天模型（旧变量 `KY_MODEL` 仍兼容）；0.12.147 直接从 0.12.143 切上来时，原 Claude 默认角色已迁到 Gemini 3.8 Flash |
 | `KY_PARSE_MODEL` | `glm-5.3-flashx` | 整理人设的模型（0.12.105 起；0.12.65 起走领域上游） |
 | `KY_CREATIVE_MODEL` | `glm-5.3-flashx` | 创意补全的模型（0.12.105 起；0.12.65 起走领域上游） |
 | `KY_PARSE_FALLBACK_MODEL` | `gpt-6.2-sol` | 整理失败后的备用模型 |
@@ -1581,8 +1592,6 @@ python3 app.py
 | `KY_BACKUP_MODEL` | `deepseek-flash` | 备选；上面三个失败时自动兜底 |
 | `KY_DEEPSEEK_KEY` | 无 | 已停用（0.12.65 起 DeepSeek 走领域；env 里仍留着，代码不读） |
 | `KY_DEEPSEEK_BASE` | `https://api.deepseek.com` | 已停用（同上，代码不读） |
-| `KY_BUMING_KEY` | 无 | 不鸣AI key；配置后目录追加 `qwen3.7-plus`，只在 env |
-| `KY_BUMING_BASE` | `https://api.lk888.ai` | 不鸣AI 地址（该 key 实测用这个域名） |
 | `KY_POJIA_KEY` | 无 | 破甲组专用 key（2026-12-24 新增）；`POJIA_CHAT_MODELS` 里 4 个模型只走这把 key，只在 env |
 | `KY_POJIA_BASE` | 同 `KY_UPSTREAM_BASE` | 破甲组地址；默认和领域同一个 `https://api.zhankaiai.cn` |
 | `KY_MODEL_CATALOG_URL` | `https://api.zhankaiai.cn/api/pricing` | 玩家可选模型目录（领域，带 Bearer）；取不到用快照 |

@@ -17,7 +17,7 @@
   var TOP_NOTICE_TEXT = "本站仅限成年人参与。所有角色均须明确设定为已满 18 周岁的成年人。禁止涉及未成年人的恋爱、性暗示、亲密行为或其他成人化内容；不得将未成年人设为恋爱或亲密关系对象。一经发现直接封号，概不退款，解释权归制作组所有。";
   var THEME_KEY = "ky_theme";
   var ANNOUNCEMENT_SEEN_KEY = "ky_announcement_seen_v1";
-  var ACTIVITY_NOTICE_ID = "2026-12-25-free-parse";
+  var ACTIVITY_NOTICE_ID = "2026-12-29-v141-gemini-feedback";
   var UPDATE_NOTICE_ID = "2026-12-28-realtime-theme-world";
   var ANNOUNCEMENT_IDS = [ACTIVITY_NOTICE_ID, UPDATE_NOTICE_ID];
 
@@ -605,7 +605,9 @@
     "</section>" +
     '<section class="site-notice activity-notice" role="note" aria-label="活动公告">' +
       '<span class="notice-tag">活动公告' + (activityUnread ? announcementDotHTML(ACTIVITY_NOTICE_ID) : "") + "</span>" +
-      "<p>破甲组、新角色上线测试，限时活动赠送一次整理人设免单！" +
+      "<p>本次更新我们提升了文风指令，角色对话默认模型从 Claude 切换为 Gemini 3.8 Flash，让玩家们更好地感受故事与角色。同时，我们希望能征集到玩家们的意见，让「跨领域」更进一步，给玩家更好的体验感。欢迎到站内 " +
+        '<a class="notice-link" href="#/feedback">意见收集箱</a>' +
+        " 或 QQ 群 467086608 留言。" +
         (activityUnread
           ? ' <button type="button" class="notice-read-btn" data-announcement-read="' + ACTIVITY_NOTICE_ID + '">已阅，取消提醒</button>'
           : "") +

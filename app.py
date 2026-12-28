@@ -77,8 +77,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.146：v1.4.1 配套后端三池路由 + 滑动尾注（仅请求副本，不入历史库）。
-BUILD = "0.12.146-2026-12-29"
+# 0.12.147：下架 qwen3.7-plus/不鸣；默认模型 Gemini 3.8 Flash；活动公告。
+BUILD = "0.12.147-2026-12-29"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -115,9 +115,7 @@ UPSTREAM_BASE = (
     or "https://api.zhankaiai.cn"
 ).rstrip("/")
 UPSTREAM_KEY = os.environ.get("KY_ZL_KEY") or os.environ.get("ZL_KEY") or ""
-BUMING_BASE = (os.environ.get("KY_BUMING_BASE") or "https://api.lk888.ai").rstrip("/")
-BUMING_KEY = os.environ.get("KY_BUMING_KEY") or ""
-BUMING_CHAT_MODELS = {"qwen3.7-plus"}
+# 0.12.147：不鸣 AI（qwen3.7-plus）已下架，路由和 key 读取一并移除。
 # 2026-12-24：上游分出「破甲组」，单独一把 key（KY_POJIA_KEY）。
 # 这 4 个 ID 只在破甲组 token 的 /v1/models 里，跨领域旧 ZL_KEY 调不到；
 # 目录仍从领域 /api/pricing 来（旧 key 也能看到这 4 行的粉丝价）。
@@ -132,16 +130,6 @@ POJIA_CHAT_MODELS = {
 # 跨领域 token 没被放行 deepseek-flash；领域同价的 V4.1 Flash 快照
 # deepseek-v4.1-flash-1017 已放行并实测可用。站内 ID、展示和计费不变。
 DOMAIN_MODEL_ALIASES = {"deepseek-flash": "deepseek-v4.1-flash-1017"}
-EXTRA_CHAT_MODELS = [
-    {
-        "id": "qwen3.7-plus",
-        "name": "千问 3.7 Plus",
-        "group": "千问",
-        "note": "阿里云百炼千问 3.7 Plus，新一代原生多模态旗舰模型，支持100万Token超长上下文、深度思考与联网搜索，在复杂推理、代码编程与多模态理解上全面升级。",
-        "badge": "新",
-    },
-]
-
 # 角色分工：Claude 整理 · Gemini 创意补全 · GPT 聊天 · DeepSeek 备选
 # 任何主模型打不开 / 空回复时，按主模型 → DeepSeek 的顺序自动兜底。
 # 「创意」这一版指：只补角色卡里空着的一句话、开场白、当前场景、示例对话。
@@ -155,7 +143,7 @@ CREATIVE_FALLBACK_MODEL = os.environ.get("KY_CREATIVE_FALLBACK_MODEL") or "gpt-6
 CHAT_MODEL = (
     os.environ.get("KY_CHAT_MODEL")
     or os.environ.get("KY_MODEL")
-    or "claude-sonnet-5-5"
+    or "gemini-3.8-flash"
 )
 
 # 2026-12-20: Claude Opus 5.5 的上游 usage 把 prompt cache 读/写放大成 30 万+ prompt_tokens，
@@ -163,7 +151,8 @@ CHAT_MODEL = (
 # 这里保留过滤，挡住领域 /api/pricing 里仍会返回的同名项。
 # 2026-12-26: kimi-k3.1-pro-uncensored 上游下架（503 / 无商家），同 Opus 走 disabled，
 # 旧角色下次 effective_chat_model() 回默认聊天模型。
-DISABLED_CHAT_MODELS = {"claude-opus-5-5", "kimi-k3.1-pro-uncensored"}
+# 2026-12-29: 用户要求下掉不鸣的 qwen3.7-plus（不鸣 key 也删除），旧角色回新默认。
+DISABLED_CHAT_MODELS = {"claude-opus-5-5", "kimi-k3.1-pro-uncensored", "qwen3.7-plus"}
 
 
 def chain_for(primary: str) -> List[str]:
@@ -276,18 +265,6 @@ def _domain_pricing_chat_items(data: Dict[str, Any]) -> List[Dict[str, str]]:
     return out
 
 
-def _with_extra_chat_models(items: List[Dict[str, str]]) -> List[Dict[str, str]]:
-    """不鸣AI 的模型不在领域目录里；只有配了 key 才出现在界面里。"""
-    out = [dict(m) for m in items]
-    if not BUMING_KEY:
-        return out
-    have = {m.get("id") for m in out}
-    for m in EXTRA_CHAT_MODELS:
-        if m["id"] not in have:
-            out.append(dict(m))
-    return out
-
-
 def get_chat_models(force: bool = False) -> Dict[str, Any]:
     """用户可选的聊天模型清单。
 
@@ -319,7 +296,7 @@ def get_chat_models(force: bool = False) -> Dict[str, Any]:
                 allowed = set(kinds) if isinstance(kinds, list) and kinds else None
                 raw_items = catalog.get("chat") if isinstance(catalog, dict) else None
                 items = _clean_model_items(raw_items, allowed)
-            items = _attach_price_changes(_attach_round_estimates(_with_extra_chat_models(items)))
+            items = _attach_price_changes(_attach_round_estimates(items))
             if items:
                 cached.update({"at": now, "items": items, "source": "live"})
                 return {"items": items, "default": CHAT_MODEL, "source": "live"}
@@ -330,7 +307,7 @@ def get_chat_models(force: bool = False) -> Dict[str, Any]:
             cached["at"] = now
             return {"items": cached["items"], "default": CHAT_MODEL, "source": "cache"}
         items = _attach_price_changes(
-            _attach_round_estimates(_with_extra_chat_models(_fallback_chat_models()))
+            _attach_round_estimates(_fallback_chat_models())
         )
         cached.update({"at": now, "items": items, "source": "fallback"})
         return {"items": items, "default": CHAT_MODEL, "source": "fallback"}
@@ -378,9 +355,8 @@ MEMORY_UPDATE_EVERY = 8
 IMAGE_MODEL = "gpt-image-2.5"
 IMAGE_PRICES_CENTS = {"1K": 43}
 IMAGE_SIZES = {"1K": "1024x1024", "PORTRAIT": "1024x1536", "LANDSCAPE": "1536x1024"}
-# 2026-12-26：不鸣AI 的 qwen3.7-plus 欠费（余额 0.01 算力，上游 402：余额不足），
-# 图片转述临时改用主上游的 glm-5.3-flashx（实测同图能看图，0.49 / 1.81 元每百万 token）。
-# 充值后想换回：设 KY_IMAGE_DESCRIBE_MODEL=qwen3.7-plus，或把这里的默认值改回去。
+# 2026-12-26：不鸣AI 的 qwen3.7-plus 欠费，图片转述改用主上游 glm-5.3-flashx。
+# 2026-12-29：不鸣 key 与 qwen3.7-plus 已全下架，不再换回。
 IMAGE_DESCRIBE_MODEL = os.environ.get("KY_IMAGE_DESCRIBE_MODEL") or "glm-5.3-flashx"
 MAX_CHAT_IMAGE_BYTES = 6 * 1024 * 1024
 MAX_CHAT_IMAGE_REQUEST_BYTES = 8_000_000
@@ -2883,11 +2859,7 @@ def upstream_open(
     timeout: int = UPSTREAM_TEXT_TIMEOUT,
 ):
     upstream_model = model
-    if str(model).lower() in BUMING_CHAT_MODELS:
-        upstream_base, upstream_key = BUMING_BASE, BUMING_KEY
-        if not upstream_key:
-            raise UpstreamError("未配置不鸣AI key（KY_BUMING_KEY）。")
-    elif str(model).lower() in POJIA_CHAT_MODELS:
+    if str(model).lower() in POJIA_CHAT_MODELS:
         # 破甲组是上游单独的一组模型，走单独一把 key；不能拿普通组 key 去调。
         upstream_base, upstream_key = POJIA_BASE, POJIA_KEY
         if not upstream_key:
@@ -4452,7 +4424,6 @@ class Handler(BaseHTTPRequestHandler):
                     "backup_model": BACKUP_MODEL,
                     "roles": model_roles(),
                     "upstream_configured": bool(UPSTREAM_KEY),
-                    "buming_configured": bool(BUMING_KEY),
                     "pojia_configured": bool(POJIA_KEY),
                     "free_parse_enabled": bool(FREE_PARSE_ENABLED),
                 },
@@ -7637,7 +7608,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
-        if not allow_llm or not (UPSTREAM_KEY or BUMING_KEY or POJIA_KEY):
+        if not allow_llm or not (UPSTREAM_KEY or POJIA_KEY):
             return fallback
 
         # 为玩家上传的新角色一次性定制通知栏软引导文案并缓存
@@ -8576,7 +8547,7 @@ def _trigger_proactive_message(
 
     content = fallback_text
     used_model = "proactive-fallback"
-    if UPSTREAM_KEY or BUMING_KEY or POJIA_KEY:
+    if UPSTREAM_KEY or POJIA_KEY:
         prompt_msgs = proactive_engine.build_proactive_generation_messages(
             card=card,
             memory=mem,

@@ -72,14 +72,11 @@ STATUS_STALE_H = 2.0             # service-status 生成时间超过多久算过
 DEFAULT_TEXT_THRESHOLD = 53.0
 DEFAULT_IMAGE_THRESHOLD = 15.0
 
-# 不鸣 AI 没有公开价目接口：这两个数来自 2026-12-24 的 BY-default 记录，
-# 只能手工维护。它在 chat_prices.json 的售价 445 / 1769 分 = 人工成本 ×2.20。
-DEFAULT_MANUAL_COSTS = {
-    "qwen3.7-plus": {"in": 2.0184, "out": 8.0388},
-}
+# 0.12.147：不鸣 AI（qwen3.7-plus）已下架，手工成本表清空。
+DEFAULT_MANUAL_COSTS = {}
 
 _FALLBACK_CONSTANTS = {
-    "disabled": {"claude-opus-5-5", "kimi-k3.1-pro-uncensored"},
+    "disabled": {"claude-opus-5-5", "kimi-k3.1-pro-uncensored", "qwen3.7-plus"},
     "aliases": {"deepseek-flash": "deepseek-v4.1-flash-1017"},
     "pojia": {
         "deepseek-v4.1-flash-abliterated",
@@ -87,7 +84,6 @@ _FALLBACK_CONSTANTS = {
         "glm-5.3-abliterated",
         "glm-5.3-flash-uncensored",
     },
-    "buming": {"qwen3.7-plus"},
     "image_model": "gpt-image-2.5",
     "image_prices": {"1K": 43},
 }
@@ -278,7 +274,6 @@ def read_app_constants() -> Dict[str, Any]:
         "DISABLED_CHAT_MODELS": "disabled",
         "DOMAIN_MODEL_ALIASES": "aliases",
         "POJIA_CHAT_MODELS": "pojia",
-        "BUMING_CHAT_MODELS": "buming",
         "IMAGE_MODEL": "image_model",
         "IMAGE_PRICES_CENTS": "image_prices",
     }
@@ -321,13 +316,11 @@ def fetch_json(url: str, key: str = "", timeout: int = 25) -> Any:
 
 
 def fetch_live(env: Dict[str, str]) -> Dict[str, Any]:
-    """返回 {pricing,status,models:{zl,pojia,buming},errors:{...}}。"""
+    """返回 {pricing,status,models:{zl,pojia},errors:{...}}（不鸣已下架）。"""
     base = (env.get("KY_UPSTREAM_BASE") or env.get("ZL_BASE") or "https://api.zhankaiai.cn").rstrip("/")
     pojia_base = (env.get("KY_POJIA_BASE") or base).rstrip("/")
-    buming_base = (env.get("KY_BUMING_BASE") or "https://api.lk888.ai").rstrip("/")
     zl_key = env.get("KY_ZL_KEY") or env.get("ZL_KEY") or ""
     pojia_key = env.get("KY_POJIA_KEY") or ""
-    buming_key = env.get("KY_BUMING_KEY") or ""
 
     ctx: Dict[str, Any] = {"pricing": None, "status": None, "models": {}, "errors": {}}
 
@@ -343,7 +336,6 @@ def fetch_live(env: Dict[str, str]) -> Dict[str, Any]:
     for group, gbase, gkey in (
         ("zl", base, zl_key),
         ("pojia", pojia_base, pojia_key),
-        ("buming", buming_base, buming_key),
     ):
         if not gkey:
             ctx["errors"]["models:" + group] = "未配置 key"
@@ -589,7 +581,7 @@ def analyze(
         expected_models["zl"].append(image_model)
 
     # ---- 3. /v1/models 权限 ----
-    for group in ("zl", "pojia", "buming"):
+    for group in ("zl", "pojia"):
         if "models:" + group in errors:
             add("upstream_models_down_" + group, "upstream",
                 "%s key 的 /v1/models 拉取失败：%s" % (group.upper(), errors["models:" + group]))
