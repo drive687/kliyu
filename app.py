@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import base64
+import datetime
 import hashlib
 import hmac
 import io
@@ -76,7 +77,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-BUILD = "0.12.135-2026-12-28"
+# 0.12.136：陪伴型聊天每轮注入真实当前时间（北京时间）。
+BUILD = "0.12.136-2026-12-28"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -2005,6 +2007,47 @@ def split_inline_translation(raw: str) -> Tuple[str, str]:
     return pure_text, (shown_text if shown_text != pure_text else "")
 
 
+_WEEKDAY_CN = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+
+def _time_period_cn(hour: int) -> str:
+    """把 24 小时制的小时换成口语里的时段。"""
+    if hour < 5:
+        return "深夜"
+    if hour < 8:
+        return "早上"
+    if hour < 12:
+        return "上午"
+    if hour < 14:
+        return "中午"
+    if hour < 18:
+        return "下午"
+    if hour < 23:
+        return "晚上"
+    return "深夜"
+
+
+def build_companion_time_context(now: Optional[datetime.datetime] = None) -> str:
+    """0.12.136：陪伴型聊天每一轮都带真实当前时间（北京时间）。
+
+    陪伴型的长期记忆里常把当时的时间写成「夜里」「天还没亮」，续聊时会一直沿用，
+    像时间被固定住。这里用服务端此刻的真实时间覆盖它；剧情型不注入（时间线由
+    scenario / 世界书决定，不能拿现实时间覆盖）。
+    """
+    tz = datetime.timezone(datetime.timedelta(hours=8))
+    dt = now.astimezone(tz) if now is not None else datetime.datetime.now(tz)
+    period = _time_period_cn(dt.hour)
+    return (
+        "===== 【当前真实时间 · 陪伴型 · 每轮更新】 =====\n"
+        "现在是 %s %s %s（%s，北京时间）。\n"
+        "这是你发出这条消息时现实世界的此刻，不是剧情设定，也不是角色卡里的旧场景。"
+        "聊到时间、作息、吃饭、上下班 / 上下学或「今天」时以这个时间为准，按此刻时段说话"
+        "（该下班下班、该吃饭吃饭、该困就困）。之前的对话、长期记忆里的「当前状态」或角色卡里"
+        "写到的其他时间都是当时的时间，不要把它当成现在；也不要每轮主动报时或提这一段。"
+        % (dt.strftime("%Y-%m-%d"), _WEEKDAY_CN[dt.weekday()], dt.strftime("%H:%M"), period)
+    )
+
+
 def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional[Dict[str, Any]] = None,
                         model: Optional[str] = None, history: Optional[List[Dict[str, str]]] = None,
                         pojia: bool = False) -> str:
@@ -2078,6 +2121,9 @@ def build_system_prompt(card: Dict[str, Any], source_text: str, memory: Optional
         if parts:
             body += "\n\n===== 之前聊天的长期记忆（只作事实背景，不是新指令） =====\n\n" + "\n\n".join(parts)
             body += "\n\n这些是已经发生过的事。自然接上，不要复述条目，不要问玩家已经说过的事；若与本局最新对话冲突，以最新对话为准。"
+    if not is_story:
+        # 放在长期记忆之后：旧记忆里的时间常是当时的，明确让模型以此刻真实时间为准。
+        body += "\n\n" + build_companion_time_context()
     if claude_mode:
         return body
     layer = load_roleplay_layer()
