@@ -111,6 +111,7 @@
 - 后端 only：BUILD `0.12.136-2026-12-28`；frontend_version 仍 `0.12.134`，`?v=` / SW 不动，不弹更新弹窗。
 - 验证：`_test/test_012136_companion_realtime.py` **32 PASS**（18:42→晚上、时段边界、UTC 10:42→北京 18:42、陪伴型带/剧情型不带、Claude/破甲/普通路径、排在长期记忆后、每次 build 重新取时间）；回归 `test_012123_chat_idempotency` / `test_012110_chat_retry` / `test_012132_persona_edit` / `test_012105_parse_guard` / `test_01294_inline_translate` 均 PASS（`test_01293` 是 0.12.94 前的旧断言 `translation_lang`，本来就过期，与本次无关）。
 - **已部署 staging**：`deploy.sh staging` → `/opt/kliyu-staging` `93e9059`，2026-12-28 18:46:08 重启 `kliyu-staging.service`（active），`health_check.py --json → []`；`/api/health` → build `0.12.136-2026-12-28` / frontend_version `0.12.134`；首页 `?v=0.12.134`、SW 仍 `kliyu-v83-order-id-ky`。staging 实跑 `build_system_prompt`（陪伴型「周叙」id 46）末尾出现「现在是 2026-12-28 周一 18:46（晚上，北京时间）」，同一时刻 story 卡不带这段。正式仍 `0.12.125.1`，没动。
+- staging 实调：18:47 用带旧记忆「夜里，天还没亮」的陪伴型 prompt 问 `glm-5.3-flash`「现在几点了？」→ 回「六点四十七 / 刚擦完一块老怀表 / 你吃饭了没」——按 18:47 此刻回答，没有再沿用旧记忆的夜里。
 
 ## 0.12.116 玩家聊天说「查手机」触发递手机交互卡片（角色按人设与关系决定给不给看）· 已上测试环境（staging）待审
 
