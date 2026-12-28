@@ -1520,6 +1520,23 @@ body.sq-shell-mode {
   -webkit-touch-callout: default;
 }
 
+/* 0.12.143 剧情型：除对白外的叙述/动作/环境用 Markdown 引用块（左侧竖杠）。 */
+.chat-page .msg-a .msg-text .msg-quote {
+  margin: 10px 0;
+  padding: 0 0 0 15px;
+  border-left: 2px solid var(--line-strong);
+  color: var(--ink-2);
+  font-family: var(--serif);
+  font-size: inherit;
+  line-height: inherit;
+  white-space: pre-wrap;
+}
+.chat-page .msg-a .msg-text .msg-say {
+  white-space: pre-wrap;
+}
+.chat-page .msg-a .msg-text > :first-child { margin-top: 0; }
+.chat-page .msg-a .msg-text > :last-child { margin-bottom: 0; }
+
 .chat-page .chat-thread.selecting .msg-text {
   -webkit-user-select: none;
   user-select: none;

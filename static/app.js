@@ -1677,6 +1677,35 @@
     "</div></div></div>";
   }
 
+  // 0.12.143：剧情型的叙述/动作/环境用 Markdown 引用块（blockquote，左侧竖杠），
+  // 对白仍走普通文字。只渲染以 "> " 开头的行，其它文本原样保留。
+  function fillStoryQuoteText(el, text) {
+    var lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+    var quoteRe = /^\s{0,3}>\s?/;
+    var i = 0;
+    while (i < lines.length) {
+      if (quoteRe.test(lines[i])) {
+        var q = [];
+        while (i < lines.length && quoteRe.test(lines[i])) {
+          q.push(lines[i].replace(quoteRe, ""));
+          i++;
+        }
+        var bq = document.createElement("blockquote");
+        bq.className = "msg-quote";
+        bq.textContent = q.join("\n").replace(/^\n+|\n+$/g, "");
+        if (bq.textContent.trim()) el.appendChild(bq);
+      } else {
+        var seg = [];
+        while (i < lines.length && !quoteRe.test(lines[i])) { seg.push(lines[i]); i++; }
+        var say = document.createElement("div");
+        say.className = "msg-say";
+        say.textContent = seg.join("\n").replace(/^\n+|\n+$/g, "");
+        if (say.textContent.trim()) el.appendChild(say);
+      }
+    }
+    if (!el.children.length) el.textContent = text;
+  }
+
   function messageEl(m, persona) {
     var isA = m.role === "assistant";
     var wrap = document.createElement("div");
@@ -1718,7 +1747,8 @@
         bubble.classList.add("msg-bubble");
         if (bi === bubbleTexts.length - 1) bubble.classList.add("msg-bubble-last");
       }
-      bubble.textContent = part;
+      if (isA && !isCompanion) fillStoryQuoteText(bubble, part);
+      else bubble.textContent = part;
       if (!String(displayText || "").trim()) bubble.hidden = true;
       body.appendChild(bubble);
       if (!text) text = bubble;

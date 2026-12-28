@@ -102,14 +102,23 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.143 剧情型叙述改 Markdown 引用块（blockquote，左侧竖杠）
+
+- 用户 02:03：给了截图（那段的「校准」文字在左边竖杠区域里）——「我们剧情型的格式改一下。除人物说话的其他描述变成这种竖杠区域的格式，我忘记这个格式叫什么了。」这个格式叫 **Markdown 引用块 / blockquote，语法是行首 `> `**。
+- 两份 v1.4 执行层都加了「剧情型的对白 / 叙述分层（blockquote）」规则：**人物说出口的对白照常写、不加 `>`；除对白外的动作、神态、环境、心理与旁白描述都单独成段，段首写 `> `**；对白与叙述不要混在同一段，既有动作又有对白就拆成 `> ` 段 + 普通对白段；不能给对白加 `>`，不能整条套引用块（纯叙述除外）；**陪伴型、实用任务模式 P 节不套用**。通用层加入第八节格式规则第 7 条，Claude 版加在「剧情型」段。
+- 前端 `static/app.js` 新增 `fillStoryQuoteText()`，在 `messageEl` 里**仅对 assistant 且非陪伴型（剧情型）消息**调用：把 `> ` 开头的连续行渲染成 `<blockquote class="msg-quote">`，普通行渲染成 `<div class="msg-say">`；旧消息没有 `> ` 就照原样走 `.msg-say`。流式消息也走 `messageEl`，同样有竖杠。陪伴型气泡拆分逻辑不动。
+- `static/square-v3.css` 加 `.chat-page .msg-a .msg-text .msg-quote`：左侧 `2px solid var(--line-strong)` 竖杠、左 padding 15px、`color: var(--ink-2)`、字族 / 行高继承正文，margin 10px 0；用主题变量所以日间 / Graphite 夜间都适配。
+- 版本：BUILD `0.12.143-2026-12-29`；index 10 处 `?v=0.12.143`；SW `kliyu-v87-story-blockquote`；frontend_version `0.12.143`（前端资产改了，老 PWA 弹更新）。
+- 验证：`_test/test_012143_story_blockquote.py` **16 PASS**（两份规则都有 blockquote 规则与「对白不加 >」「陪伴/P不套用」、build_system_prompt 通用/Claude 都带、app.js 有 parser 且仅 assistant 非陪伴型、CSS 有左边框、版本号）；`_test/browser/check-012143-blockquote.mjs` **8 PASS**（Chrome 实测：`> 描述` + `“对白”` + `> 描述` → 2 个 blockquote + 1 个 msg-say，`>` 前缀剥掉、对白留普通段；连续 `>` 行合一块；纯文本 / quote-only 都正常；computed border-left 2px、padding 15px）。`test_012142_rule_v14.py` 更新为新 sha / 0.12.143 后 PASS。
+
 ## 0.12.142 扮演执行层 v1.4 上线（通用 + Claude）
 
 - 用户 02:00 给来 `v1_4.md` + `claude_v1_4.md`：「把我们的两个执行层更新了，里面是已经改好的。」
-- 新增 `rules/扮演执行层-v1.4.md`（228 行，sha256 4a980491…）与 `rules/扮演执行层-Claude-v1.4.md`（65 行，sha256 46adc244…），均与用户原文件逐字节相同；`rules/` 里的 v1.3 两份留作归档。`app.py` 的 `ROLEPLAY_LAYER_PATH` / `CLAUDE_LAYER_PATH` 改指 v1.4；README 顶部 `扮演执行层` 描述也改 v1.4（旧版归档 v1.0–v1.3）。
+- 新增 `rules/扮演执行层-v1.4.md` 与 `rules/扮演执行层-Claude-v1.4.md`（初版 228 / 65 行，与用户原文件逐字节相同；0.12.143 又追加 blockquote 规则，现 232 / 69 行，sha256 0733dc35… / 5756d487…）；`rules/` 里的 v1.3 两份留作归档。`app.py` 的 `ROLEPLAY_LAYER_PATH` / `CLAUDE_LAYER_PATH` 改指 v1.4；README 顶部 `扮演执行层` 描述也改 v1.4（旧版归档 v1.0–v1.3）。
 - v1.4 变化（照用户改好的稿）：① 重写 H11 及总则 13⑨、七-7：取消「全去主语电报体」，改成「外写其人，内落你身」的视角耦合 + 「角色名定锚→承前省略→必要时代词」称谓轮换，禁止把玩家写成疏离的“她/他”；② 新增 H17（意象融合与静止的重量，仅剧情向情感/氛围节点生效）；③ 微调总则 7（静默、拉扯、情感沉降关键回合的距离微移/视线停顿也算有效净变化）；④ 六-E 不误杀补意象融合保护条款。Claude 版同步改写成 v1.4 的创作约定。
 - 后端 only：BUILD `0.12.142-2026-12-28`；frontend_version 仍 `0.12.141`，index / SW 不动（不弹更新）。
-- 验证：`_test/test_012142_rule_v14.py` **17 PASS**（文件 exists/sha 与原文件一致、路径切 v1.4、v1.3 归档还在、load_roleplay_layer 是 v1.4+H11 新措辞+H17、旧 H11 标题不在、Claude load 是 v1.4、build_system_prompt 通用/Claude 两条都带 v1.4）；旧 v1.3 仍在。
-- **已上线正式**：staging 0.12.142 → main `97e74dd` → `9c43908`（0.12.142），`/opt/kliyu` pull 后 **2026-12-29 02:03:52** 重启 `kliyu.service`（active），`health_check --json → []`；公网 `/api/health` = `0.12.142-2026-12-28` / frontend `0.12.141`；正式 rules 两份 v1.4 sha256 与源文件一致（4a980491… / 46adc244…），v1.3 留档；`build_system_prompt` 通用含 H17 与新 H11、Claude 用 v1.4。无数据库改动。
+- 验证：`_test/test_012142_rule_v14.py` **17 PASS**（文件 exists（现 sha 随 0.12.143 blockquote 改动更新）、路径切 v1.4、v1.3 归档还在、load_roleplay_layer 是 v1.4+H11 新措辞+H17、旧 H11 标题不在、Claude load 是 v1.4、build_system_prompt 通用/Claude 两条都带 v1.4）；旧 v1.3 仍在。
+- **已上线正式**：staging 0.12.142 → main `97e74dd` → `9c43908`（0.12.142），`/opt/kliyu` pull 后 **2026-12-29 02:03:52** 重启 `kliyu.service`（active），`health_check --json → []`；公网 `/api/health` = `0.12.142-2026-12-28` / frontend `0.12.141`；正式 rules 两份 v1.4（当时 sha 4a980491… / 46adc244…；0.12.143 又按用户追加 blockquote 规则）留档 v1.3；`build_system_prompt` 通用含 H17 与新 H11、Claude 用 v1.4。无数据库改动。
 
 ## 0.12.141 充值提示改字：「由于未」→「由于为」（**已上线正式**）
 
