@@ -25,7 +25,7 @@
     personas: [],
     personasLoaded: false,
     rosterTab: "companion",
-    rosterGender: "",
+    rosterCollapsed: {},
     rosterQuery: "",
     newSource: "",
     newDraft: null,
@@ -641,7 +641,7 @@
   function genderMarkHTML(gender) {
     if (gender !== "male" && gender !== "female") return "";
     var label = gender === "male" ? "男性" : "女性";
-    return '<span class="gender-mark" title="' + label + '" aria-label="' + label + '">' +
+    return '<span class="gender-mark gender-' + gender + '" title="' + label + '" aria-label="' + label + '">' +
       (gender === "male" ? "♂" : "♀") + "</span>";
   }
 
@@ -807,7 +807,7 @@
       avatarHTML(p.name, p.avatar, "conv-avatar") +
       '<span class="conversation-copy">' +
         '<span class="conversation-top">' +
-          '<span class="conversation-name">' + esc(p.name) + worldBadge + "</span>" +
+          '<span class="conversation-name"><span class="conversation-name-text">' + esc(p.name) + "</span>" + genderMarkHTML(p.gender) + worldBadge + "</span>" +
           '<span class="conversation-side">' +
             '<span class="conversation-time">' + esc(timeLabel) + "</span>" +
             (unread ? '<span class="conversation-unread">未读</span>' : "") +
@@ -816,6 +816,65 @@
         '<span class="conversation-preview">' + esc(preview) + "</span>" +
       "</span>" +
     "</a>";
+  }
+
+  function rosterWorldFriend(p) {
+    return !!(p && p.linked_worlds && p.linked_worlds.length);
+  }
+
+  function rosterGroupsFor(tab, personas) {
+    var storyOnly = function (p) { return p.type === "story"; };
+    if (tab === "story") {
+      var stories = personas.filter(storyOnly);
+      return [
+        { id: "story:system", label: "系统好友", empty: "还没有系统好友。",
+          items: stories.filter(function (p) { return p.is_sample && !rosterWorldFriend(p); }) },
+        { id: "story:self", label: "自添好友", empty: "还没有自添的剧情角色。",
+          items: stories.filter(function (p) { return !p.is_sample && !rosterWorldFriend(p); }) },
+        { id: "story:world", label: "多人世界好友", empty: "还没有多人世界好友。",
+          items: stories.filter(rosterWorldFriend) }
+      ];
+    }
+    if (tab === "companion") {
+      return [
+        { id: "companion:system", label: "系统好友", empty: "还没有系统好友。",
+          items: personas.filter(function (p) { return !storyOnly(p) && p.is_sample; }) },
+        { id: "companion:self", label: "自添好友", empty: "还没有自添的陪伴角色。",
+          items: personas.filter(function (p) { return !storyOnly(p) && !p.is_sample; }) }
+      ];
+    }
+    if (tab === "added") {
+      return [
+        { id: "added:companion", label: "陪伴", empty: "还没有已加的陪伴角色。",
+          items: personas.filter(function (p) { return !storyOnly(p) && !p.is_sample; }) },
+        { id: "added:story", label: "剧情", empty: "还没有已加的剧情角色。",
+          items: personas.filter(function (p) { return storyOnly(p) && !p.is_sample; }) },
+        { id: "added:world", label: "多人世界", empty: "还没有已加的多人世界。",
+          worlds: (state.worlds || []).filter(function (w) { return !w.is_sample; }) }
+      ];
+    }
+    return [];
+  }
+
+  function rosterGroupHTML(group, activeId) {
+    var count = group.worlds ? group.worlds.length : group.items.length;
+    var collapsed = !!(state.rosterCollapsed && state.rosterCollapsed[group.id]);
+    var body = "";
+    if (count) {
+      if (group.worlds) body = group.worlds.map(worldConversationHTML).join("");
+      else body = group.items.map(function (p) { return conversationHTML(p, activeId); }).join("");
+    } else {
+      body = '<div class="sq-roster-group-empty">' + esc(group.empty || "暂无。") + "</div>";
+    }
+    return '<section class="sq-roster-group" data-roster-group="' + esc(group.id) + '">' +
+      '<button type="button" class="sq-roster-group-toggle" data-roster-group-toggle="' + esc(group.id) +
+        '" aria-expanded="' + (collapsed ? "false" : "true") + '">' +
+        '<span class="sq-roster-group-caret" aria-hidden="true">' + (collapsed ? "▸" : "▾") + "</span>" +
+        '<span class="sq-roster-group-label">' + esc(group.label) + "</span>" +
+        '<span class="sq-roster-group-count">' + count + "</span>" +
+      "</button>" +
+      (collapsed ? "" : '<div class="sq-roster-group-body">' + body + "</div>") +
+    "</section>";
   }
 
   function sidebarRosterHTML(personas, activeId) {
@@ -861,42 +920,41 @@
         "</div>";
     }
 
-    var items = rosterTabItems(personas, tab);
-    if (state.rosterGender) {
-      items = items.filter(function (p) { return p.gender === state.rosterGender; });
-    }
-    if (query) {
-      items = items.filter(function (p) {
-        return [p.name, p.tagline, p.last_content].some(function (part) {
-          return String(part || "").toLowerCase().indexOf(query) >= 0;
-        });
+    var matchPersona = function (p) {
+      if (!query) return true;
+      return [p.name, p.tagline, p.last_content].some(function (part) {
+        return String(part || "").toLowerCase().indexOf(query) >= 0;
       });
-    }
-    var addedWorldsHTML = "";
-    if (tab === "added") {
-      var customWorlds = (state.worlds || []).filter(function (w) {
-        if (w.is_sample) return false;
-        if (!query) return true;
-        return String(w.name || "").toLowerCase().indexOf(query) >= 0;
+    };
+    var matchWorld = function (w) {
+      if (!query) return true;
+      var names = (w.chars || []).map(function (c) { return c.name; }).join(" ");
+      return [w.name, w.last_preview, names].some(function (part) {
+        return String(part || "").toLowerCase().indexOf(query) >= 0;
       });
-      if (customWorlds.length) {
-        addedWorldsHTML = customWorlds.map(worldConversationHTML).join("");
-      }
+    };
+    var groups = rosterGroupsFor(tab, personas);
+    groups.forEach(function (g) {
+      if (g.items) g.items = g.items.filter(matchPersona);
+      if (g.worlds) g.worlds = g.worlds.filter(matchWorld);
+    });
+    var totalGroups = groups.reduce(function (sum, g) {
+      return sum + (g.worlds ? g.worlds.length : g.items.length);
+    }, 0);
+    var list = "";
+    if (!totalGroups) {
+      list = '<div class="list-empty"><strong>' +
+        (query ? "没有找到相关角色" : (tab === "added" ? "还没有已加的角色或世界" : "这个分类里还没有角色")) +
+        "</strong><p>" + (query ? "换个名字或关键词试试。" : "从你最想见的那个人开始。") +
+        '</p><a class="text-link" href="#/new">＋ 新建角色 →</a></div>';
+    } else {
+      list = groups.map(function (g) {
+        var n = g.worlds ? g.worlds.length : g.items.length;
+        return (query && !n) ? "" : rosterGroupHTML(g, activeId);
+      }).join("");
     }
-    var genderOptions = '<option value=""' + (!state.rosterGender ? " selected" : "") + '>全部</option>' +
-      '<option value="male"' + (state.rosterGender === "male" ? " selected" : "") + '>男</option>' +
-      '<option value="female"' + (state.rosterGender === "female" ? " selected" : "") + '>女</option>';
-    var list = (addedWorldsHTML || items.length)
-      ? (addedWorldsHTML + items.map(function (p) { return conversationHTML(p, activeId); }).join(""))
-      : '<div class="list-empty"><strong>' +
-          (query ? "没有找到相关角色" : (tab === "added" ? "还没有已加的角色或世界" : "这个分类里还没有角色")) +
-          "</strong><p>" + (query ? "换个名字或关键词试试。" : "从你最想见的那个人开始。") +
-          '</p><a class="text-link" href="#/new">＋ 新建角色 →</a></div>';
     return '<div class="sq-tabs" role="tablist" aria-label="角色分类">' + tabs + "</div>" +
-      '<div class="sq-list-head"><span id="sq-list-title">' + sqListTitle(tab) + "</span>" +
-        '<label class="sq-filter"><span class="sr-only">按性别筛选</span>' +
-        '<select id="roster-gender" aria-label="按性别筛选">' + genderOptions + "</select></label>" +
-      "</div>" +
+      '<div class="sq-list-head"><span id="sq-list-title">' + sqListTitle(tab) + "</span></div>" +
       '<div class="conversation-list" id="conversation-list" role="tabpanel" aria-labelledby="roster-tab-' + tab + '">' +
         list +
       "</div>";
@@ -1013,6 +1071,16 @@
     var area = document.getElementById("roster-area");
     if (area) {
       area.addEventListener("click", function (ev) {
+        var fold = ev.target.closest ? ev.target.closest("[data-roster-group-toggle]") : null;
+        if (fold) {
+          var gid = fold.getAttribute("data-roster-group-toggle") || "";
+          state.rosterCollapsed = state.rosterCollapsed || {};
+          state.rosterCollapsed[gid] = !state.rosterCollapsed[gid];
+          renderRosterArea();
+          var freshFold = document.querySelector('[data-roster-group-toggle="' + gid + '"]');
+          if (freshFold) freshFold.focus();
+          return;
+        }
         var tab = ev.target.closest ? ev.target.closest("[data-roster-tab]") : null;
         if (!tab) return;
         var nextTab = tab.getAttribute("data-roster-tab") || "companion";
@@ -1030,13 +1098,6 @@
         renderRosterArea();
         var fresh = document.querySelector('[data-roster-tab="' + state.rosterTab + '"]');
         if (fresh) fresh.focus();
-      });
-      area.addEventListener("change", function (ev) {
-        if (!ev.target || ev.target.id !== "roster-gender") return;
-        state.rosterGender = ev.target.value || "";
-        renderRosterArea();
-        var select = document.getElementById("roster-gender");
-        if (select) select.focus();
       });
       var prefetchFrom = function (ev) {
         var link = ev.target.closest ? ev.target.closest(".conversation") : null;
@@ -4360,12 +4421,12 @@
         ? "；注册用户达到 " + b.max_users + " 人后停止赠送"
         : "";
       return kind === "verify"
-        ? "验证后会送你 " + money(b.cents) + " 余额和 11 个示例角色" + cap + "。"
-        : "新用户验证邮箱后送 " + money(b.cents) + " 余额和 11 个示例角色" + cap + "。";
+        ? "验证后会送你 " + money(b.cents) + " 余额和 9 个示例角色" + cap + "。"
+        : "新用户验证邮箱后送 " + money(b.cents) + " 余额和 9 个示例角色" + cap + "。";
     }
     return kind === "verify"
-      ? "验证后会送你 11 个示例角色。"
-      : "新用户验证邮箱后送 11 个示例角色。";
+      ? "验证后会送你 9 个示例角色。"
+      : "新用户验证邮箱后送 9 个示例角色。";
   }
 
   function renderLogin(mode) {

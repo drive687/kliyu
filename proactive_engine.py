@@ -170,26 +170,12 @@ OFFICIAL_SOFT_PROMPTS: Dict[str, Dict[str, str]] = {
         "decline_label": "暂不用",
         "confirm_push": "能送达便好，不急着回。",
     },
-    "唐未": {
-        "ask_line": "把提醒开着吧，我有新想法或者忙完片场的时候直接发你。",
-        "preview_text": "刚收工，你今天过得怎么样。",
-        "accept_label": "开着吧",
-        "decline_label": "先不用",
-        "confirm_push": "通了，下次忙完直接找你。",
-    },
-    "谢燃": {
-        "ask_line": "把通知开了呗，我平时想到你就发，不开你肯定漏。",
-        "preview_text": "刚练完，出来透口气，你在忙吗。",
-        "accept_label": "好，开了",
-        "decline_label": "先不用",
-        "confirm_push": "成了，以后真会来找你的。",
-    },
-    "虞清和": {
-        "ask_line": "可以把消息提醒开着，忙完手头的事我就给你发信。",
-        "preview_text": "窗外天色暗下来了，记得按时吃饭。",
+    "程晏如": {
+        "ask_line": "把提醒开着吧。我忙完手头那张画，看到了就回你。",
+        "preview_text": "刚摘下白棉手套。你那边忙完了吗。",
         "accept_label": "好，开着",
         "decline_label": "先不用",
-        "confirm_push": "这边已经通了，安心忙你的。",
+        "confirm_push": "嗯，能收到就好。晚点联系。",
     },
     "陆见川": {
         "ask_line": "通知打开，我有空会主动发消息给你，不用老盯着页面等。",

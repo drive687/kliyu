@@ -77,8 +77,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.147：下架 qwen3.7-plus/不鸣；默认模型 Gemini 3.8 Flash；活动公告。
-BUILD = "0.12.147-2026-12-29"
+# 0.12.148：新示例程晏如；列表分组折叠/性别符号；删 3 张旧示例。
+BUILD = "0.12.148-2026-12-29"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -1137,10 +1137,10 @@ def register_bonus_offer(conn: sqlite3.Connection) -> str:
     info = register_bonus_status(conn)
     if info["active"]:
         if info["max_users"] <= 0:
-            return "¥%.2f 余额和 11 个示例角色" % (info["cents"] / 100.0)
-        return "¥%.2f 余额和 11 个示例角色（注册用户达到 %d 人后停止赠送）" % (
+            return "¥%.2f 余额和 9 个示例角色" % (info["cents"] / 100.0)
+        return "¥%.2f 余额和 9 个示例角色（注册用户达到 %d 人后停止赠送）" % (
             info["cents"] / 100.0, info["max_users"])
-    return "11 个示例角色"
+    return "9 个示例角色"
 
 
 RECHARGE_CLOSED_KEY = "recharge_closed"
@@ -1322,7 +1322,8 @@ CARD_TEXT_LIMITS = {
 }
 
 
-LOREBOOK_MAX_ENTRIES = 16
+# 0.12.148：新示例程晏如 18 条世界书（原 16 上限会吃掉最后两条）；全站上限 20。
+LOREBOOK_MAX_ENTRIES = 20
 LOREBOOK_ENTRY_CHARS = 1500
 LOREBOOK_TOTAL_CHARS = 12000
 
@@ -1383,7 +1384,7 @@ def normalize_card(raw: Any, fallback_name: str = "") -> Dict[str, Any]:
     examples: List[Dict[str, str]] = []
     raw_examples = raw.get("examples")
     if isinstance(raw_examples, list):
-        for item in raw_examples[:4]:
+        for item in raw_examples[:6]:  # 0.12.148 新示例有 5 组
             if not isinstance(item, dict):
                 continue
             u = clean_text(item.get("user"), 400)
@@ -1607,7 +1608,7 @@ def list_personas(conn: sqlite3.Connection, owner_id: int) -> List[Dict[str, Any
 
 
 def seed_demo_personas(conn: sqlite3.Connection, owner_id: int, force: bool = False) -> int:
-    """验证邮箱后，给新玩家复制 11 个 Gemini 示例角色（只复制角色卡，不复制别人的对话）。"""
+    """验证邮箱后，给新玩家复制 9 个 Gemini 示例角色（只复制角色卡，不复制别人的对话）。"""
     if not force and conn.execute("SELECT 1 FROM personas WHERE owner_id = ? LIMIT 1", (owner_id,)).fetchone():
         return 0
     made = 0

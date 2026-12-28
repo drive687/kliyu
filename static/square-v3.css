@@ -905,13 +905,116 @@ body.sq-shell-mode {
 }
 
 .conversation-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
   overflow: hidden;
   font-size: 14px;
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: 0.05em;
+}
+
+.conversation-name-text {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.conversation-name .gender-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-left: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  color: var(--ink-3);
+  font: 10px/1 var(--sans);
+  letter-spacing: 0;
+  opacity: 0.9;
+}
+
+.conversation-name .conv-world-tag {
+  flex: none;
+}
+
+/* 0.12.148 · 角色列表分组（点击组头展开 / 收回） */
+.sq-roster-group {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sq-roster-group + .sq-roster-group {
+  margin-top: 1px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.sq-roster-group-toggle {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 7px;
+  width: 100%;
+  padding: 10px 10px 6px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sq-roster-group-toggle:hover {
+  color: var(--ink);
+}
+
+.sq-roster-group-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.sq-roster-group-caret {
+  flex: none;
+  width: 10px;
+  color: var(--ink-3);
+  font-size: 9px;
+  line-height: 1;
+}
+
+.sq-roster-group-label {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.08em;
+}
+
+.sq-roster-group-count {
+  color: var(--ink-3);
+  font-size: 10px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.sq-roster-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sq-roster-group-empty {
+  padding: 0 10px 10px 27px;
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .conversation-time {
