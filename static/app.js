@@ -18,7 +18,7 @@
   var THEME_KEY = "ky_theme";
   var ANNOUNCEMENT_SEEN_KEY = "ky_announcement_seen_v1";
   var ACTIVITY_NOTICE_ID = "2026-12-25-free-parse";
-  var UPDATE_NOTICE_ID = "2026-12-27-proactive-push";
+  var UPDATE_NOTICE_ID = "2026-12-28-realtime-theme-world";
   var ANNOUNCEMENT_IDS = [ACTIVITY_NOTICE_ID, UPDATE_NOTICE_ID];
 
   var state = {
@@ -594,10 +594,10 @@
     "</section>" +
     '<section class="site-notice update-notice" role="note" aria-label="更新公告">' +
       '<span class="notice-tag">更新公告' + (updateUnread ? announcementDotHTML(UPDATE_NOTICE_ID) : "") + "</span>" +
-      "<p>上新「角色主动发消息」与通知栏提醒！聊天页右上角点「主动消息」，开启通知栏提醒后，" +
-        "TA 会在你离开时主动来找你。可按角色开关、选「克制 / 自然 / 粘人」频率、设免打扰时段、" +
-        "锁屏隐藏正文，还能让 TA 现在发一条试试。连续 2 条未回会自动暂停。" +
-        "安卓 / 电脑浏览器直接开启，iPhone 用 Safari 添加到主屏幕后再开启。" +
+      "<p>本次上新：①「查 TA 的手机」——聊天页点「TA 的手机」，看 TA 递来的手机；" +
+        "②「1vN 多人世界」——多个角色同场群聊；③ 角色卡随时可改；④ 夜间主题；" +
+        "⑤ 陪伴型聊天改按真实北京时间；⑥ 新上 grok-4.7 / grok-4.6 / qwen3.8-flash，" +
+        "常规模型价格下调。另：所有已注册用户已赠送 ¥0.20 余额，已到账，可在「我的」账单查看。" +
         (updateUnread
           ? ' <button type="button" class="notice-read-btn" data-announcement-read="' + UPDATE_NOTICE_ID + '">已阅，取消提醒</button>'
           : "") +
@@ -4578,7 +4578,7 @@
   }
 
   function ledgerRowsHTML(items) {
-      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", parse_free: "整理免单", image: "生成插画", image_refund: "插画失败退回", phone: "补写角色手机", phone_live: "查手机实时反应", world_parse: "多人世界拆解", world_image: "多人世界空景图", world_image_refund: "空景图失败退回", world_chat: "多人世界群聊", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", refund: "计费异常退款", admin_grant: "站长加余额", penalty: "违规扣款" };
+      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", parse_free: "整理免单", image: "生成插画", image_refund: "插画失败退回", phone: "补写角色手机", phone_live: "查手机实时反应", world_parse: "多人世界拆解", world_image: "多人世界空景图", world_image_refund: "空景图失败退回", world_chat: "多人世界群聊", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", gift: "全站赠送", refund: "计费异常退款", admin_grant: "站长加余额", penalty: "违规扣款" };
     if (!items || !items.length) return '<div class="empty">还没有账单。</div>';
     return items.map(function (x) {
       var amt = Number(x.amount_cents || 0);
