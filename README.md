@@ -132,7 +132,7 @@
   - **轻点带回主聊天**：点击横幅调用 `POST /api/personas/<pid>/phone/reactions/<rid>/handoff`（幂等防重插），将吐槽写入主线 `messages` 并附带 `来自 <角色> 的手机 · <查看内容>` 胶囊，自动跳回 `#/chat/<pid>` 聚焦输入框，仅在接下来一轮对话中携带单句瞬态语境锚点，平时普通聊天零额外 token 负担。
 - **数据一致性**：主线消息编辑、重生成、截断、多选删除或删除角色时，同事务内通过 `phone_item_sources` 级联清理引用该消息的手机条目、标记 `needs_refresh=1`，并对任何在途预扣 100% 退款。
 - **版本**：BUILD `0.12.115-2026-12-27`；`?v=0.12.115`；SW `kliyu-v65-character-phone`（**仅 staging 测试环境，未合 main / 未上正式**）。
-## 0.12.133 安卓版 Edge 收不到网页推送：查清是 Edge 安卓自身的 Web Push 问题 + 别再误当未授权（**本地改，未部署**）
+## 0.12.133 安卓版 Edge 收不到网页推送：查清是 Edge 安卓自身的 Web Push 问题 + 别再误当未授权（**已部署 staging**）
 
 - 玩家反馈：Edge 浏览器里「浏览器通知」开了、手机系统通知也开了，但一直显示「未授权通知栏」。
 - **根因（外部平台，不是本站在权限判断上的 bug）**：Edge for Android 的 Web Push 目前是坏的——
@@ -154,7 +154,9 @@
 - 验证：`_test/test_012133_edge_push.py`（HTTP 级 8 PASS：占位 endpoint → 400 且不落库、真实 FCM endpoint 仍 200、`.invalid` 都拦）；`_test/browser/check-012133-edge-detect.mjs`（Edge Android UA → env `edge-android`；Chrome Android / Edge Windows 不误报）；
   `_test/browser/check-012133-edge-banner.mjs`（staging chat 注入新 proactive.js + Edge Android UA → 弹层显示专用横幅、不再有「尚未授权通知栏」、无开启按钮）。
 - 版本：BUILD `0.12.133-2026-12-28`；index 10 处 `?v=0.12.133`；SW `kliyu-v82-edge-push-guard`。
-- **状态：只在本地 dev，未 push / 未部署 staging（staging 仍 `e136da5` 0.12.132）；正式没动。** 给玩家的话：换 Chrome / Firefox（或电脑 Edge/Chrome）打开同一账号重新开启即可；安卓版 Edge 暂时别用。
+- **状态：已 push `4832c6c` 并部署 staging**（用户「行。上测试环境。」）。`deploy.sh staging` → `/opt/kliyu-staging` `4832c6c`，**2026-12-28 17:58:13** 重启 active，`health_check.py --json → []`；`/api/health` → build `0.12.133-2026-12-28` / frontend_version `0.12.133`；index 10 处 `?v=0.12.133`、SW `kliyu-v82-edge-push-guard`。
+- staging 实测（`_test/browser/check-012133-staging-live.mjs`，不再注入本地 JS 直接测线上）：Edge Android UA 下 `KliyuProactive.detectEnv()==="edge-android"`，打开「主动消息」弹层 → 专用横幅「安卓版 Edge 目前收不到网页推送通知」、无「尚未授权通知栏」、无「开启」按钮；Chrome Android UA 仍 `ready` 不误报。截图 `_test/screens/012133-staging-edge-banner-390.png`。
+- 给玩家的话：换 Chrome / Firefox（或电脑 Edge/Chrome）打开同一账号重新开启即可；安卓版 Edge 暂时别用。正式站没动，仍 `0.12.125`。
 
 ## 0.12.132 修改角色卡：不用删角色重建了（**已部署 staging**）
 
