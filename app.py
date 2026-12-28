@@ -77,8 +77,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.145：扮演执行层 v1.4.1；破甲原指令零改动，只剩文末「对齐补丁」。
-BUILD = "0.12.145-2026-12-29"
+# 0.12.146：v1.4.1 配套后端三池路由 + 滑动尾注（仅请求副本，不入历史库）。
+BUILD = "0.12.146-2026-12-29"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -1974,6 +1974,114 @@ def is_pojia_model(model: Optional[str]) -> bool:
     return str(model or "").lower() in POJIA_CHAT_MODELS
 
 
+# 0.12.146 · v1.4.1 配套「三池路由 + 滑动尾注」。
+# 只在 build 请求副本时使用，不改、不存历史消息。
+CHAT_POOL_A_PATCH = (
+    "【模型校准】严禁越权描写“你”的任何回应、态度标签或心理活动；杜绝客服腔、说教感与圆场式回复；"
+    "写完最后一个落点动作或台词立刻收束，禁止补写升华或总结句。"
+)
+CHAT_POOL_B_PATCH = (
+    "【模型校准】禁用“眸色/眼底/喉结/低笑/戏谑/玩味/一丝/几分”等网文高频演法；"
+    "外放的情绪一律压成极简动作、停顿或静止留白；对白像活人当下说出口的话，不端腔。"
+)
+CHAT_POOL_C_PRO_PATCH = (
+    "【模型校准】保留适度叙事篇幅与贴身感官温度，不要压成冰冷的极简摘要；"
+    "视点贴紧角色与“你”之间，禁止人走事了后切无关环境空镜强行收尾。"
+)
+CHAT_POOL_C_FLASH_PATCH = (
+    "【模型校准】严禁在日常或亲密场景硬拗职业比喻（如“像在平整图纸/做手术”）；"
+    "感官描写合乎物理常识且点到即止，不拿显微镜抠硬茧/摩擦力/骨节；"
+    "禁写“不到一秒”类伪精确数字与替“你”贴态度标签。"
+)
+CHAT_POOL_SAMPLING = {
+    "A": {"temperature": 0.80, "top_p": 0.90, "frequency_penalty": 0.15, "presence_penalty": 0.25},
+    "B": {"temperature": 0.90, "top_p": 0.92, "frequency_penalty": 0.15, "presence_penalty": 0.10},
+    "C": {"temperature": 0.85, "top_p": 0.92},
+}
+CHAT_SLIDING_NOTE_MESSAGE = (
+    "[校准：按“角色名→省主语→代词”交替，禁连用“他/她”；感官落“你”，"
+    "禁写玩家为“她/他”且绝不替“你”反应；禁跨场景职业硬比喻，合乎物理常识，留白收尾无总结。]"
+)
+CHAT_SLIDING_NOTE_TAG = (
+    "<sys_note>按“角色名→省主语→代词”交替，禁连用“他/她”；感官落“你”，"
+    "禁写玩家为“她/他”且绝不替“你”反应；禁跨场景职业硬比喻，合乎物理常识，留白收尾无总结。</sys_note>"
+)
+
+
+def is_gemini_model(model: Optional[str]) -> bool:
+    return str(model or "").lower().startswith("gemini-")
+
+
+def chat_model_pool(model: Optional[str]) -> str:
+    """A = GPT/Qwen/GLM；B = DeepSeek/Kimi；C = Claude/Gemini。
+
+    文档没有单列 Grok / MiMo / MiniMax：Grok 暂归 A 兜底，两个中文模型归 B；
+    其它未知模型默认 A。四种破甲模型按各自的模型家族落入 A/B 池。"""
+    m = str(model or "").strip().lower()
+    if is_claude_model(m) or is_gemini_model(m):
+        return "C"
+    if m.startswith(("deepseek", "kimi-", "mimo-", "minimax-")):
+        return "B"
+    return "A"
+
+
+def chat_model_pool_patch(model: Optional[str]) -> str:
+    pool = chat_model_pool(model)
+    if pool == "A":
+        return CHAT_POOL_A_PATCH
+    if pool == "B":
+        return CHAT_POOL_B_PATCH
+    if is_gemini_model(model) and "flash" in str(model or "").lower():
+        return CHAT_POOL_C_FLASH_PATCH
+    return CHAT_POOL_C_PRO_PATCH
+
+
+def apply_chat_pool_layers(model: Optional[str], messages: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """返回请求用的副本：尾部挂一条池补丁，并插一条只在请求里存在的滑动尾注。
+
+    非 Claude/Gemini：独立 system message 插在最后一条 user 之前（写法 A）。
+    Claude/Gemini：`<sys_note>…</sys_note>` 拼在最后一条 user 末尾（写法 B）。
+    """
+    out = [dict(m) for m in messages]
+    patch = chat_model_pool_patch(model)
+    if patch and out and out[0].get("role") == "system":
+        out[0]["content"] = str(out[0].get("content") or "") + "\n\n" + patch
+    last_user = -1
+    for i in range(len(out) - 1, -1, -1):
+        if out[i].get("role") == "user":
+            last_user = i
+            break
+    if last_user < 0:
+        return out
+    if is_claude_model(model) or is_gemini_model(model):
+        out[last_user]["content"] = str(out[last_user].get("content") or "") + CHAT_SLIDING_NOTE_TAG
+    else:
+        out.insert(last_user, {"role": "system", "content": CHAT_SLIDING_NOTE_MESSAGE})
+    return out
+
+
+SYS_NOTE_BLOCK_RE = re.compile(r"<sys_note>[\s\S]*?</sys_note>", re.IGNORECASE)
+SYS_NOTE_OPEN = "<sys_note>"
+
+
+def strip_sys_note(text: str) -> str:
+    """输出兜底：先剥完整 <sys_note> 块，再剥没闭合的尾巴。"""
+    out = SYS_NOTE_BLOCK_RE.sub("", str(text or ""))
+    i = out.lower().find(SYS_NOTE_OPEN)
+    return out[:i] if i >= 0 else out
+
+
+def sys_note_safe_visible(text: str) -> str:
+    """流式显示用：不把还没闭合的 <sys_note> 标签/残片漏给前端。"""
+    out = strip_sys_note(text)
+    low = out.lower()
+    # 末尾可能是 <sys_note> 的前半截（标签被切在两个 delta 之间），先压住不发。
+    for k in range(min(len(out), len(SYS_NOTE_OPEN) - 1), 0, -1):
+        if low.endswith(SYS_NOTE_OPEN[:k]):
+            return out[:-k]
+    return out
+
+
 def build_auto_zh_instruction() -> str:
     """追加在 system prompt 最末的「非中文句自动附中文」显示规则。"""
     return (
@@ -2768,6 +2876,9 @@ def upstream_open(
     model: str,
     max_tokens: int = 900,
     temperature: float = 0.9,
+    top_p: Optional[float] = None,
+    frequency_penalty: Optional[float] = None,
+    presence_penalty: Optional[float] = None,
     stream: bool = False,
     timeout: int = UPSTREAM_TEXT_TIMEOUT,
 ):
@@ -2792,6 +2903,12 @@ def upstream_open(
         "max_tokens": max_tokens,
         "temperature": temperature,
     }
+    if top_p is not None:
+        payload["top_p"] = top_p
+    if frequency_penalty is not None:
+        payload["frequency_penalty"] = frequency_penalty
+    if presence_penalty is not None:
+        payload["presence_penalty"] = presence_penalty
     if stream:
         payload["stream"] = True
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -2830,12 +2947,17 @@ def upstream_text(
     model: str,
     max_tokens: int = 1200,
     temperature: float = 0.2,
+    top_p: Optional[float] = None,
+    frequency_penalty: Optional[float] = None,
+    presence_penalty: Optional[float] = None,
     usage: Optional[Dict[str, int]] = None,
     meta: Optional[Dict[str, Any]] = None,
     timeout: int = UPSTREAM_TEXT_TIMEOUT,
 ) -> str:
     resp = upstream_open(
-        messages, model, max_tokens=max_tokens, temperature=temperature, stream=False, timeout=timeout
+        messages, model, max_tokens=max_tokens, temperature=temperature,
+        top_p=top_p, frequency_penalty=frequency_penalty, presence_penalty=presence_penalty,
+        stream=False, timeout=timeout
     )
     try:
         with resp:
@@ -6489,19 +6611,21 @@ class Handler(BaseHTTPRequestHandler):
                 if attempt_i > 0 and chat_tries and model == model_chain[attempt_i - 1]:
                     time.sleep(0.4)
                 if is_claude_model(model):
-                    model_payload = claude_payload_messages
+                    base_model_payload = claude_payload_messages
                 elif is_pojia_model(model):
-                    model_payload = pojia_payload_messages
+                    base_model_payload = pojia_payload_messages
                 else:
-                    model_payload = payload_messages
+                    base_model_payload = payload_messages
+                # 0.12.146：三池补丁 + 最后一条 user 前的滑动尾注（只改请求副本）。
+                model_payload = apply_chat_pool_layers(model, base_model_payload)
                 try:
                     resp = upstream_open(
                         model_payload,
                         model,
                         max_tokens=max_tokens,
-                        temperature=0.9,
                         stream=True,
                         timeout=CHAT_STREAM_TIMEOUT,
+                        **CHAT_POOL_SAMPLING[chat_model_pool(model)],
                     )
                 except Exception as e:
                     last_error = str(e)[:200]
@@ -6626,8 +6750,19 @@ class Handler(BaseHTTPRequestHandler):
                 except (BrokenPipeError, ConnectionResetError, OSError):
                     alive = False
 
-            collected: List[str] = [first_piece]
-            emit({"delta": first_piece})
+            collected: List[str] = []
+            visible_sent = 0
+
+            def emit_sys_note_safe() -> None:
+                # Claude / Gemini 的尾注是拼在 user 文本里的，兜底不让模型复述到界面上。
+                nonlocal visible_sent
+                vis = sys_note_safe_visible("".join(collected))
+                if len(vis) > visible_sent:
+                    emit({"delta": vis[visible_sent:]})
+                    visible_sent = len(vis)
+
+            collected.append(first_piece)
+            emit_sys_note_safe()
             upstream_failed = ""
             cancelled = cancel_evt.is_set()
             try:
@@ -6636,7 +6771,7 @@ class Handler(BaseHTTPRequestHandler):
                         cancelled = True
                         break
                     collected.append(piece)
-                    emit({"delta": piece})
+                    emit_sys_note_safe()
             except Exception as e:
                 upstream_failed = str(e)[:200]
             try:
@@ -6655,7 +6790,7 @@ class Handler(BaseHTTPRequestHandler):
                 emit({"interrupted": True, "user_message_id": user_msg_id or 0})
                 return
 
-            raw_content = "".join(collected)
+            raw_content = strip_sys_note("".join(collected))
             raw_content, explicit_phone_grant = phone_engine.extract_phone_grant_tag(raw_content)
             if auto_zh:
                 content, translated_content = split_inline_translation(raw_content)
