@@ -109,6 +109,8 @@
 - 账单 `labels` 加 `gift: "全站赠送"`（全站赠送账本用 kind=`gift`）。
 - BUILD `0.12.137-2026-12-28`；index 10 处 `?v=0.12.137`；SW → `kliyu-v84-gift-notice`（前端资产变了，老 PWA 会收到更新弹窗）；frontend_version → `0.12.137`。
 - 验证：`_test/test_012137_announcement_gift.py` 18 PASS（BUILD、新 ID、旧 ID/旧文案消失、公告提到 9 个新功能点 + ¥0.20、gift 标签、index 10 处、SW 版本）；app.js / sw.js 语法检查通过；`test_012136` 仍 PASS。
+- **已部署 staging**：`deploy.sh staging` → `/opt/kliyu-staging` `f5657ab`，2026-12-28 18:56:50 重启 `kliyu-staging.service`（active），`health_check.py --json → []`；`/api/health` → build `0.12.137-2026-12-28` / frontend_version `0.12.137`；首页 10 处 `?v=0.12.137`、SW `kliyu-v84-gift-notice`。浏览器实测（`_test/browser/check-012137-staging-notice.mjs`，桌面 + 390 手机）：4 张公告卡（置顶/公告/更新公告/活动公告）、新文案与 ¥0.20 全员赠送字样、新 ID 红点、只读过旧公告的人仍见新更新红点、「已阅」只清这张并写新 ID、无横向溢出、0 page error；通过。
+- **全站赠送（仅 staging）**：2026-12-28 18:59:16 执行 `_test/gift_all_020_012137.py --apply`，备份 `/opt/kliyu-staging/data/kuayulingyu.db.pre-0.12.137-gift-20261228-185916.db`；**全部 3 个账号各 +20 分**：uid 2 `447→467`、uid 3 `283→303`、uid 11（未验证）`0→20`；3 条 `ledger(kind='gift', amount_cents=20, detail='已注册用户赠送 ¥0.20', ref='all-gift-20261228-20')`，合计 60 分 = ¥0.60；`PRAGMA quick_check=ok`。同 ref 重跑 dry-run → already_gift=3 / todo=0（幂等）。`/api/me`（用户 3）余额 303，`/api/ledger` 首条 gift +20，admin `/api/admin/users` 余额已更新。
 
 ## 0.12.136 陪伴型聊天改用真实当前时间（北京时间，每轮更新）（**仅 staging**）
 
