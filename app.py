@@ -77,8 +77,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.137：更新公告 + ledger 全站赠送标签。
-BUILD = "0.12.137-2026-12-28"
+# 0.12.138：新用户赠送名额 800 → 1500（金额仍 ¥0.20）。
+BUILD = "0.12.138-2026-12-28"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -417,9 +417,9 @@ try:
 except ValueError:
     REGISTER_BONUS_CENTS = 20
 try:
-    REGISTER_BONUS_MAX_USERS = int(os.environ.get("KY_REGISTER_BONUS_MAX_USERS") or "800")
+    REGISTER_BONUS_MAX_USERS = int(os.environ.get("KY_REGISTER_BONUS_MAX_USERS") or "1500")
 except ValueError:
-    REGISTER_BONUS_MAX_USERS = 800
+    REGISTER_BONUS_MAX_USERS = 1500
 
 # 0.12.89：限时活动「整理人设免单」一次。users.parse_free_used 记录是否用过；
 # 关活动时把 KY_FREE_PARSE_ENABLED 设为 0（新老用户已领的也不再生效）。

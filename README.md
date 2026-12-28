@@ -102,6 +102,14 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.138 新用户赠送名额 800 → 1500（金额仍 ¥0.20）· 待正式上线
+
+- 用户 19:05：「把赠送系统的人数开放到 1500，赠送金额为 0.2r」。
+- `app.py` 默认 `REGISTER_BONUS_MAX_USERS` 800 → **1500**（两处：env 缺省值 + ValueError fallback）；`REGISTER_BONUS_CENTS` 仍 20 分 = ¥0.20。签到验的赠送资格按 `users` 总人数（含未验证）< 1500 → active，到 1500 关闭；`/api/me.signup_bonus` 的 max_users / cents / active 自动跟着变，前端文案本来就是动态读取。
+- 后端 only：BUILD `0.12.138-2026-12-28`；前端资产 / SW / `?v=` 未动（frontend_version 仍 `0.12.137`，不弹更新弹窗）。
+- 验证 `_test/test_012138_bonus_1500.py` 8 PASS：默认 1500 / 20 分、count 1146 → active、1499 → active、1500 → 关闭。
+- 待办：staging + 正式 `/opt/kliyu*/app.env` 的 `KY_REGISTER_BONUS_MAX_USERS` 800 → 1500（金额保持 `KY_REGISTER_BONUS_CENTS=20`），随正式上线一起重启。
+
 ## 0.12.137 更新公告（换上 0.12.130–136 新功能）+ 全站赠送 ¥0.20（**仅 staging**）
 
 - 用户 18:53：所有功能检查正常后更新公告，并给所有已注册用户赠送 0.2。
