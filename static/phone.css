@@ -683,3 +683,231 @@
     animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;
   }
 }
+
+/* =====================================================================
+   0.12.152 · iOS 27 景深液态玻璃「TA 的小手机」
+   - 无框满屏；锁屏 SVG 液态玻璃时钟；三图情绪组件；大玻璃 Dock
+   - 每个角色继承自己的 theme_preset / chat_wallpaper / phone 数据
+   ===================================================================== */
+.ky-phone-page .ky-phone{
+  --ios-ink:#fff;
+  --ios-pill-bg:rgba(255,255,255,.11);
+  --ios-pill-border:rgba(255,255,255,.45);
+  --ios-glass-text-shadow:0 1px 7px rgba(0,0,0,.35);
+  --ios-glass-glow:0 18px 44px rgba(0,0,0,.28);
+  --ios-hero-bg:rgba(255,255,255,.08);
+  --ios-dock-bg:rgba(255,255,255,.12);
+  --ios-top-scrim:.18;
+  --ios-bot-scrim:.54;
+}
+.ky-phone-page .ky-theme-morning-blossom .ky-phone{
+  --ios-ink:#112236;
+  --ios-pill-bg:rgba(255,255,255,.5);
+  --ios-pill-border:rgba(255,255,255,.82);
+  --ios-glass-text-shadow:0 1px 5px rgba(255,255,255,.72);
+  --ios-glass-glow:0 14px 34px rgba(34,50,69,.16);
+  --ios-hero-bg:rgba(255,255,255,.38);
+  --ios-dock-bg:rgba(255,255,255,.38);
+  --ios-top-scrim:.02;
+  --ios-bot-scrim:.14;
+}
+/* 深色冬山壁纸用白字（warm-titanium 在旧主题里虽是浅色 scheme，仍按图片对比度走） */
+.ky-phone-page .ky-theme-warm-titanium .ky-phone[data-wall="true"] .ky-status{color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.26)}
+
+/* 真景深壁纸：只换手机内部，不再用纯色渐变代替 */
+.ky-phone-page .ky-phone[data-wall="true"]{background-size:cover;background-position:center;background-repeat:no-repeat}
+.ky-phone-page .ky-theme-obsidian-silver .ky-phone[data-wall="true"]{background-image:url('/static/phone-art/rock.jpg')}
+.ky-phone-page .ky-theme-morning-blossom .ky-phone[data-wall="true"]{background-image:url('/static/phone-art/lake.jpg')}
+.ky-phone-page .ky-theme-warm-titanium .ky-phone[data-wall="true"]{background-image:url('/static/phone-art/winter.jpg')}
+.ky-phone-page .ky-theme-cobalt-silk .ky-phone[data-wall="true"]{background-image:url('/static/phone-art/sea.jpg')}
+.ky-phone-page .ky-theme-forest-mist .ky-phone[data-wall="true"]{background-image:linear-gradient(160deg,rgba(31,78,63,.28),rgba(4,16,16,.12)),url('/static/phone-art/rock.jpg')}
+
+.ky-ios-scrim{
+  position:absolute;inset:0;z-index:1;pointer-events:none;
+  background:linear-gradient(180deg,rgba(0,0,0,var(--ios-top-scrim)) 0%,transparent 20%,transparent 62%,rgba(0,0,0,var(--ios-bot-scrim)) 100%);
+}
+
+/* 顶部：返回 + 角色切换（液态玻璃胶囊） */
+.ky-ios-top{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  flex:none;position:relative;z-index:72;padding:3px 18px 5px;
+  color:var(--ios-ink);
+}
+.ky-phone[data-topbar="0"] .ky-ios-top{display:none}
+.ky-ios-glasspill{
+  position:relative;display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  height:32px;padding:0 13px;border-radius:999px;color:var(--ios-ink);
+  font:500 13px/1 var(--ky-f-text);white-space:nowrap;text-decoration:none;
+  background:var(--ios-pill-bg);border:1px solid var(--ios-pill-border);
+  -webkit-backdrop-filter:blur(14px) saturate(185%);backdrop-filter:blur(14px) saturate(185%);
+  box-shadow:0 6px 20px rgba(0,0,0,.18),inset 0 1px 0 rgba(255,255,255,.48),inset 0 -.5px 0 rgba(255,255,255,.16);
+  text-shadow:var(--ios-glass-text-shadow);
+  transition:transform .16s var(--ky-ease-ios);
+}
+.ky-ios-glasspill:active{transform:scale(.95)}
+.ky-ios-char{max-width:170px}
+.ky-ios-charname{overflow:hidden;text-overflow:ellipsis}
+.ky-ios-charpop{
+  position:absolute;top:91px;right:18px;z-index:120;width:252px;max-height:min(58vh,460px);overflow:auto;
+  padding:8px;border-radius:22px;display:flex;flex-direction:column;gap:4px;
+  background:rgba(18,23,32,.78);-webkit-backdrop-filter:blur(28px) saturate(190%);backdrop-filter:blur(28px) saturate(190%);
+  border:1px solid rgba(255,255,255,.28);box-shadow:0 20px 50px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.36);color:#fff;
+  text-shadow:none;scrollbar-width:thin;
+}
+.ky-ios-popitem{
+  display:grid;grid-template-columns:34px minmax(0,1fr) auto;align-items:center;gap:10px;
+  width:100%;padding:8px 10px;border-radius:14px;text-align:left;color:#fff;text-decoration:none;
+  font:400 13px/1.25 var(--ky-f-text);
+}
+.ky-ios-popitem:hover,.ky-ios-popitem[aria-selected="true"]{background:rgba(255,255,255,.16)}
+.ky-ios-popitem[aria-selected="true"]{cursor:default}
+.ky-ios-popavatar{
+  width:34px;height:44px;border-radius:9px;display:grid;place-items:center;overflow:hidden;
+  border:1px solid rgba(255,255,255,.32);background:linear-gradient(150deg,#536b7a,#1e2b37);
+  font:600 16px/1 var(--ky-f-disp);color:#fff;
+}
+.ky-ios-popname{display:block;font-size:13.5px;font-weight:600;color:#fff}
+.ky-ios-popmeta{display:block;margin-top:3px;font-size:10.5px;color:rgba(255,255,255,.62);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ky-ios-charpop[hidden]{display:none!important}
+
+/* ===================== 锁屏 ===================== */
+.ky-ios-lock{position:relative;z-index:2;flex:1;min-height:0;display:flex;flex-direction:column;padding:6px 18px 5px;color:var(--ios-ink)}
+.ky-ios-lockclock{flex:none;display:flex;flex-direction:column;align-items:center;padding-top:4px;text-align:center}
+.ky-ios-lockdate{
+  margin:0;display:inline-flex;align-items:center;gap:6px;color:var(--ios-ink);
+  font:600 17px/1.25 var(--ky-f-disp);letter-spacing:.02em;text-shadow:var(--ios-glass-text-shadow);
+}
+.ky-ios-lockdate svg{width:16px;height:16px}
+.ky-ios-clocksvg{display:block;width:95%;max-width:360px;height:auto;overflow:visible;filter:drop-shadow(0 12px 28px rgba(0,0,0,.26))}
+.ky-ios-lockdevice{margin:0;color:var(--ios-ink);opacity:.9;font:500 12.5px/1.4 var(--ky-f-text);text-shadow:var(--ios-glass-text-shadow)}
+.ky-ios-lockfore{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:flex-end;gap:12px}
+
+.ky-ios-notifstack{position:relative;display:flex;flex-direction:column;gap:8px}
+.ky-ios-notif{
+  position:relative;display:grid;grid-template-columns:40px minmax(0,1fr);gap:11px;align-items:center;
+  width:100%;padding:13px 15px;border-radius:24px;text-align:left;color:var(--ios-ink);
+  background:var(--ios-hero-bg);-webkit-backdrop-filter:blur(18px) saturate(190%);backdrop-filter:blur(18px) saturate(190%);
+  box-shadow:0 14px 36px rgba(0,0,0,.22),inset 0 1.1px 0 rgba(255,255,255,.55),inset 0 -.6px 0 rgba(255,255,255,.2);
+  border:1px solid rgba(255,255,255,.26);text-shadow:var(--ios-glass-text-shadow);
+  transition:transform .16s var(--ky-ease-ios);
+}
+.ky-ios-notif:active{transform:scale(.985)}
+.ky-ios-notifico{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:rgba(34,201,75,.9);color:#fff;border:1px solid rgba(255,255,255,.34);box-shadow:inset 0 1px 0 rgba(255,255,255,.45)}
+.ky-ios-notif.shop .ky-ios-notifico{background:rgba(255,255,255,.24);color:var(--ios-ink)}
+.ky-ios-notifrow{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.ky-ios-notift{font:600 13.5px/1.25 var(--ky-f-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ky-ios-notifm{font:400 10.5px/1.25 var(--ky-f-text);opacity:.65;white-space:nowrap}
+.ky-ios-notifb{margin:3px 0 0;font:400 12px/1.35 var(--ky-f-text);opacity:.88;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ky-ios-gaugerow{display:flex;align-items:center;justify-content:center;margin:1px 0 -3px}
+.ky-ios-tempgauge{position:relative;width:58px;height:58px;display:grid;place-items:center;color:var(--ios-ink);text-shadow:var(--ios-glass-text-shadow)}
+.ky-ios-tempgauge svg{position:absolute;inset:0;width:100%;height:100%}
+.ky-ios-tempval{position:relative;font:600 19px/1 var(--ky-f-disp);margin-top:-2px}
+.ky-ios-temprange{position:absolute;bottom:1px;display:flex;gap:10px;font:500 9.5px/1 var(--ky-f-text);opacity:.82}
+.ky-ios-lockbar{display:flex;align-items:center;justify-content:space-between;padding:0 10px 2px}
+.ky-ios-lockcircle{
+  width:46px;height:46px;border-radius:50%;display:grid;place-items:center;flex:none;color:var(--ios-ink);
+  background:rgba(18,24,34,.32);border:1px solid rgba(255,255,255,.3);
+  -webkit-backdrop-filter:blur(16px) saturate(180%);backdrop-filter:blur(16px) saturate(180%);
+  box-shadow:0 8px 22px rgba(0,0,0,.24),inset 0 1.2px 0 rgba(255,255,255,.45);
+  transition:transform .16s var(--ky-ease-ios);
+}
+.ky-ios-lockcircle:active{transform:scale(.92)}
+.ky-theme-morning-blossom .ky-ios-lockcircle{background:rgba(255,255,255,.44);border-color:rgba(255,255,255,.82)}
+.ky-ios-unlockbtn{display:inline-flex;align-items:center;gap:7px;padding:9px 16px;border-radius:999px;color:var(--ios-ink);font:500 13px/1.3 var(--ky-f-text);text-shadow:var(--ios-glass-text-shadow);transition:transform .16s var(--ky-ease-ios)}
+.ky-ios-unlockbtn:active{transform:scale(.95)}
+.ky-ios-unlockdot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}
+.ky-ios-homebar{display:block;width:132px;height:4.5px;border-radius:999px;background:var(--ios-ink);opacity:.82;margin:2px auto 0}
+
+/* ===================== 桌面 ===================== */
+.ky-ios-screen{overflow:hidden}
+.ky-ios-home{
+  position:relative;z-index:2;flex:1;min-height:0;display:flex;flex-direction:column;
+  padding:7px 18px calc(env(safe-area-inset-bottom, 0px) + 8px);color:var(--ios-ink);overflow-y:auto;
+  scrollbar-width:none;
+}
+.ky-ios-home::-webkit-scrollbar{display:none}
+.ky-ios-update .ky-upd-strip{margin-bottom:10px}
+.ky-ios-update .ky-engraver{margin-bottom:10px}
+
+.ky-ios-hero{
+  position:relative;flex:none;display:flex;flex-direction:column;gap:10px;
+  padding:13px 13px 11px;margin-bottom:16px;border-radius:30px;color:var(--ios-ink);
+  background:var(--ios-hero-bg);border:1px solid rgba(255,255,255,.3);
+  -webkit-backdrop-filter:blur(12px) saturate(165%);backdrop-filter:blur(12px) saturate(165%);
+  box-shadow:var(--ios-glass-glow),inset 0 1.1px 0 rgba(255,255,255,.52),inset 0 -.8px 0 rgba(255,255,255,.22);
+}
+.ky-ios-moods{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.ky-ios-mood{aspect-ratio:1/1;border-radius:17px;overflow:hidden;border:.5px solid rgba(255,255,255,.3);box-shadow:0 6px 16px rgba(0,0,0,.22);background:#253342}
+.ky-ios-mood img{display:block;width:100%;height:100%;object-fit:cover}
+.ky-ios-herofoot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 4px}
+.ky-ios-herot{margin:0;font:600 14.5px/1.28 var(--ky-f-text);letter-spacing:-.005em;text-shadow:var(--ios-glass-text-shadow);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ky-ios-heros{margin:2px 0 0;font:400 11px/1.35 var(--ky-f-text);opacity:.8;text-shadow:var(--ios-glass-text-shadow);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ky-ios-ring{position:relative;width:30px;height:30px;display:grid;place-items:center;flex:none}
+.ky-ios-ring svg{position:absolute;inset:0;width:100%;height:100%}
+
+.ky-ios-mid{display:grid;grid-template-columns:1fr 1fr;gap:15px;align-items:start;margin-bottom:16px}
+.ky-ios-left4{display:grid;grid-template-columns:1fr 1fr;gap:15px 12px;justify-items:center}
+.ky-ios-app{display:flex;flex-direction:column;align-items:center;gap:6px;transition:transform .16s var(--ky-ease-spring);color:var(--ios-ink);text-decoration:none}
+.ky-ios-app:active{transform:scale(.9)}
+.ky-ios-app .ky-sq{width:58px;height:58px;border-radius:16px;overflow:visible;box-shadow:0 9px 20px rgba(0,0,0,.3),0 2px 5px rgba(0,0,0,.15)}
+.ky-ios-app .ky-sq::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;padding:1.4px;pointer-events:none;z-index:6;
+  background:linear-gradient(136deg,rgba(255,255,255,.92),rgba(225,242,255,.35) 28%,rgba(255,255,255,.05) 54%,rgba(210,235,255,.42) 82%,rgba(255,255,255,.82));
+  -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;
+}
+.ky-ios-app .ky-sq::before{
+  content:"";position:absolute;inset:0 0 50% 0;z-index:5;pointer-events:none;border-radius:16px 16px 0 0;
+  background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,0));
+}
+.ky-ios-app .ky-app-lbl,.ky-ios-applabel{font:500 11.5px/1.2 var(--ky-f-text);color:var(--ios-ink);text-shadow:var(--ios-glass-text-shadow);white-space:nowrap}
+.ky-ios-app .ky-badge{pointer-events:none}
+
+.ky-ios-memowidget{
+  position:relative;width:100%;aspect-ratio:1/1.06;border-radius:27px;padding:14px 14px 12px;text-align:left;color:var(--ios-ink);
+  background:rgba(16,22,32,.58);border:1px solid rgba(255,255,255,.27);
+  -webkit-backdrop-filter:blur(18px) saturate(180%);backdrop-filter:blur(18px) saturate(180%);
+  box-shadow:0 15px 36px rgba(0,0,0,.28),inset 0 1.1px 0 rgba(255,255,255,.44),inset 0 -.7px 0 rgba(255,255,255,.16);
+  display:flex;flex-direction:column;justify-content:space-between;gap:8px;overflow:hidden;transition:transform .16s var(--ky-ease-spring);
+}
+.ky-ios-memowidget:active{transform:scale(.985)}
+.ky-ios-memowidget .ky-ios-memotag{font:600 10px/1.2 var(--ky-f-text);letter-spacing:.06em;opacity:.66}
+.ky-ios-memotitle{font:600 13.5px/1.32 var(--ky-f-text);margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ky-ios-memobody{font:400 11px/1.45 var(--ky-f-text);opacity:.76;margin:6px 0 0;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.ky-ios-memofoot{display:flex;justify-content:space-between;align-items:center;font:500 10.5px/1.2 var(--ky-f-text);opacity:.66}
+.ky-ios-memofoot span:last-child{font-size:16px;line-height:1;opacity:.9}
+.ky-theme-morning-blossom .ky-ios-memowidget{background:rgba(255,255,255,.48);border-color:rgba(255,255,255,.8);box-shadow:0 15px 34px rgba(34,50,69,.18),inset 0 1.1px 0 rgba(255,255,255,.72)}
+.ky-theme-morning-blossom .ky-ios-hero{border-color:rgba(255,255,255,.75)}
+
+.ky-ios-bottomrow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;justify-items:center;margin-bottom:12px}
+.ky-ios-bottomrow .ky-ios-app .ky-sq{width:56px;height:56px;border-radius:16px}
+.ky-ios-bottomrow .ky-ios-applabel{font-size:11px}
+.ky-ios-bottomrow .ky-ios-more{display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--ios-ink);font:500 11px/1.2 var(--ky-f-text);text-shadow:var(--ios-glass-text-shadow)}
+.ky-ios-bottomrow .ky-ios-more .ky-ios-moreicon{width:56px;height:56px;border-radius:16px;display:grid;place-items:center;background:var(--ios-pill-bg);border:1px solid rgba(255,255,255,.35);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 9px 20px rgba(0,0,0,.22)}
+
+.ky-ios-dockarea{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:8px}
+.ky-ios-searchpill{
+  position:relative;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 14px;border-radius:999px;
+  color:var(--ios-ink);font:500 12px/1 var(--ky-f-text);background:var(--ios-pill-bg);border:1px solid rgba(255,255,255,.34);
+  -webkit-backdrop-filter:blur(14px) saturate(180%);backdrop-filter:blur(14px) saturate(180%);
+  text-shadow:var(--ios-glass-text-shadow);
+}
+.ky-ios-dock{
+  width:100%;display:grid;grid-template-columns:repeat(4,1fr);justify-items:center;gap:10px;
+  padding:13px 16px;border-radius:34px;background:var(--ios-dock-bg);border:1px solid rgba(255,255,255,.28);
+  -webkit-backdrop-filter:blur(12px) saturate(195%);backdrop-filter:blur(12px) saturate(195%);
+  box-shadow:0 18px 42px rgba(0,0,0,.3),inset 0 1.3px 0 rgba(255,255,255,.54),inset 0 -.8px 0 rgba(255,255,255,.2);
+}
+.ky-ios-dock .ky-sq{width:57px;height:57px;border-radius:16px}
+.ky-ios-dock .ky-ios-app{position:relative}
+.ky-ios-docklink{display:inline-flex;align-items:center;justify-content:center}
+.ky-ios-docklink .ky-sq-phone-brand{background:linear-gradient(180deg,#f6f3ec,#e4dfd2);color:#23343b}
+.ky-ios-dock .ky-ios-app .ky-sq::after{padding:1.4px}
+
+/* 浅色壁纸上的胶囊字色修正 */
+.ky-theme-morning-blossom .ky-ios-glasspill{text-shadow:none}
+.ky-theme-morning-blossom .ky-ios-notif{background:rgba(255,255,255,.44);border-color:rgba(255,255,255,.82);box-shadow:0 13px 30px rgba(34,50,69,.15),inset 0 1px 0 rgba(255,255,255,.75)}
+.ky-theme-morning-blossom .ky-ios-homebar{opacity:.38}
+
+@media (prefers-reduced-motion:reduce){
+  .ky-ios-home *,.ky-ios-lock *{animation:none!important;transition:none!important}
+}

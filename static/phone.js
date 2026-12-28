@@ -16,6 +16,21 @@
     { id: "journal-grid",    name: "手账格纸", art: "journal" }
   ];
 
+  // 0.12.152：每个角色主题的专属小手机壁纸与三张情绪相片（从 iOS 27 视觉稿拆分）
+  var IOS_THEME_ART = {
+    "obsidian-silver": { name: "玄武极光", wall: "/static/phone-art/rock.jpg", moods: ["/static/phone-art/rock-1.jpg", "/static/phone-art/rock-2.jpg", "/static/phone-art/rock-3.jpg"] },
+    "morning-blossom": { name: "云巅冰湖", wall: "/static/phone-art/lake.jpg", moods: ["/static/phone-art/lake-1.jpg", "/static/phone-art/lake-2.jpg", "/static/phone-art/lake-3.jpg"] },
+    "warm-titanium": { name: "凛冬雪岭", wall: "/static/phone-art/winter.jpg", moods: ["/static/phone-art/winter-1.jpg", "/static/phone-art/winter-2.jpg", "/static/phone-art/winter-3.jpg"] },
+    "cobalt-silk": { name: "子夜冰海", wall: "/static/phone-art/sea.jpg", moods: ["/static/phone-art/sea-1.jpg", "/static/phone-art/sea-2.jpg", "/static/phone-art/sea-3.jpg"] },
+    "forest-mist": { name: "玄武极光", wall: "/static/phone-art/rock.jpg", moods: ["/static/phone-art/rock-1.jpg", "/static/phone-art/rock-2.jpg", "/static/phone-art/rock-3.jpg"] }
+  };
+
+  function iosArtFor(profile) {
+    var tp = (profile && profile.theme_preset) || "obsidian-silver";
+    var art = IOS_THEME_ART[tp] || IOS_THEME_ART["obsidian-silver"];
+    return { preset: tp, name: art.name, moods: art.moods };
+  }
+
   var AVATAR_COLORS = {
     blue: "#007AFF",
     green: "#34C759",
@@ -170,7 +185,8 @@
       dwellTimer: 0,
       bannerHideTimer: 0,
       activePopup: null,
-      handoffBusy: false
+      handoffBusy: false,
+      charMenuOpen: false
     };
 
     container.innerHTML =
@@ -194,6 +210,17 @@
                   '<svg width="24" height="12" viewBox="0 0 24 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x=".8" y="1" width="19.5" height="10" rx="3"/><rect x="2.6" y="2.8" width="14" height="6.4" rx="1.4" fill="currentColor" stroke="none"/><path d="M22.2 4v4" stroke-linecap="round"/></svg>' +
                 '</span>' +
               '</div>' +
+              '<header class="ky-ios-top" id="kyIosTop">' +
+                '<a class="ky-ios-glasspill ky-ios-backbtn" href="#/chat/' + pid + '" aria-label="返回聊天">' +
+                  '<svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M11.5 3.5L6 9l5.5 5.5"/></svg>' +
+                  '<span>返回</span>' +
+                '</a>' +
+                '<button type="button" class="ky-ios-glasspill ky-ios-char" id="kyIosCharBtn" data-act="phone-switch" aria-haspopup="listbox" aria-expanded="false" aria-controls="kyIosCharPop">' +
+                  '<span class="ky-ios-charname" id="kyIosCharName">TA</span>' +
+                  '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6l4 4 4-4"/></svg>' +
+                '</button>' +
+              '</header>' +
+              '<div class="ky-ios-charpop" id="kyIosCharPop" role="listbox" aria-label="切换角色的手机" hidden></div>' +
               '<div class="ky-banner-slot" aria-live="polite">' +
                 '<div class="ky-banner" id="kyBanner" role="button" tabindex="0" hidden>' +
                   '<div class="ky-bn-grid">' +
@@ -232,6 +259,68 @@
       if (!st.overview || !st.overview.profile) return;
       var tp = st.overview.profile.theme_preset || "obsidian-silver";
       $outer.className = "ky-iphone-outer ky-theme-" + tp;
+    }
+
+    function closePhoneSwitcher() {
+      var pop = document.getElementById("kyIosCharPop");
+      var btn = document.getElementById("kyIosCharBtn");
+      st.charMenuOpen = false;
+      if (pop) pop.hidden = true;
+      if (btn) btn.setAttribute("aria-expanded", "false");
+    }
+
+    function paintPhoneSwitcher() {
+      var pop = document.getElementById("kyIosCharPop");
+      if (!pop) return;
+      var people = (H.getState().personas || []).slice();
+      people.sort(function (a, b) {
+        if (Number(a.id) === pid) return -1;
+        if (Number(b.id) === pid) return 1;
+        return String(a.name || "").localeCompare(String(b.name || ""), "zh-Hans-CN");
+      });
+      if (!people.length) {
+        pop.innerHTML = '<div style="padding:12px;font-size:12px;opacity:.7">暂无可切换的角色</div>';
+        return;
+      }
+      pop.innerHTML = people.map(function (p) {
+        var cur = Number(p.id) === pid;
+        var name = String(p.name || "未命名");
+        var initial = Array.from(name)[0] || "?";
+        var meta = p.tagline ? String(p.tagline).slice(0, 24) : (p.type === "story" ? "剧情角色" : "陪伴角色");
+        return '<button type="button" class="ky-ios-popitem" role="option" aria-selected="' + (cur ? "true" : "false") + '" data-phone-go="' + Number(p.id) + '">' +
+          '<span class="ky-ios-popavatar">' + esc(initial) + '</span>' +
+          '<span style="min-width:0"><span class="ky-ios-popname">' + esc(name) + '</span><span class="ky-ios-popmeta">' + esc(meta) + '</span></span>' +
+          '<span style="font-size:12px;opacity:.78">' + (cur ? "✓" : "") + '</span>' +
+        '</button>';
+      }).join("");
+    }
+
+    function setPhoneSwitcher(open) {
+      var pop = document.getElementById("kyIosCharPop");
+      var btn = document.getElementById("kyIosCharBtn");
+      if (!pop || !btn) return;
+      st.charMenuOpen = !!open;
+      if (open) {
+        paintPhoneSwitcher();
+        pop.hidden = false;
+      } else {
+        pop.hidden = true;
+      }
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+
+    function syncPhoneChrome() {
+      var top = document.getElementById("kyIosTop");
+      var nameEl = document.getElementById("kyIosCharName");
+      var showTop = st.view === "lock" || st.view === "home" || st.view === "unbox";
+      $phone.dataset.topbar = showTop ? "1" : "0";
+      if (top) top.hidden = !showTop;
+      var nm = (st.overview && st.overview.persona && st.overview.persona.name) || "";
+      if (!nm) {
+        var row = (H.getState().personas || []).filter(function (x) { return Number(x.id) === pid; })[0];
+        nm = row ? row.name : "TA";
+      }
+      if (nameEl) nameEl.textContent = nm;
     }
 
     /* ===== Pointer Events 上滑收起手势 + 轻点回主聊天 ===== */
@@ -529,68 +618,102 @@
         '</div></div></div>';
     }
 
+    function iosClockDefsHTML() {
+      return '<svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true"><defs>' +
+        '<linearGradient id="kyIosClockFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity=".88"/><stop offset="46%" stop-color="#d8ebff" stop-opacity=".54"/><stop offset="82%" stop-color="#b8d8ff" stop-opacity=".22"/><stop offset="100%" stop-color="#ffffff" stop-opacity=".06"/></linearGradient>' +
+        '<linearGradient id="kyIosClockFillLight" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#16283d" stop-opacity=".74"/><stop offset="52%" stop-color="#355678" stop-opacity=".46"/><stop offset="100%" stop-color="#ffffff" stop-opacity=".16"/></linearGradient>' +
+        '<linearGradient id="kyIosClockStroke" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity=".95"/><stop offset="50%" stop-color="#cde6ff" stop-opacity=".38"/><stop offset="100%" stop-color="#ffffff" stop-opacity=".75"/></linearGradient>' +
+        '<filter id="kyIosLiquidBevel" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur in="SourceAlpha" stdDeviation="2.2" result="blur"/><feSpecularLighting in="blur" surfaceScale="5" specularConstant="1.15" specularExponent="28" lighting-color="#fff" result="spec"><fePointLight x="90" y="-40" z="140"/></feSpecularLighting><feComposite in="spec" in2="SourceAlpha" operator="in" result="specOut"/><feComposite in="SourceGraphic" in2="specOut" operator="arithmetic" k1="0" k2="1" k3=".65" k4="0"/></filter>' +
+      '</defs></svg>';
+    }
+
     function renderLock() {
       $phone.dataset.wall = "true";
+      syncPhoneChrome();
       var ov = st.overview;
       var pName = esc((ov.persona && ov.persona.name) || "TA");
+      var prof = ov.profile || {};
+      var cw = parseCityWeather(prof.city_weather);
       var d = new Date();
       var wk = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"][d.getDay()];
+      var unread = Number((ov.counts && ov.counts.unread_chats) || 0);
+      var isLight = (prof.theme_preset === "morning-blossom");
+      var clockFill = isLight ? "url(#kyIosClockFillLight)" : "url(#kyIosClockFill)";
+      var tempNum = parseInt(String(cw.temp || "0").replace(/[^\-0-9]/g, ""), 10);
+      if (isNaN(tempNum)) tempNum = 0;
+      var tempMin = tempNum - 2;
+      var tempMax = tempNum + 2;
       var notifs = (ov.lock_notifications || []).map(function (n) {
         var isChat = n.kind === "chat";
-        return '<button type="button" class="ky-lk-notif" data-lock-jump="' + esc(n.kind + ":" + (n.target_id || 0)) + '">' +
-          '<span class="ky-lk-ico" style="' + (isChat ? "background:linear-gradient(180deg,#5CE474,#24C348)" : "background:#fff;color:#007AFF") + '">' +
-            (isChat
-              ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3C6.5 3 2 6.8 2 11.5c0 2.4 1.2 4.6 3.1 6.1-.2 1.2-.8 2.4-1.5 3.1 1.6-.1 3.3-.6 4.6-1.4 1.2.4 2.5.7 3.8.7 5.5 0 10-3.8 10-8.5S17.5 3 12 3z"/></svg>'
-              : '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>') +
-          '</span>' +
+        var icon = isChat
+          ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3C6.5 3 2 6.8 2 11.5c0 2.4 1.2 4.6 3.1 6.1-.2 1.2-.8 2.4-1.5 3.1 1.6-.1 3.3-.6 4.6-1.4 1.2.4 2.5.7 3.8.7 5.5 0 10-3.8 10-8.5S17.5 3 12 3z"/></svg>'
+          : '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>';
+        return '<button type="button" class="ky-ios-notif' + (isChat ? "" : " shop") + '" data-lock-jump="' + esc(n.kind + ":" + (n.target_id || 0)) + '">' +
+          '<span class="ky-ios-notifico" aria-hidden="true">' + icon + '</span>' +
           '<span style="min-width:0">' +
-            '<span class="ky-lk-r1"><span class="ky-lk-t">' + esc(n.title) + '</span><span class="ky-lk-tm ky-num">' + esc(fmtRelTime(n.display_at)) + '</span></span>' +
-            '<span class="ky-lk-p" style="display:block">' + esc(n.body) + '</span>' +
+            '<span class="ky-ios-notifrow"><span class="ky-ios-notift">' + esc(n.title) + '</span><span class="ky-ios-notifm ky-num">' + esc(fmtRelTime(n.display_at)) + '</span></span>' +
+            '<span class="ky-ios-notifb">' + esc(n.body) + '</span>' +
           '</span>' +
         '</button>';
       }).join("");
 
       $screen.innerHTML =
-        '<div class="ky-wall"><div class="ky-lock">' +
-          '<div class="ky-lk-clock">' +
-            '<p class="ky-lk-date ky-num">' + (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + wk + '</p>' +
-            '<p class="ky-lk-time ky-num" id="kyLkTime">' + nowHM() + '</p>' +
-            '<p class="ky-lk-who">' + pName + '的 iPhone</p>' +
+        '<div class="ky-wall ky-ios-lock">' +
+          iosClockDefsHTML() +
+          '<div class="ky-ios-scrim" aria-hidden="true"></div>' +
+          '<div class="ky-ios-lockclock">' +
+            '<p class="ky-ios-lockdate"><span>' + (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + wk + '</span>' +
+              '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6.5 19h11a4.5 4.5 0 0 0 .9-8.9A6 6 0 0 0 6.8 8.2 4 4 0 0 0 6.5 19z"/></svg>' +
+              '<span class="ky-num">' + esc(cw.temp) + '</span></p>' +
+            '<svg class="ky-ios-clocksvg" viewBox="0 0 380 230" role="img" aria-label="' + nowHM() + '">' +
+              '<text id="kyLkTime" x="190" y="130" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,SF Pro Display,Helvetica Neue,sans-serif" font-size="126" font-weight="300" letter-spacing="-5" transform="translate(0,-14) scale(1,1.68)" fill="' + clockFill + '" stroke="url(#kyIosClockStroke)" stroke-width="1.35" filter="url(#kyIosLiquidBevel)">' + nowHM() + '</text>' +
+            '</svg>' +
+            '<p class="ky-ios-lockdevice">' + pName + '的 iPhone</p>' +
           '</div>' +
-          '<div class="ky-lk-stack">' + notifs + '</div>' +
-          '<div class="ky-lk-foot">' +
-            '<div class="ky-lk-actions">' +
-              '<span class="ky-lk-fab" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 2h6l-1 7h4l-7 13 1-9H8l1-11z"/></svg></span>' +
-              '<button type="button" class="ky-lk-unlock" data-act="unlock">' +
-                '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 7.4-2"/></svg>' +
-                '轻点解锁' +
-              '</button>' +
-              '<span class="ky-lk-fab" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8h4l2-2h4l2 2h4v11H4V8z"/><circle cx="12" cy="13.5" r="3"/></svg></span>' +
+          '<div class="ky-ios-lockfore">' +
+            '<div class="ky-ios-notifstack">' + notifs + '</div>' +
+            '<div class="ky-ios-gaugerow"><div class="ky-ios-tempgauge" aria-label="温度 ' + esc(cw.temp) + '">' +
+              '<svg viewBox="0 0 60 60" aria-hidden="true"><path d="M14 48 A23 23 0 1 1 46 48" fill="none" stroke="currentColor" stroke-opacity=".24" stroke-width="4.2" stroke-linecap="round"/><path d="M14 48 A23 23 0 0 1 43 13" fill="none" stroke="currentColor" stroke-opacity=".92" stroke-width="4.2" stroke-linecap="round"/><circle cx="43" cy="13" r="2.6" fill="currentColor"/></svg>' +
+              '<span class="ky-ios-tempval ky-num">' + tempNum + '</span>' +
+              '<span class="ky-ios-temprange ky-num"><span>' + tempMin + '</span><span>' + tempMax + '</span></span>' +
+            '</div></div>' +
+            '<div class="ky-ios-lockbar">' +
+              '<button type="button" class="ky-ios-lockcircle" data-act="phone-tip" data-tip="手电筒只在 TA 手里。现在这是 TA 的手机。" aria-label="手电筒"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 2h8v3.5l-1.5 2V22h-5V7.5L8 5.5V2zm3 9v3h2v-3h-2z"/></svg></button>' +
+              '<button type="button" class="ky-ios-unlockbtn" data-act="unlock"><span class="ky-ios-unlockdot"></span><span>' + (unread > 0 ? unread + " 条通知 · " : "") + '轻点解锁</span></button>' +
+              '<button type="button" class="ky-ios-lockcircle" data-act="phone-tip" data-tip="这是 TA 的手机，不是你的相机。" aria-label="相机"><svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M9 4l-1.5 2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.5L15 4H9zm3 5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9z"/></svg></button>' +
             '</div>' +
-            '<span class="ky-home-bar" aria-hidden="true"></span>' +
+            '<span class="ky-ios-homebar" aria-hidden="true"></span>' +
           '</div>' +
-        '</div></div>';
+        '</div>';
     }
 
     function renderHome() {
       $phone.dataset.wall = "true";
+      syncPhoneChrome();
       var ov = st.overview;
       var prof = ov.profile || {};
       var counts = ov.counts || {};
       var cw = parseCityWeather(prof.city_weather);
       var pm = ov.pinned_memo;
-      var noteTitle = (pm && pm.title) || prof.lock_tagline || "随手记";
-      var noteBody = (pm && pm.body) || "点击查看全部备忘录";
+      var art = iosArtFor(prof);
       var unread = Number(counts.unread_chats || 0);
       var remTxt = st.session && st.session.live_enabled
         ? ("实时反应余 " + st.session.remaining_count + "/" + st.session.max_live_count)
         : "只读视角";
+      var heroTitle = (prof.lock_tagline || (pm && pm.title) || "TA 的手机").trim();
+      var heroSub = [cw.city, cw.cond, cw.temp, remTxt].filter(Boolean).join(" · ");
+      var memoTitle = (pm && pm.title) || prof.lock_tagline || "今天想记的事";
+      var memoBody = (pm && pm.body) || "备忘录里还空着。";
+      var badge = unread > 0 ? '<span class="ky-badge ky-num">' + unread + '</span>' : "";
+      var moods = (art.moods || []).map(function (src) {
+        return '<div class="ky-ios-mood"><img src="' + esc(src) + '" alt="" aria-hidden="true"></div>';
+      }).join("");
 
-      var topUpdate = "";
+      var updateHtml = "";
       if (st.job) {
-        topUpdate = '<div style="margin-bottom:12px">' + renderEngraverHTML() + '</div>';
+        updateHtml = '<div class="ky-ios-update">' + renderEngraverHTML() + '</div>';
       } else if (ov.has_updates) {
-        topUpdate = '<div class="ky-upd-strip">' +
+        updateHtml = '<div class="ky-ios-update"><div class="ky-upd-strip">' +
           '<span class="ky-num">' + (st.confirmUpdateInline
             ? ("确认追加新内容 · 最多 " + esc(money(ov.quote.max_cents)) + "（只退不补）")
             : ("TA 的手机有新内容可补写 · 最多 " + esc(money(ov.quote.max_cents)))) + '</span>' +
@@ -598,64 +721,71 @@
             ? '<button type="button" class="ky-upd-btn" data-act="start-job">确认</button>'
             : '<button type="button" class="ky-upd-btn" data-act="ask-update">更新</button>') +
         '</div>' +
-        (st.inlineAlert ? '<div style="margin-bottom:10px" class="ky-alert-inline"><span>' + esc(st.inlineAlert.text) + '</span>' + (st.inlineAlert.kind === "402" ? '<a href="#/recharge">去充值</a>' : '') + '</div>' : '');
+        (st.inlineAlert ? '<div style="margin-bottom:10px" class="ky-alert-inline"><span>' + esc(st.inlineAlert.text) + '</span>' + (st.inlineAlert.kind === "402" ? '<a href="#/recharge">去充值</a>' : '') + '</div>' : '') +
+        '</div>';
       }
 
+      var msgSvg = '<svg width="30" height="30" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3C6.5 3 2 6.8 2 11.5c0 2.4 1.2 4.6 3.1 6.1-.2 1.2-.8 2.4-1.5 3.1 1.6-.1 3.3-.6 4.6-1.4 1.2.4 2.5.7 3.8.7 5.5 0 10-3.8 10-8.5S17.5 3 12 3z"/></svg>';
+      var msgSq = '<span class="ky-sq ky-sq-msg">' + badge + msgSvg + '</span>';
+      var notesSq = '<span class="ky-sq ky-sq-notes"><span class="ky-sq-notes-top"></span><span class="ky-sq-notes-lines"><i></i><i></i><i></i><i></i></span></span>';
+      var walletSq = '<span class="ky-sq ky-sq-wallet"><span class="ky-wl-cards"><span class="ky-wl-c1"></span><span class="ky-wl-c2"></span><span class="ky-wl-c3"></span><span class="ky-wl-c4"><span class="ky-wl-notch"></span></span></span></span>';
+      var shopSq = '<span class="ky-sq ky-sq-shop"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg></span>';
+      var searchSq = '<span class="ky-sq ky-sq-search"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg></span>';
+      var lockSq = '<span class="ky-sq ky-sq-exit"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>';
+      var klySq = '<span class="ky-sq ky-sq-phone-brand"><svg width="35" height="35" viewBox="0 0 40 40" fill="none" aria-hidden="true"><circle cx="16.5" cy="20" r="9.5" stroke="#1A1D1B" stroke-width="2.4"/><circle cx="23.5" cy="20" r="9.5" stroke="#2B543E" stroke-width="2.4"/><circle cx="20" cy="20" r="2.6" fill="#2B543E"/></svg></span>';
+
+      var liveIcon = '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20.5 11.5a8.5 8.5 0 0 1-12.6 7.3L3.5 20l1.2-4.2A8.5 8.5 0 1 1 20.5 11.5z"/><path d="M8 11.5h8M8 15h5"/></svg>';
+      var updateIcon = '<svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 11a8 8 0 0 0-14.5-4M4 5v5h5M4 13a8 8 0 0 0 14.5 4M20 19v-5h-5"/></svg>';
+      var clockIcon = '<svg width="45" height="45" viewBox="0 0 48 48"><circle cx="24" cy="24" r="20" fill="#fff" stroke="#e4e7ec"/><text x="24" y="13" text-anchor="middle" font-size="7" font-weight="600" fill="#1c1e22">12</text><text x="37" y="26.5" text-anchor="middle" font-size="7" font-weight="600" fill="#1c1e22">3</text><text x="24" y="40" text-anchor="middle" font-size="7" font-weight="600" fill="#1c1e22">6</text><text x="11" y="26.5" text-anchor="middle" font-size="7" font-weight="600" fill="#1c1e22">9</text><line x1="24" y1="24" x2="24" y2="14" stroke="#1c1e22" stroke-width="2" stroke-linecap="round"/><line x1="24" y1="24" x2="32" y2="27" stroke="#1c1e22" stroke-width="1.6" stroke-linecap="round"/></svg>';
+
       $screen.innerHTML =
-        '<div class="ky-wall"><div class="ky-home">' +
-          '<div class="ky-home-pill ky-num">' +
-            '<span>' + esc(ov.persona.name) + ' · ' + esc(remTxt) + '</span>' +
-            '<span style="opacity:.4">·</span>' +
-            '<a href="#/chat/' + pid + '" style="color:#fff;text-decoration:underline;text-underline-offset:2px">回聊天</a>' +
-          '</div>' +
-          topUpdate +
-          '<div class="ky-w-grid">' +
-            '<div class="ky-w-weather">' +
-              '<div><p class="ky-ww-city">' + esc(cw.city) + '</p><p class="ky-ww-temp ky-num">' + esc(cw.temp) + '</p></div>' +
-              '<div class="ky-ww-bot"><div>' + esc(cw.cond) + '</div><div style="opacity:.82">虚拟手机天气</div></div>' +
+        '<div class="ky-wall ky-ios-screen">' +
+          '<div class="ky-ios-scrim" aria-hidden="true"></div>' +
+          '<div class="ky-ios-home">' +
+            updateHtml +
+            '<section class="ky-ios-hero" aria-label="' + esc(heroTitle) + '">' +
+              '<div class="ky-ios-moods">' + moods + '</div>' +
+              '<div class="ky-ios-herofoot">' +
+                '<div style="min-width:0"><p class="ky-ios-herot">' + esc(heroTitle) + '</p><p class="ky-ios-heros">' + esc(heroSub) + '</p></div>' +
+                '<span class="ky-ios-ring" aria-hidden="true"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="14" fill="none" stroke="currentColor" stroke-opacity=".24" stroke-width="2.5"/><circle cx="18" cy="18" r="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="68 88" stroke-linecap="round" transform="rotate(-90 18 18)"/></svg><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></svg></span>' +
+              '</div>' +
+            '</section>' +
+            '<div class="ky-ios-mid">' +
+              '<div class="ky-ios-left4">' +
+                '<button type="button" class="ky-ios-app" data-open-app="chat">' + msgSq + '<span class="ky-app-lbl">信息</span></button>' +
+                '<button type="button" class="ky-ios-app" data-open-app="memo">' + notesSq + '<span class="ky-app-lbl">备忘录</span></button>' +
+                '<button type="button" class="ky-ios-app" data-open-app="bank">' + walletSq + '<span class="ky-app-lbl">钱包</span></button>' +
+                '<button type="button" class="ky-ios-app" data-open-app="shop">' + shopSq + '<span class="ky-app-lbl">购物</span></button>' +
+              '</div>' +
+              '<button type="button" class="ky-ios-memowidget" data-open-app="memo" aria-label="打开备忘录">' +
+                '<span class="ky-ios-memotag">备忘录 · ' + Number(counts.memo || 0) + '</span>' +
+                '<div><p class="ky-ios-memotitle">' + esc(memoTitle) + '</p><p class="ky-ios-memobody">' + esc(memoBody) + '</p></div>' +
+                '<span class="ky-ios-memofoot"><span>来自 TA 的手机</span><span aria-hidden="true">→</span></span>' +
+              '</button>' +
             '</div>' +
-            '<button type="button" class="ky-w-notes" data-open-app="memo">' +
-              '<div class="ky-wn-head"><span>备忘录</span><span class="ky-num">' + Number(counts.memo || 0) + '</span></div>' +
-              '<div class="ky-wn-body"><p class="ky-wn-title">' + esc(noteTitle) + '</p><p class="ky-wn-text">' + esc(noteBody) + '</p></div>' +
-            '</button>' +
-          '</div>' +
-          '<div class="ky-apps">' +
-            '<button type="button" class="ky-app-icon" data-open-app="chat">' +
-              '<span class="ky-sq ky-sq-msg">' + (unread > 0 ? '<span class="ky-badge ky-num">' + unread + '</span>' : '') +
-              '<svg width="31" height="31" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3C6.5 3 2 6.8 2 11.5c0 2.4 1.2 4.6 3.1 6.1-.2 1.2-.8 2.4-1.5 3.1 1.6-.1 3.3-.6 4.6-1.4 1.2.4 2.5.7 3.8.7 5.5 0 10-3.8 10-8.5S17.5 3 12 3z"/></svg></span>' +
-              '<span class="ky-app-lbl">信息</span>' +
-            '</button>' +
-            '<button type="button" class="ky-app-icon" data-open-app="memo">' +
-              '<span class="ky-sq ky-sq-notes"><span class="ky-sq-notes-top"></span><span class="ky-sq-notes-lines"><i></i><i></i><i></i><i></i></span></span>' +
-              '<span class="ky-app-lbl">备忘录</span>' +
-            '</button>' +
-            '<button type="button" class="ky-app-icon" data-open-app="bank">' +
-              '<span class="ky-sq ky-sq-wallet"><span class="ky-wl-cards"><span class="ky-wl-c1"></span><span class="ky-wl-c2"></span><span class="ky-wl-c3"></span><span class="ky-wl-c4"><span class="ky-wl-notch"></span></span></span></span>' +
-              '<span class="ky-app-lbl">钱包</span>' +
-            '</button>' +
-            '<button type="button" class="ky-app-icon" data-open-app="shop">' +
-              '<span class="ky-sq ky-sq-shop"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg></span>' +
-              '<span class="ky-app-lbl">购物</span>' +
-            '</button>' +
-            '<button type="button" class="ky-app-icon" data-open-app="search">' +
-              '<span class="ky-sq ky-sq-search"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg></span>' +
-              '<span class="ky-app-lbl">搜索</span>' +
-            '</button>' +
-          '</div>' +
-          '<div class="ky-dock-wrap">' +
-            '<div class="ky-dock">' +
-              '<button type="button" class="ky-app-icon" data-open-app="chat" aria-label="信息"><span class="ky-sq ky-sq-msg"><svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3C6.5 3 2 6.8 2 11.5c0 2.4 1.2 4.6 3.1 6.1-.2 1.2-.8 2.4-1.5 3.1 1.6-.1 3.3-.6 4.6-1.4 1.2.4 2.5.7 3.8.7 5.5 0 10-3.8 10-8.5S17.5 3 12 3z"/></svg></span></button>' +
-              '<button type="button" class="ky-app-icon" data-open-app="bank" aria-label="钱包"><span class="ky-sq ky-sq-wallet"><span class="ky-wl-cards"><span class="ky-wl-c1"></span><span class="ky-wl-c2"></span><span class="ky-wl-c3"></span><span class="ky-wl-c4"><span class="ky-wl-notch"></span></span></span></span></button>' +
-              '<button type="button" class="ky-app-icon" data-open-app="shop" aria-label="购物"><span class="ky-sq ky-sq-shop"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg></span></button>' +
-              '<button type="button" class="ky-app-icon" data-act="relock" aria-label="锁屏"><span class="ky-sq ky-sq-exit"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span></button>' +
+            '<div class="ky-ios-bottomrow">' +
+              '<button type="button" class="ky-ios-app" data-open-app="search">' + searchSq + '<span class="ky-app-lbl">搜索</span></button>' +
+              '<a class="ky-ios-app" href="#/chat/' + pid + '" aria-label="回聊天"><span class="ky-sq ky-sq-clock" style="background:linear-gradient(180deg,#fff,#e9edf3)">' + liveIcon + '</span><span class="ky-app-lbl">回聊天</span></a>' +
+              '<button type="button" class="ky-ios-app" data-open-app="chat">' + '<span class="ky-sq ky-sq-msg">' + badge + liveIcon + '</span>' + '<span class="ky-app-lbl">新消息</span></button>' +
+              '<button type="button" class="ky-ios-app" data-act="relock">' + lockSq + '<span class="ky-app-lbl">锁屏</span></button>' +
             '</div>' +
-            '<span class="ky-home-bar" aria-hidden="true"></span>' +
+            '<div class="ky-ios-dockarea">' +
+              '<button type="button" class="ky-ios-searchpill" data-open-app="search"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><span>Search</span></button>' +
+              '<div class="ky-ios-dock">' +
+                '<button type="button" class="ky-ios-app" data-open-app="chat" aria-label="信息">' + msgSq + '</button>' +
+                '<a class="ky-ios-app ky-ios-docklink" href="#/chat/' + pid + '" aria-label="回聊天">' + klySq + '</a>' +
+                '<button type="button" class="ky-ios-app" data-open-app="shop" aria-label="购物">' + shopSq + '</button>' +
+                '<button type="button" class="ky-ios-app" data-act="relock" aria-label="锁屏">' + lockSq + '</button>' +
+              '</div>' +
+              '<span class="ky-home-bar" aria-hidden="true"></span>' +
+            '</div>' +
           '</div>' +
-        '</div></div>';
+        '</div>';
     }
 
     function appShellHTML(title, backText, rightHtml, bodyHtml, footText, opts) {
       $phone.dataset.wall = "false";
+      $phone.dataset.topbar = "0";
       var o = opts || {};
       var wpObj = null;
       if (o.chatTheme && st.overview && st.overview.profile) {
@@ -966,6 +1096,8 @@
 
     function render() {
       applyThemeClass();
+      closePhoneSwitcher();
+      syncPhoneChrome();
       if (st.view === "unbox") renderUnbox();
       else if (st.view === "lock") renderLock();
       else if (st.view === "home") renderHome();
@@ -1006,11 +1138,24 @@
       var t = e.target instanceof Element ? e.target : null;
       if (!t || t.closest("#kyBanner")) return;
 
+      if (st.charMenuOpen && !t.closest("#kyIosCharPop") && !t.closest("#kyIosCharBtn")) {
+        setPhoneSwitcher(false);
+      }
+      var phoneGo = t.closest("[data-phone-go]");
+      if (phoneGo) {
+        var goPid = Number(phoneGo.getAttribute("data-phone-go"));
+        if (goPid && goPid !== pid) location.hash = "#/phone/" + goPid;
+        else setPhoneSwitcher(false);
+        return;
+      }
+
       var actBtn = t.closest("[data-act]");
       if (actBtn) {
         var act = actBtn.getAttribute("data-act");
         if (act === "start-job" || act === "retry-job") { startWholePhoneJob(); return; }
         if (act === "ask-update") { st.confirmUpdateInline = true; renderHome(); return; }
+        if (act === "phone-switch") { setPhoneSwitcher(!st.charMenuOpen); return; }
+        if (act === "phone-tip") { H.showToast(actBtn.getAttribute("data-tip") || "这是 TA 的手机。"); return; }
         if (act === "unlock") {
           ensureLiveSession().then(function () {
             if (!isCurrent()) return;
