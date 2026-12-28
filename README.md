@@ -311,7 +311,17 @@
 - **只部署 staging**（`deploy/deploy.sh staging`），未动正式。
 - **已部署 staging**：`deploy/deploy.sh staging` → `/opt/kliyu-staging` 到 `3759cf7`（staging 代码含合并提交 `a4e787b`），**2026-12-28 01:21:15** 重启 `kliyu-staging.service`（active）；`health_check.py --json` → `[]`；`/api/health` → build `0.12.127-2026-12-28` / frontend_version `0.12.127`；index 9 处 `?v=0.12.127`、SW `kliyu-v76-world-billing`；`/api/worlds`（staging 测试账号）返回 2 座示例世界、`scene_image_cost_cents=43`；staging 静态文件 grep「积分」= 0。正式站仍是 `0.12.124-2026-12-28`，没动。
 
-## 0.12.125 三个收费入口接幂等 + 旧页面兜底（已 commit / push 到 main；正式尚未部署，正站仍 0.12.124）
+## 0.12.125.1 充值页订单号从 KY 开头（正式热修）
+
+- 用户反馈：一键复制订单号那里，「订单号」三个字不要；应从 `KY` 开头。前端 `showOrder` 把 `#rc-pay-id` 设成 `"订单号 " + o.id`，已改成 `o.id`（复制按钮本来就复制纯订单号，没动）。
+- `BUILD` → `0.12.125.1-2026-12-28`；`static/index.html` 的 5 处静态资源 `?v=` → `0.12.125.1`；`static/sw.js` → `kliyu-v75-order-id-ky`；`static/app.js` 改一行。
+- 没有改 0.12.126–0.12.133 的 dev/staging 功能，没动数据库；审核台的加载重试 / 已处理订单渠道在独立审核台仓库另发。
+
+## 0.12.125 三个收费入口接幂等 + 旧页面兜底（已上线）
+
+**已上线：2026-12-28 01:33:34（Asia/Shanghai）正式 `/opt/kliyu` 从 `5f45d4d` fast-forward 到 `cd3f941` 并重启 `kliyu.service`（active）；`health_check.py --json → []`；公网 `/api/health` → build `0.12.125-2026-12-28` / frontend_version `0.12.125`；首页 5 处 `?v=0.12.125`、SW `kliyu-v74-idempotent-all`；线上 app.py / app.js / index.html / sw.js 的 sha256 与 main 一致。**
+
+（以下是上线前写的改动记录。）
 
 - 用户同意「只本地改，先给你看，不部署」后补的：
   - **重新生成** `/chat` + `regenerate_message_id`：成功后原来那条 assistant 已被删，重放靠新表 `idempotent_requests(user_id, scope, request_id, result_json, created_at)` 里 scope=`regen` 的记录（`{regenerate_message_id, message_id}`）找新的回复，走 `_send_chat_replay`；同一个 request_id 换目标 → 400；新 request_id 正常重新生成。
