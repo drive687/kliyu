@@ -111,7 +111,8 @@
   - 「不要改格式」改成「不要改写对方原文的格式」，避免它误杀 blockquote。
   - 文末追加【文字排版 · 剧情型】（对白不加 `>`，除对白外描述单独成段、段首 `> `，引用块也是角色正文）和【长度 · 优先级】（「短 / 一个节拍」不是字数上限，120–300 字、1–4 段，用户要求展开或简短以用户为准）。
 - 后端只改规则文本 + BUILD：`0.12.144-2026-12-29`；frontend_version 仍 `0.12.143`，index ?v/SW 不动（不弹更新）。
-- 验证：`_test/test_012144_pojia_format.py` **12 PASS**：v5.4 有 blockquote + 长度优先级、旧「一眼」/「短」句没了、`不要改格式` 限定输入、破甲 story prompt 末尾带 blockquote/长度且排在通用 blockquote 之后、非破甲不带破甲override、陪伴型 prompt 末尾仍是古法聊天、BUILD 0.12.144 / frontend 0.12.143。`_test/test_012143_story_blockquote.py` 的 BUILD 断言改成 ≥ 后 PASS。
+- 验证：`_test/test_012144_pojia_format.py` **12 PASS**：v5.4 有 blockquote + 长度优先级、旧「一个动作、一句台词、一处感官」/「短」句没了、`不要改格式` 限定输入、破甲 story prompt 末尾带 blockquote/长度且排在通用 blockquote 之后、非破甲不带破甲override、陪伴型 prompt 末尾仍是古法聊天、BUILD 0.12.144 / frontend 0.12.143。`_test/test_012143_story_blockquote.py` 的 BUILD 断言改成 ≥ 后 PASS。
+- **已发 staging（没上正式）**：`1fdab77`，02:26:26 重启 `kliyu-staging.service` active、health []；`/api/health` = 0.12.144-2026-12-29 / frontend 0.12.143。staging 实调同一个 `glm-5.3-flash-uncensored` + 新 prompt → 264 字、5 行 `> ` 引用块、对白普通段（改前截图为 50 字、无 `>`）；`glm-5.3-abliterated` 180+ 字 / 有 `>`，`deepseek-v4.1-flash-abliterated` 219 字 / 4 行 `>`。**正式仍 `0.12.143`（`ef425f5`），没动，等确认。**
 
 ## 0.12.143 剧情型叙述改 Markdown 引用块（blockquote，左侧竖杠）
 
