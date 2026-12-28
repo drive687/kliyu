@@ -102,13 +102,20 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
-## 0.12.138 新用户赠送名额 800 → 1500（金额仍 ¥0.20）· 待正式上线
+## 0.12.138 新用户赠送名额 800 → 1500（金额仍 ¥0.20）· 已上线正式
 
 - 用户 19:05：「把赠送系统的人数开放到 1500，赠送金额为 0.2r」。
 - `app.py` 默认 `REGISTER_BONUS_MAX_USERS` 800 → **1500**（两处：env 缺省值 + ValueError fallback）；`REGISTER_BONUS_CENTS` 仍 20 分 = ¥0.20。签到验的赠送资格按 `users` 总人数（含未验证）< 1500 → active，到 1500 关闭；`/api/me.signup_bonus` 的 max_users / cents / active 自动跟着变，前端文案本来就是动态读取。
 - 后端 only：BUILD `0.12.138-2026-12-28`；前端资产 / SW / `?v=` 未动（frontend_version 仍 `0.12.137`，不弹更新弹窗）。
 - 验证 `_test/test_012138_bonus_1500.py` 8 PASS：默认 1500 / 20 分、count 1146 → active、1499 → active、1500 → 关闭。
-- 待办：staging + 正式 `/opt/kliyu*/app.env` 的 `KY_REGISTER_BONUS_MAX_USERS` 800 → 1500（金额保持 `KY_REGISTER_BONUS_CENTS=20`），随正式上线一起重启。
+- **env 已改**：staging + 正式 `/opt/kliyu*/app.env` 的 `KY_REGISTER_BONUS_MAX_USERS` 800 → **1500**、`KY_REGISTER_BONUS_CENTS` 保持 **20**；备份 `/opt/kliyu*/app.env.bak.20261228-191001-bonus-1500`。重启后 `/api/me.signup_bonus`：staging `active true / cents 20 / max_users 1500 / user_count 3`，正式 `active true / cents 20 / max_users 1500 / user_count 1147`。
+- **staging**: 19:09:xx 部署 `84030ac` 并重启（含 merge main 0.12.125.1）；health []；build 0.12.138 / frontend 0.12.137。
+- **cron 装上**（root crontab）：新增 `10,40 * * * * flock -n /tmp/kliyu-staging-upstream-check.lock /usr/bin/python3 /opt/kliyu-staging/upstream_check.py >> /var/log/kliyu_staging_upstream_check.log 2>&1`，与正式那条 `… /opt/kliyu/upstream_check.py …` 并存；crontab 回到 8 行。19:10:31 按同命令手跑 → `OK 26 个在售模型已核，最低毛利率 27.9%（gpt-image-2.5）`，state 写入；之后每 30 分钟（10/40 分）自动跑。
+- **正式上线**：main 从 298f015 fast-forward 到 `84030ac`（= dev，已含 0.12.125.1 热修 + 0.12.126–138 全部 staging 功能），`/opt/kliyu` 拉取后 19:11:29 重启 `kliyu.service`（active）；`health_check.py --json → []`。
+- 公网 `/api/health` → **0.12.138-2026-12-28 / frontend 0.12.137**；`/api/models` 25、`/api/pricing` 25（16 down / 4 up）、`/static/theme-dark.css` / `world.js` / `phone.js` 200、`/api/worlds` 401（路由在）、10 处 `?v=0.12.137` + SW `kliyu-v84-gift-notice`；生产 DB 自动建好 phone / multi_world 相关表，`quick_check ok`；19:11 之后 journal 无 Traceback / 5xx。
+- **正式自动跟价基线**：正式 `upstream_check_state.costs` 还是老代码的 0.45 等旧成本，首次跑会误报 41 项「上游调价」（当前 partner 成本其实是 0.414）；把 `costs` 基线对齐 staging 当前 26 项、清掉旧 `upstream_pricing_empty/tier` 假警报（备份 state `…bak.*-before-cost-baseline`），19:12:58 跑 `upstream_check.py` → `OK 26 个在售模型已核`，alerts `{}`。正式 cron 之后按 30 分钟跑新的 0.12.135 脚本（自动跟价 / partner 价 / 53% 线），不再报 partner 假警报。
+- **正式活动试吃**：19:13:25 执行 `_test/gift_prod_activity_trial_012138.py --apply`，备份 `/opt/kliyu/data/kuayulingyu.db.pre-0.12.138-trial-20261228-191325.db`；**1147 个已注册账号全部 +20 分**（含未验证、含站长），余额合计 98094 → **121034**（+22940 分 = ¥229.40）；1147 条 `ledger(kind='gift', amount_cents=20, detail='活动试吃 ¥0.20', ref='activity-trial-20261228-20')`、无重复、`quick_check ok`；重跑 dry-run → already_gift=1147 / todo=0。`/api/me`（uid 2）余额 1867，`/api/ledger` 首条 gift +20「活动试吃 ¥0.20」，`/api/admin/users` total 1147。
+- 备份：DB 部署前 `/opt/kliyu/data/kuayulingyu.db.pre-0.12.138-20261228-191049.db`；env 见上；state 见上；赠送前 DB `…pre-0.12.138-trial-20261228-191325.db`。
 
 ## 0.12.137 更新公告（换上 0.12.130–136 新功能）+ 全站赠送 ¥0.20（**仅 staging**）
 
