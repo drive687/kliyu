@@ -112,6 +112,8 @@
 - 前端：`static/app.js` 改活动公告；index 10 处 `?v=0.12.147`；SW `kliyu-v88-gemini-default-feedback`；frontend_version 0.12.147。BUILD `0.12.147-2026-12-29`。
 - 同时把 staging 卡着的 0.12.144–0.12.146（v1.4.1 执行层、破甲对齐补丁、三池路由+滑动尾注）一起带上正式。
 - 验证：`_test/test_012147_defaults_announcement.py` **19 PASS**（CHAT_MODEL 默认、qwen disabled/不在目录、无 BUMING refs、模型 API default+无 qwen、公告新 id/新文案/反馈链接/旧活动文案消失、frontend/index/SW/BUILD）；`_test/test_012146_three_pool_tail.py` **53 PASS**、`_test/test_012145_rule_v141.py` **30 PASS**、`_test/test_012143_story_blockquote.py` **16 PASS**。
+- **已上 staging**：`65f3332`，03:02:44 重启 active，health []；`/api/health` 0.12.147 / 0.12.147 / model gemini-3.8-flash / 无 `buming_configured`；`/api/models` default gemini、24 个、无 qwen；`app.js` 有新活动 id；`KY_CHAT_MODEL=gemini-3.8-flash`、`KY_BUMING` 行数 0；新建故事角色 chat_model = gemini-3.8-flash；DB 迁移 personas 34 / multi_worlds 4。备份 `/opt/kliyu-staging/data/kuayulingyu.db.pre-0.12.147-20261229-030241.db`、`/opt/kliyu-staging/app.env.pre-0.12.147-20261229-030241`。
+- **已上正式**：main `ef425f5` → `65f3332`；`/opt/kliyu` pull，**2026-12-29 03:03:39** 重启 `kliyu.service` active，`health_check --json → []`；公网 `/api/health` 0.12.147 / frontend 0.12.147 / model gemini-3.8-flash、无 `buming_configured`；`/api/models` default gemini、24 个、无 qwen；index 10 处 `?v=0.12.147`；活动公告 id 已生效；env `KY_BUMING` 0 行、`KY_CHAT_MODEL=gemini-3.8-flash`、process environ 无 BUMING；DB 迁移 personas 12837→gemini（现 gemini 12855、claude 0）、multi_worlds 182→gemini（现 gemini 182、claude 0；另一个原 gemini-4-argon 未动）。备份 `/opt/kliyu/data/kuayulingyu.db.pre-0.12.147-20261229-030332.db`、`/opt/kliyu/app.env.pre-0.12.147-20261229-030332`。
 
 ## 0.12.146 v1.4.1 后端三池路由 + 滑动尾注（**仅 staging，未上正式**）
 
