@@ -102,6 +102,16 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.149 补齐 7 个示例多世界角色的性别（**仅 staging**）
+
+- 用户 03:48：7 个多人世界同步角色没性别符号，Gemini 没给性别；「你去给我弄」。**「已加」定义不用改 → 没动。**
+- 查源文件：`跨领域-反重力/cards/wutongsihao/card.md` 明写「**四位女室友**」→ 方铮、徐嘉衡、简畅、陆止 = 女；`cards/liangqinghe/card.md` = 年上姐姐/女性 → 梁清禾 = 女。
+- 周叙白、程雾：原《夜航三号车厢》世界书与源文件都没写性别。按同系列 BG 语境 + 同世界全员女性，**暂定女性**（原卡无据，已标「可再改」）。
+- `world_engine.SAMPLE_CHAR_GENDERS`（7 人 → female）；`sync_world_chars_to_personas` 新建世界同步剧情卡时，若是 is_sample 世界就把 gender 写进 card；自定义世界不套。**不动 multi_world_chars 表结构**（它本来就没 gender 字段），符号读的是 persona.json 的 gender。
+- staging 数据：补丁前 14 张卡 gender 为空（7 人×2 个 verified 账号）→ 补丁后 14 张全 female，空白 0。修复后 Chrome staging 剧情页 `marks=14 / items=14`（此前 7/14），聊天 header 仍 0 个符号。
+- BUILD `0.12.149-2026-12-29`；frontend 仍 0.12.148（没改前端）。`_test/test_012149_world_genders.py` 5 PASS；012148 34 PASS 仍过；UI 测试 PASS（story 4/3/7，marks 14）。
+- staging 0.12.149，`ab71859`，重启 active；备份 `/opt/kliyu-staging/data/kuayulingyu.db.pre-0.12.149-*.db`。**正式仍 0.12.147，未动。**
+
 ## 0.12.148 新示例「程晏如」；列表分组折叠；性别符号；删 3 张旧示例（**仅 staging，未上正式**）
 
 - 用户 03:37：加 `/Users/Admin/Downloads/card_chengyanru.md`；剧情型/陪伴型/已加改分组折叠；去掉男女按钮、改角色性别符号（只在列表页）；删示例唐未、虞清禾（实际站内名「虞清和」）、谢燃。仍只上测试环境。
