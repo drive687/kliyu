@@ -186,7 +186,8 @@
       bannerHideTimer: 0,
       activePopup: null,
       handoffBusy: false,
-      charMenuOpen: false
+      charMenuOpen: false,
+      switchPeople: null
     };
 
     container.innerHTML =
@@ -273,6 +274,7 @@
       var pop = document.getElementById("kyIosCharPop");
       if (!pop) return;
       var people = (H.getState().personas || []).slice();
+      if (!people.length) people = (st.switchPeople || []).slice();
       people.sort(function (a, b) {
         if (Number(a.id) === pid) return -1;
         if (Number(b.id) === pid) return 1;
@@ -301,8 +303,22 @@
       if (!pop || !btn) return;
       st.charMenuOpen = !!open;
       if (open) {
-        paintPhoneSwitcher();
         pop.hidden = false;
+        var people = (H.getState().personas || []);
+        if (!people.length && !st.switchPeople) {
+          pop.innerHTML = '<div style="padding:12px;font-size:12px;opacity:.7">正在载入角色…</div>';
+          H.api("/api/personas").then(function (res) {
+            if (!isCurrent() || !st.charMenuOpen) return;
+            st.switchPeople = (res && res.items) || [];
+            paintPhoneSwitcher();
+          }).catch(function () {
+            if (isCurrent() && st.charMenuOpen) {
+              pop.innerHTML = '<div style="padding:12px;font-size:12px;opacity:.7">角色列表加载失败，请关掉再试。</div>';
+            }
+          });
+        } else {
+          paintPhoneSwitcher();
+        }
       } else {
         pop.hidden = true;
       }
