@@ -113,6 +113,9 @@
 - **充值提示**：`充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。` 后面追加 `由于未人工手动批阅，下单后一定要点已确认付款，以免订单失效。`（两处：`syncRechargeBanner` + 钱包页 `rc-wallet-notice`）。
 - 版本：BUILD `0.12.139-2026-12-28`；index 10 处 `?v=0.12.139`；SW → `kliyu-v85-verify-code`；frontend_version → `0.12.139`（前端资产变了，老 PWA 会弹更新）。
 - 验证：`_test/test_012139_verify_code.py` **46 PASS**（6 位码邮件、10min、错 5 次锁、重发重置/沿用、限流、成功 +20/11 人、已验证重发不发、旧 token 兼容、6 位码不能用 token 字段绕过）；`_test/test_012139_copy_and_version.py` **16 PASS**；旧库 drop 列后 init_db 会补 `verify_attempts`（已实测）。回归 `test_012136` 32 PASS、012137/012138（版本断言随 0.12.139 更新）通过；其它过期版本号/旧价格断言的旧测试仍是老的失败。
+- **已部署 staging**：`deploy.sh staging` → `/opt/kliyu-staging` `3239f22`，2026-12-28 23:41:50 重启 `kliyu-staging.service`（active），`health_check.py --json → []`；`/api/health` = build 0.12.139 / frontend 0.12.139；staging 库 init_db 后已有 `users.verify_attempts`。
+- **staging 浏览器实测**（`_test/browser/check-012139-staging-verify.mjs`，真 Chrome 390）：注册 → 落到 `#/verify` 6 位输入页 → 填错提示「验证码不对，再试一次。」且留在本页 → 从 DB 读 6 位码填入 → 回首页 `api/me` verified true / 余额 20 → 充值页提示含新增的确认付款句 → Android Chrome UA 打开 `#/install` 能看到折叠的 HyperOS 步骤（默认桌面 / 桌面快捷方式 / 安装未知应用 / 强行停止 Chrome）。测试临时账号已清理（staging users 回到 3，personas 38）。
+- **只发 staging 没发正式**：正式仍 `0.12.138-2026-12-28` / frontend `0.12.137`。
 
 ## 0.12.138 新用户赠送名额 800 → 1500（金额仍 ¥0.20）· 已上线正式
 
