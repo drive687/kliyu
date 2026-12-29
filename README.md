@@ -1817,3 +1817,9 @@ kuayulingyu/
 - `UPDATE_NOTICE_ID`：`2026-12-28-realtime-theme-world` → `2026-12-29-ios27-phone-roster-mobile`（老用户重新亮红点提醒）。
 - 更新公告文案汇总本次正式上线内容：「TA 的小手机」景深液态玻璃视觉与角色专属壁纸/相片/口吻+时钟应用、角色列表分组折叠与性别符号及手机端减负/矮屏公告修复、新示例「程晏如」与退休旧示例处理、新版《夜航三号车厢》（失物箱）、keep-alive 偶发 501 修复。
 - 版本：`BUILD = "0.12.157-2026-12-29"` / `FRONTEND_VERSION = "0.12.157"` / `index.html` 10 处 `?v=0.12.157` / SW `kliyu-v96-update-notice`。
+
+## 0.12.158（2026-12-29）：修复「TA 的小手机」备忘录图标顶角裁切溢出
+
+- 根因：`.ky-ios-app .ky-sq { overflow: visible }`（权重 `0,2,0`，为信息红点角标留白）覆盖了 `.ky-sq-notes { overflow: hidden }`（权重 `0,1,0`），导致无圆角的 `.ky-sq-notes-top` 黄色抬头直角突出于 `15px` 圆角外。
+- 修复：在 `.ky-phone-page .ky-ios-app .ky-sq-notes` 补 `overflow: hidden` + `clip-path: inset(0 round 15px)`，并给 `.ky-sq-notes-top` 加 `border-radius: 15px 15px 0 0`、`.ky-sq-notes-lines` 加 `border-radius: 0 0 15px 15px`（不动 `.ky-ios-app .ky-sq`，保留信息红点角标）。
+- 版本：`BUILD = "0.12.158-2026-12-29"` / `FRONTEND_VERSION = "0.12.158"` / `index.html` 10 处 `?v=0.12.158` / SW `kliyu-v97-memo-icon-clip`。

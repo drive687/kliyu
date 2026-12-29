@@ -970,12 +970,20 @@
   color: #23343b;
 }
 
-/* 0.12.155 · 备忘录 icon 修整：更像 iOS Notes，黄色抬头足、纸张行距居中、对比不太淡 */
-.ky-phone-page .ky-ios-app .ky-sq-notes { background: linear-gradient(180deg, #ffffff 0%, #f5f5f8 100%); }
+/* 0.12.158 · 备忘录 icon 裁切修复：覆盖 .ky-ios-app .ky-sq 的 overflow:visible，并用圆角+clip-path 防止 iOS Safari 顶角溢出 */
+.ky-phone-page .ky-ios-app .ky-sq-notes {
+  overflow: hidden;
+  clip-path: inset(0 round 15px);
+  background: linear-gradient(180deg, #ffffff 0%, #f5f5f8 100%);
+}
 .ky-phone-page .ky-ios-app .ky-sq-notes .ky-sq-notes-top {
-  height: 21px;
+  height: 19px;
+  border-radius: 15px 15px 0 0;
   background: linear-gradient(180deg, #ffe35a 0%, #ffc70a 100%);
   box-shadow: 0 1px 0 rgba(126, 89, 0, .12);
 }
-.ky-phone-page .ky-ios-app .ky-sq-notes .ky-sq-notes-lines { padding: 7px 10px 8px; }
+.ky-phone-page .ky-ios-app .ky-sq-notes .ky-sq-notes-lines {
+  padding: 6px 10px 8px;
+  border-radius: 0 0 15px 15px;
+}
 .ky-phone-page .ky-ios-app .ky-sq-notes .ky-sq-notes-lines i { height: 2px; border-radius: 2px; background: #cfd1d8; }
