@@ -783,7 +783,7 @@
             '</div>' +
             '<div class="ky-ios-bottomrow">' +
               '<button type="button" class="ky-ios-app" data-open-app="search">' + searchSq + '<span class="ky-app-lbl">搜索</span></button>' +
-              '<a class="ky-ios-app" href="#/chat/' + pid + '" aria-label="回聊天"><span class="ky-sq ky-sq-clock" style="background:linear-gradient(180deg,#fff,#e9edf3)">' + liveIcon + '</span><span class="ky-app-lbl">回聊天</span></a>' +
+              '<a class="ky-ios-app" href="#/chat/' + pid + '" aria-label="回聊天">' + klySq + '<span class="ky-app-lbl">回聊天</span></a>' +
               '<button type="button" class="ky-ios-app" data-open-app="clock" aria-label="时钟">' + '<span class="ky-sq" style="background:linear-gradient(180deg,#fff,#e9edf3)">' + clockIcon + '</span>' + '<span class="ky-app-lbl">时钟</span></button>' +
               '<button type="button" class="ky-ios-app" data-act="relock">' + lockSq + '<span class="ky-app-lbl">锁屏</span></button>' +
             '</div>' +
