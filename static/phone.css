@@ -963,3 +963,9 @@
 .ky-phone-page .ky-clockapp-date { margin: 0; font: 500 15px/1.4 var(--ky-f-text); color: var(--ink-2); }
 .ky-phone-page .ky-clockapp-time { margin: 0; font: 300 clamp(72px, 23vw, 96px)/1 var(--ky-f-disp); letter-spacing: -.04em; color: var(--ink); }
 .ky-phone-page .ky-clockapp-sub { margin: 0; font: 400 12.5px/1.5 var(--ky-f-text); color: var(--ink-3); }
+
+/* 0.12.154 · 回聊天在底排也用完整的跨领域白底 app 图标，而不是透明玻璃底 */
+.ky-phone-page .ky-ios-app .ky-sq-phone-brand {
+  background: linear-gradient(180deg, #f6f3ec 0%, #e4dfd2 100%);
+  color: #23343b;
+}
