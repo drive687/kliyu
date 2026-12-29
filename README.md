@@ -102,6 +102,18 @@
 - 同输入对比：GLM 2 万字两次 22.4s / 27.9s、10 万字 23.7s，三次都返回可解析的 summary/state/facts；DeepSeek 2 万字 1600 上限下两次都 `finish_reason=length`。
 - 只改记忆整理模型；聊天、角色整理/创意、计费、数据库都没动。BUILD 0.12.69-2026-12-24 / ?v=0.12.69；SW `kliyu-v26-memory-glm`。
 
+## 0.12.155 修「矮屏公告不见」；手机列表减负；小手机图标/时钟；仍 **仅 staging**
+
+- 用户 14:40 两张截图：①「有些玩家的公告不见了，查一下什么情况」②「为什么玩家打开还是这么拥挤」③「有些图标做的很丑，比如备忘录没弄好，时钟也是歪的。还有的甚至打不开，没反应。都弄好了给我看，别上线」。
+- **公告不见的根因（已复现）**：`square-v3.css` 两条遗留的矮屏媒体查询把侧栏「公告」直接 `display:none`：`@media (max-width:760px) and (max-height:790px){ .sq-notices{display:none} }`，另有 `@media (max-height:760px) and (min-width:761px)` 同样隐藏。iPhone Safari 扣掉地址栏后 CSS 视口常 ≤790，所以“有些玩家”看不到公告；390x844 时 visible，390x700 时 none，正是它。**两条隐藏都删了**，现在 700 高也显示「公告」；点开完整公告 4 段都在（置顶/公告/更新/活动）。
+- **拥挤**：用户截图的计数是 剧情17 / 陪伴4 / 已加4 / 多人2 + 底部售后按钮，那是正式 `0.12.147` 的旧手机布局（前几次手机端改动只在 staging，没上正式，按要求也没上）。staging 这轮再收紧：`side-brand-row` 88→68、手机隐藏品牌小字 tagline、search 43→39（margin 2/8）、tabs 48→42、去掉普通 tab 里重复的「你的xx角色」list-head、group 44→38、会话行 86→76（avatar 46→42）、底部 nav 74→64。390x700 首屏可见 4 条（之前 3 条），头部不再一层层堆。
+- **图标修整**：底排 icon 被 `padding:6px` 内缩是「时钟歪」的原因 → 去掉；购物→橙袋、搜索→白底 Safari 罗盘（原蓝方块放大镜）、回聊天→白底跨领域三环标志、备忘录→黄色抬头 18→21 + 纸张行距/线对比度重调；钱包/锁屏等保留。
+- **点击排查**：用真实 staging DOM 逐个点了 信息 / 备忘录 / 钱包 / 购物 / 搜索（底排+Search 胶囊）/ 备忘录玻璃 widget / Dock 信息+购物 / 回聊天 / 锁屏，全部能进入；只有「时钟」旧代码是 `data-act=phone-tip` 只弹一句 toast → 现在**真的打开时钟 app**（`openClockApp`，大字当前时间+日期，每分钟随系统时钟刷新，返回桌面正常）。测试见下。
+- 测试：`_test/test_012154_mobile_announcement_icons.py` **17 PASS**（矮屏不再隐藏公告、head 压缩、list-head 删除、icon 标记/SVG/CSS、时钟 app、版本）。Chrome staging `check-012154-mobile-fixes.mjs` **14 PASS**（390x700：公告 display block 且点开完整；4 rows visible；tagline hidden / brand68 / search39 / tabs42；3 mood 图加载；clockPad 0；search 白底罗盘 & shop 橙 & KLY chat；时钟 app 打开；搜索/备忘录实际拿到列表；无 pageerror）。
+- 版本：BUILD `0.12.155-2026-12-29` / frontend `0.12.155` / index 10 处 `?v=0.12.155` / SW `kliyu-v95-mobile-phone-fix`。staging `d26f2de`（代码最终）→ README 随后；`/api/health` 0.12.155 / 0.12.155 / gemini-3.8-flash。**正式 0.12.147 未动，没上。**
+- 截图：`_test/screens/012155-after-list-390x700.png`（修后 700 高主列表，公告在、4 条可见）；`012155-after-list-announcement-390x700.png`（点开公告）；`012155-ios27-phone-liangqinghe-home-390.png` / `...-lock-390.png`（图标修后，最新仍为梁清禾）。※ 菜单/短屏数字是 390x700，不是用户截图里 837 像素的全屏照。
+- 过程说明：0.12.154 是这一轮的中间版（公告 media rule、compaction、icon、clock）；0.12.155 是加上回聊天 KLY、缓存版本、备忘录 icon 后的最终版。全部只 staging。
+
 ## 0.12.153 TA 的小手机 iOS 27 景深液态玻璃视觉；每个角色有自己的主题/壁纸/口吻（**仅 staging**）
 
 - 用户给 `ios_27.html`：「这个是小手机功能的视觉效果，更新好。每个角色都有每个角色的专属小手机和语气风格回应」。0.12.152 中途版之后，**最终 BUILD 0.12.153**（换 ?v 避免旧缓存）。
