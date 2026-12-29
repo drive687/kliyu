@@ -18,7 +18,7 @@
   var THEME_KEY = "ky_theme";
   var ANNOUNCEMENT_SEEN_KEY = "ky_announcement_seen_v1";
   var ACTIVITY_NOTICE_ID = "2026-12-29-v141-gemini-feedback";
-  var UPDATE_NOTICE_ID = "2026-12-28-realtime-theme-world";
+  var UPDATE_NOTICE_ID = "2026-12-29-ios27-phone-roster-mobile";
   var ANNOUNCEMENT_IDS = [ACTIVITY_NOTICE_ID, UPDATE_NOTICE_ID];
 
   var state = {
@@ -594,10 +594,11 @@
     "</section>" +
     '<section class="site-notice update-notice" role="note" aria-label="更新公告">' +
       '<span class="notice-tag">更新公告' + (updateUnread ? announcementDotHTML(UPDATE_NOTICE_ID) : "") + "</span>" +
-      "<p>本次上新：①「查 TA 的手机」——聊天页点「TA 的手机」，看 TA 递来的手机；" +
-        "②「1vN 多人世界」——多个角色同场群聊；③ 角色卡随时可改；④ 夜间主题；" +
-        "⑤ 陪伴型聊天改按真实北京时间；⑥ 新上 grok-4.7 / grok-4.6 / qwen3.8-flash，" +
-        "常规模型价格下调。另：所有已注册用户已赠送 ¥0.20 余额，已到账，可在「我的」账单查看。" +
+      "<p>本次更新：①「TA 的小手机」升级全新景深液态玻璃视觉，每位角色拥有专属壁纸、相片与口吻回应，支持顶部一键切换角色手机并新增时钟应用；" +
+        "② 角色列表升级为分组折叠（系统好友 / 自添好友 / 多人世界好友）并标注性别符号，优化手机端列表留白与图标，修复部分手机矮屏下公告栏不显示的问题；" +
+        "③ 新增示例角色「程晏如」，下线 3 张旧示例（已有聊天记录的均已保留）；" +
+        "④ 1vN 示例世界更新为新版《夜航三号车厢》（失物箱主线），旧版示例世界仅对未聊账号清理（聊过的均已保留）；" +
+        "⑤ 修复连接复用导致的偶发 501 报错，对话与加载更稳定。" +
         (updateUnread
           ? ' <button type="button" class="notice-read-btn" data-announcement-read="' + UPDATE_NOTICE_ID + '">已阅，取消提醒</button>'
           : "") +

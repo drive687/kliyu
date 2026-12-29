@@ -1811,3 +1811,9 @@ kuayulingyu/
 - 修复：`Handler` 新增 `_drain_or_close_unread_body()`（2xx/3xx 且 ≤64KB 安全排空，错误响应/大包/`Transfer-Encoding` 置 `Connection: close`），在 `send_json` / `send_static` / `send_image_data` / `send_download` 中统一调用并跳过 `HEAD` 响应体；新增 `do_HEAD`；`do_GET` / `do_DELETE` / `do_PATCH` 补齐未读体关闭与断连保护；`api_chat_interrupt` 标记 `_body_read`。
 - 版本：`BUILD = "0.12.156-2026-12-29"`；前端资产无变更，沿用 `FRONTEND_VERSION = "0.12.155"` / `10x ?v=0.12.155` / SW `kliyu-v95-mobile-phone-fix`。
 - 正式库安全迁移（保留所有有聊天/记忆/手机/生图记录的旧示例与全部自建世界）：见 `_test/migrate_012156_prod.py`。
+
+## 0.12.157（2026-12-29）：更新「更新公告」（0.12.148–0.12.156 正式发布说明）
+
+- `UPDATE_NOTICE_ID`：`2026-12-28-realtime-theme-world` → `2026-12-29-ios27-phone-roster-mobile`（老用户重新亮红点提醒）。
+- 更新公告文案汇总本次正式上线内容：「TA 的小手机」景深液态玻璃视觉与角色专属壁纸/相片/口吻+时钟应用、角色列表分组折叠与性别符号及手机端减负/矮屏公告修复、新示例「程晏如」与退休旧示例处理、新版《夜航三号车厢》（失物箱）、keep-alive 偶发 501 修复。
+- 版本：`BUILD = "0.12.157-2026-12-29"` / `FRONTEND_VERSION = "0.12.157"` / `index.html` 10 处 `?v=0.12.157` / SW `kliyu-v96-update-notice`。
