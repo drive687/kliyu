@@ -954,7 +954,6 @@
       }).join("");
     }
     return '<div class="sq-tabs" role="tablist" aria-label="角色分类">' + tabs + "</div>" +
-      '<div class="sq-list-head"><span id="sq-list-title">' + sqListTitle(tab) + "</span></div>" +
       '<div class="conversation-list" id="conversation-list" role="tabpanel" aria-labelledby="roster-tab-' + tab + '">' +
         list +
       "</div>";
