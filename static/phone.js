@@ -252,8 +252,10 @@
       var t = nowHM();
       var s1 = document.getElementById("kySysTime");
       var s2 = document.getElementById("kyLkTime");
+      var s3 = document.getElementById("kyClockAppTime");
       if (s1) s1.textContent = t;
       if (s2) s2.textContent = t;
+      if (s3) s3.textContent = t;
     }, 20000);
 
     function applyThemeClass() {
@@ -746,7 +748,7 @@
       var notesSq = '<span class="ky-sq ky-sq-notes"><span class="ky-sq-notes-top"></span><span class="ky-sq-notes-lines"><i></i><i></i><i></i><i></i></span></span>';
       var walletSq = '<span class="ky-sq ky-sq-wallet"><span class="ky-wl-cards"><span class="ky-wl-c1"></span><span class="ky-wl-c2"></span><span class="ky-wl-c3"></span><span class="ky-wl-c4"><span class="ky-wl-notch"></span></span></span></span>';
       var shopSq = '<span class="ky-sq ky-sq-shop"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg></span>';
-      var searchSq = '<span class="ky-sq ky-sq-search"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg></span>';
+      var searchSq = '<span class="ky-sq ky-sq-search"><svg width="44" height="44" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="20" fill="#1b88ff"/><circle cx="24" cy="24" r="18" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="1" stroke-dasharray="1.5 3.2"/><polygon points="24,9 28,24 24,26 20,24" fill="#ff3b30"/><polygon points="24,39 28,24 24,22 20,24" fill="#ffffff"/></svg></span>';
       var lockSq = '<span class="ky-sq ky-sq-exit"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>';
       var klySq = '<span class="ky-sq ky-sq-phone-brand"><svg width="35" height="35" viewBox="0 0 40 40" fill="none" aria-hidden="true"><circle cx="16.5" cy="20" r="9.5" stroke="#1A1D1B" stroke-width="2.4"/><circle cx="23.5" cy="20" r="9.5" stroke="#2B543E" stroke-width="2.4"/><circle cx="20" cy="20" r="2.6" fill="#2B543E"/></svg></span>';
 
@@ -782,7 +784,7 @@
             '<div class="ky-ios-bottomrow">' +
               '<button type="button" class="ky-ios-app" data-open-app="search">' + searchSq + '<span class="ky-app-lbl">搜索</span></button>' +
               '<a class="ky-ios-app" href="#/chat/' + pid + '" aria-label="回聊天"><span class="ky-sq ky-sq-clock" style="background:linear-gradient(180deg,#fff,#e9edf3)">' + liveIcon + '</span><span class="ky-app-lbl">回聊天</span></a>' +
-              '<button type="button" class="ky-ios-app" data-act="phone-tip" data-tip="现在 ' + nowHM() + '。TA 的时间和你一样。" aria-label="时钟">' + '<span class="ky-sq" style="background:linear-gradient(180deg,#fff,#e9edf3)">' + clockIcon + '</span>' + '<span class="ky-app-lbl">时钟</span></button>' +
+              '<button type="button" class="ky-ios-app" data-open-app="clock" aria-label="时钟">' + '<span class="ky-sq" style="background:linear-gradient(180deg,#fff,#e9edf3)">' + clockIcon + '</span>' + '<span class="ky-app-lbl">时钟</span></button>' +
               '<button type="button" class="ky-ios-app" data-act="relock">' + lockSq + '<span class="ky-app-lbl">锁屏</span></button>' +
             '</div>' +
             '<div class="ky-ios-dockarea">' +
@@ -1078,6 +1080,19 @@
       $screen.innerHTML = appShellHTML("购物", "桌面", "只读", body, "虚拟购物清单 · 仅作只读查看");
     }
 
+    function openClockApp() {
+      st.view = "clock";
+      var d = new Date();
+      var wk = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"][d.getDay()];
+      $screen.innerHTML = appShellHTML("时钟", "桌面", nowHM(),
+        '<div class="ky-clockapp">' +
+          '<p class="ky-clockapp-date">' + (d.getMonth() + 1) + '月' + d.getDate() + '日 · ' + wk + '</p>' +
+          '<p class="ky-clockapp-time ky-num" id="kyClockAppTime">' + nowHM() + '</p>' +
+          '<p class="ky-clockapp-sub">TA 的手机时间 · 和你此刻一样</p>' +
+        '</div>',
+        "深夜看表可以，别把 TA 的时间调乱");
+    }
+
     function openSearchApp() {
       st.view = "search";
       $screen.innerHTML = appShellHTML("搜索", "桌面", "", '<div class="ky-empty-sub">正在载入……</div>', "剧情里的搜索，不是真实联网结果");
@@ -1219,6 +1234,7 @@
         else if (appName === "bank") openBankApp();
         else if (appName === "shop") openShopApp("cart");
         else if (appName === "search") openSearchApp();
+        else if (appName === "clock") openClockApp();
         return;
       }
 

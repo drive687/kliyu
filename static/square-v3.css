@@ -1996,10 +1996,6 @@ body.sq-shell-mode {
     height: 86px;
   }
 
-  .sq-notices {
-    display: none;
-  }
-
   .conversation {
     min-height: 72px;
     padding-top: 11px;
@@ -2403,10 +2399,6 @@ body.sq-shell-mode {
     min-height: 79px;
     padding-top: 13px;
     padding-bottom: 13px;
-  }
-
-  .sq-notices {
-    display: none;
   }
 
   .sq-mobile-nav {
@@ -2840,4 +2832,42 @@ body.has-top-notice .sq-app {
   .top-right {
     gap: 10px;
   }
+}
+
+
+/* 0.12.154 · 手机端列表留白：公告恒显、头部减重、多给会话一点位置 */
+@media (max-width: 760px) {
+  .side-brand-row {
+    height: 68px;
+    gap: 8px;
+    padding-top: 6px;
+  }
+  .sq-brand-copy strong { font-size: 22px; }
+  .sq-brand-copy small { display: none; }
+  .sq-brand .brand-mark { width: 28px; height: 31px; }
+
+  .sq-notices.sq-notices-top {
+    margin: 0 2px 4px;
+    padding-top: 5px;
+  }
+  .sq-notices summary { font-size: 10.5px; }
+
+  .sq-search {
+    height: 39px;
+    margin: 2px 0 8px;
+    padding: 0 12px;
+  }
+  .sq-tabs { height: 42px; gap: 18px; }
+  .sq-list-head { padding: 7px 2px 4px; }
+
+  .sq-roster-group-toggle { min-height: 38px; padding: 8px 6px 4px; }
+  .conversation {
+    min-height: 76px;
+    gap: 12px;
+    padding: 11px 12px;
+  }
+  .conversation .avatar { width: 42px; height: 42px; font-size: 16px; }
+  .sq-mobile-nav { height: 64px; min-height: 64px; }
+  .sq-mobile-nav a { height: 51px; gap: 4px; }
+  .sq-mobile-nav .sq-icon { width: 20px; height: 20px; }
 }

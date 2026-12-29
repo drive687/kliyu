@@ -945,3 +945,21 @@
 /* 0.12.152 · 开箱页确认补写是主动作：别被全局 button reset 变成纯文字 */
 .ky-phone-page button.ky-ub-btn{width:100%;min-height:46px;padding:0 16px;border-radius:980px;background:var(--accent);color:#fff;font:600 15px/1 var(--ky-f-text);box-shadow:0 8px 24px rgba(0,0,0,.2)}
 .ky-phone-page button.ky-ub-btn:active{transform:scale(.98)}
+
+/* 0.12.154 · icon polish：底部行不内缩；购物橙袋、搜索白底蓝盘；时钟 app */
+.ky-phone-page .ky-ios-bottomrow .ky-ios-app .ky-sq { padding: 0; }
+.ky-phone-page .ky-ios-app .ky-sq-shop {
+  background: linear-gradient(180deg, #ff8a2a 0%, #ff5400 100%);
+  color: #fff;
+}
+.ky-phone-page .ky-ios-app .ky-sq-search {
+  background: linear-gradient(180deg, #ffffff 0%, #eef2f7 100%);
+}
+.ky-phone-page .ky-ios-app .ky-sq-phone-brand { border-radius: 16px; }
+.ky-phone-page .ky-clockapp {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; padding: 24px 18px 70px; text-align: center;
+}
+.ky-phone-page .ky-clockapp-date { margin: 0; font: 500 15px/1.4 var(--ky-f-text); color: var(--ink-2); }
+.ky-phone-page .ky-clockapp-time { margin: 0; font: 300 clamp(72px, 23vw, 96px)/1 var(--ky-f-disp); letter-spacing: -.04em; color: var(--ink); }
+.ky-phone-page .ky-clockapp-sub { margin: 0; font: 400 12.5px/1.5 var(--ky-f-text); color: var(--ink-3); }
