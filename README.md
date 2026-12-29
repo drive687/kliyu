@@ -12,7 +12,7 @@
 |---|---|---|
 | 整理 | GLM 5.3 FlashX（`glm-5.3-flashx`，领域上游） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
 | 创意 | GLM 5.3 FlashX（`glm-5.3-flashx`，领域上游） | 只补空字段：一句话、开场白、当前场景、示例对话 |
-| 聊天（默认） | Gemini 3.8 Flash（`gemini-3.8-flash`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
+| 聊天（默认） | Claude Sonnet 5.5（`claude-sonnet-5-5`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
 | 角色发图 | GPT Image 2.5（`gpt-image-2.5`） | P8 `photo` 块自动出 1K 图，**43 分/张**；手动「生成插画」同价 |
 | 备选 | DeepSeek Flash（`deepseek-flash`） | 玩家选的模型（或整理/创意的主模型）打不开或空回复时，自动顶上 |
 | 长期记忆整理 | GLM 5.3 FlashX（`glm-5.3-flashx`，领域上游） | 把旧记忆 + 新对话合并成 summary / state / facts；导入旧对话也用它（可用 `KY_MEMORY_MODEL` 覆盖） |
@@ -1823,3 +1823,10 @@ kuayulingyu/
 - 根因：`.ky-ios-app .ky-sq { overflow: visible }`（权重 `0,2,0`，为信息红点角标留白）覆盖了 `.ky-sq-notes { overflow: hidden }`（权重 `0,1,0`），导致无圆角的 `.ky-sq-notes-top` 黄色抬头直角突出于 `15px` 圆角外。
 - 修复：在 `.ky-phone-page .ky-ios-app .ky-sq-notes` 补 `overflow: hidden` + `clip-path: inset(0 round 15px)`，并给 `.ky-sq-notes-top` 加 `border-radius: 15px 15px 0 0`、`.ky-sq-notes-lines` 加 `border-radius: 0 0 15px 15px`（不动 `.ky-ios-app .ky-sq`，保留信息红点角标）。
 - 版本：`BUILD = "0.12.158-2026-12-29"` / `FRONTEND_VERSION = "0.12.158"` / `index.html` 10 处 `?v=0.12.158` / SW `kliyu-v97-memo-icon-clip`。
+
+## 0.12.159（2026-12-29）：默认模型切回 Claude Sonnet 5.5 + 更新公告
+
+- `CHAT_MODEL` 代码默认值及 staging/正式 `app.env` 的 `KY_CHAT_MODEL` 由 `gemini-3.8-flash` 切回 `claude-sonnet-5-5`（`gemini-3.8-flash` 仍在目录可选）。
+- 存量数据迁移仅更新未手动改过的默认行（同时排除 `0.12.147` 之前玩家已手动选择 `gemini-3.8-flash` 的角色/世界），保留全部玩家手动选择的模型。
+- `UPDATE_NOTICE_ID` 更新为 `2026-12-29-default-claude-sonnet`，更新公告追加：`⑥ 模型已更换为 Claude，老师可手动选择模型。`
+- 版本：`BUILD = "0.12.159-2026-12-29"` / `FRONTEND_VERSION = "0.12.159"` / `index.html` 10 处 `?v=0.12.159` / SW `kliyu-v98-default-claude`。

@@ -18,7 +18,7 @@
   var THEME_KEY = "ky_theme";
   var ANNOUNCEMENT_SEEN_KEY = "ky_announcement_seen_v1";
   var ACTIVITY_NOTICE_ID = "2026-12-29-v141-gemini-feedback";
-  var UPDATE_NOTICE_ID = "2026-12-29-ios27-phone-roster-mobile";
+  var UPDATE_NOTICE_ID = "2026-12-29-default-claude-sonnet";
   var ANNOUNCEMENT_IDS = [ACTIVITY_NOTICE_ID, UPDATE_NOTICE_ID];
 
   var state = {
@@ -598,7 +598,8 @@
         "② 角色列表升级为分组折叠（系统好友 / 自添好友 / 多人世界好友）并标注性别符号，优化手机端列表留白与图标，修复部分手机矮屏下公告栏不显示的问题；" +
         "③ 新增示例角色「程晏如」，下线 3 张旧示例（已有聊天记录的均已保留）；" +
         "④ 1vN 示例世界更新为新版《夜航三号车厢》（失物箱主线），旧版示例世界仅对未聊账号清理（聊过的均已保留）；" +
-        "⑤ 修复连接复用导致的偶发 501 报错，对话与加载更稳定。" +
+        "⑤ 修复连接复用导致的偶发 501 报错，对话与加载更稳定；" +
+        "⑥ 模型已更换为 Claude，老师可手动选择模型。" +
         (updateUnread
           ? ' <button type="button" class="notice-read-btn" data-announcement-read="' + UPDATE_NOTICE_ID + '">已阅，取消提醒</button>'
           : "") +

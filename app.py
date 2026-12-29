@@ -77,8 +77,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.158：修复小手机备忘录图标顶部黄色条直角溢出（覆盖 .ky-ios-app .ky-sq 的 overflow:visible 并加 clip-path 与顶角圆角）。
-BUILD = "0.12.158-2026-12-29"
+# 0.12.159：默认模型切回 claude-sonnet-5-5（保留玩家手动选过的模型），并在更新公告追加提示。
+BUILD = "0.12.159-2026-12-29"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -143,7 +143,7 @@ CREATIVE_FALLBACK_MODEL = os.environ.get("KY_CREATIVE_FALLBACK_MODEL") or "gpt-6
 CHAT_MODEL = (
     os.environ.get("KY_CHAT_MODEL")
     or os.environ.get("KY_MODEL")
-    or "gemini-3.8-flash"
+    or "claude-sonnet-5-5"
 )
 
 # 2026-12-20: Claude Opus 5.5 的上游 usage 把 prompt cache 读/写放大成 30 万+ prompt_tokens，
