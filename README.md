@@ -1804,3 +1804,10 @@ kuayulingyu/
 - 2026-12-20 切 git 之前的备份：`/opt/kliyu.pre-git-20261220-162557.tar.gz` 和对应目录。
 - 体检 cron：每 5 分钟 `/usr/bin/python3 /opt/kliyu/health_check.py >> /var/log/kliyu_health.log 2>&1`。
 - 服务器上另有一把只给 kliyu 的 SSH deploy key（`github-kliyu` 别名），用于 `git pull`。
+
+## 0.12.156（2026-12-29）：修复 keep-alive 未读请求体 501 + HEAD 支持，合并 0.12.148–0.12.155 上线正式
+
+- 根因：`/api/personas/<id>/proactive/opened`、`proactive/test`、`/api/worlds/<id>/reset-chat`、`/api/logout` 及 `DELETE` 正常返回 200 时未读取 `Content-Length` 请求体（如 `"{}"`），污染了 Caddy 复用的 HTTP/1.1 keep-alive 连接，导致下一条请求变成 `{}GET` / `{}POST` 返回 501；外部探活 `HEAD /` 也因未实现 `do_HEAD` 返回 501。
+- 修复：`Handler` 新增 `_drain_or_close_unread_body()`（2xx/3xx 且 ≤64KB 安全排空，错误响应/大包/`Transfer-Encoding` 置 `Connection: close`），在 `send_json` / `send_static` / `send_image_data` / `send_download` 中统一调用并跳过 `HEAD` 响应体；新增 `do_HEAD`；`do_GET` / `do_DELETE` / `do_PATCH` 补齐未读体关闭与断连保护；`api_chat_interrupt` 标记 `_body_read`。
+- 版本：`BUILD = "0.12.156-2026-12-29"`；前端资产无变更，沿用 `FRONTEND_VERSION = "0.12.155"` / `10x ?v=0.12.155` / SW `kliyu-v95-mobile-phone-fix`。
+- 正式库安全迁移（保留所有有聊天/记忆/手机/生图记录的旧示例与全部自建世界）：见 `_test/migrate_012156_prod.py`。

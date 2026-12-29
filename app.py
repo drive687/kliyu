@@ -77,8 +77,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.155：公告高度 bug 修复；手机列表再留白；小手机图标重画（时钟/搜索/购物/回聊天）+ 时钟 app（仍仅 staging）。
-BUILD = "0.12.155-2026-12-29"
+# 0.12.156：修复 HTTP/1.1 keep-alive 未读请求体导致的偶发 501（{}GET/{}POST）并支持 HEAD 探活；前端资产沿用 0.12.155。
+BUILD = "0.12.156-2026-12-29"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -4151,6 +4151,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- response helpers ----------
 
     def send_json(self, status: int, obj: Any, headers: Optional[List[str]] = None) -> None:
+        self._drain_or_close_unread_body(allow_drain=(status < 400))
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -4162,10 +4163,11 @@ class Handler(BaseHTTPRequestHandler):
         for h in headers or []:
             self.send_header("Set-Cookie", h)
         self.end_headers()
-        try:
-            self.wfile.write(body)
-        except OSError:
-            pass
+        if self.command != "HEAD":
+            try:
+                self.wfile.write(body)
+            except OSError:
+                pass
 
     def send_static(self, filename: str, immutable: bool = False) -> None:
         if "/" in filename or "\\" in filename or filename.startswith("."):
@@ -4173,6 +4175,7 @@ class Handler(BaseHTTPRequestHandler):
         fp = STATIC_DIR / filename
         if not fp.is_file():
             raise ApiError(404, "没有这个文件。")
+        self._drain_or_close_unread_body(allow_drain=True)
         data = fp.read_bytes()
         ctype = MIME_TYPES.get(fp.suffix.lower(), "application/octet-stream")
         self.send_response(200)
@@ -4182,11 +4185,14 @@ class Handler(BaseHTTPRequestHandler):
         # 没有 v 的（sw.js 等）继续 no-cache，避免发布后拿到旧文件。
         self.send_header("Cache-Control",
                          "public, max-age=31536000, immutable" if immutable else "no-cache")
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
-        try:
-            self.wfile.write(data)
-        except OSError:
-            pass
+        if self.command != "HEAD":
+            try:
+                self.wfile.write(data)
+            except OSError:
+                pass
 
     def send_image_data(self, data_url: str) -> None:
         """只给当前登录用户返回头像/背景的字节；URL 里带内容版本，可长缓存。"""
@@ -4199,14 +4205,18 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "没有这张图片。")
         etag = '"' + hashlib.sha256((data_url or "").encode("utf-8")).hexdigest()[:16] + '"'
         if (self.headers.get("If-None-Match") or "").strip() == etag:
+            self._drain_or_close_unread_body(allow_drain=True)
             self.send_response(304)
             self.send_header("ETag", etag)
             self.send_header("Cache-Control", "private, max-age=31536000, immutable")
             self.send_header("Vary", "Cookie")
+            if self.close_connection:
+                self.send_header("Connection", "close")
             self.end_headers()
             return
         ctype = {"png": "image/png", "jpeg": "image/jpeg",
                  "webp": "image/webp", "gif": "image/gif"}[m.group(1)]
+        self._drain_or_close_unread_body(allow_drain=True)
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(raw)))
@@ -4214,13 +4224,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "private, max-age=31536000, immutable")
         self.send_header("Vary", "Cookie")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
-        try:
-            self.wfile.write(raw)
-        except OSError:
-            pass
+        if self.command != "HEAD":
+            try:
+                self.wfile.write(raw)
+            except OSError:
+                pass
 
     def send_download(self, data: bytes, ctype: str, filename: str) -> None:
+        self._drain_or_close_unread_body(allow_drain=True)
         safe = re.sub(r'[\\/:*?"<>|\r\n\t]+', " ", filename).strip()[:120] or "kuayulingyu-export"
         ascii_name = "kuayulingyu-" + hashlib.sha256(safe.encode("utf-8")).hexdigest()[:10] + os.path.splitext(safe)[1]
         self.send_response(200)
@@ -4230,11 +4244,14 @@ class Handler(BaseHTTPRequestHandler):
                          'attachment; filename="%s"; filename*=UTF-8\'\'%s' % (ascii_name, quote(safe)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
-        try:
-            self.wfile.write(data)
-        except OSError:
-            pass
+        if self.command != "HEAD":
+            try:
+                self.wfile.write(data)
+            except OSError:
+                pass
 
     def read_json(self, max_bytes: int = 400_000) -> Dict[str, Any]:
         try:
@@ -4255,19 +4272,36 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "请求格式不对。")
         return data
 
-    def _close_if_body_unread(self) -> None:
-        """错误在 read_json() 之前就抛出时，别把没读的请求体留在 keep-alive 连接里。
+    def _drain_or_close_unread_body(self, allow_drain: bool = True) -> None:
+        """避免未读的请求体留在 HTTP/1.1 keep-alive 连接里。
 
-        否则反向代理复用这条连接时，下一请求的首行会读成「{...}POST /api/...」。
+        否则反向代理复用这条连接时，下一请求的首行会读成「{}GET /api/...」或「{}POST /api/...」→ 501。
         """
         if getattr(self, "_body_read", False):
+            return
+        if self.headers.get("Transfer-Encoding"):
+            self.close_connection = True
             return
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
-            n = 0
-        if n > 0:
             self.close_connection = True
+            return
+        if n <= 0:
+            self._body_read = True
+            return
+        if allow_drain and n <= 65536:
+            try:
+                self.rfile.read(n)
+                self._body_read = True
+            except OSError:
+                self.close_connection = True
+        else:
+            self.close_connection = True
+
+    def _close_if_body_unread(self) -> None:
+        """错误在 read_json() 之前就抛出时，直接关闭连接，避免污染 keep-alive。"""
+        self._drain_or_close_unread_body(allow_drain=False)
 
     def log_message(self, fmt: str, *args: Any) -> None:
         # 不把请求正文写进日志
@@ -4332,9 +4366,11 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- dispatch ----------
 
     def do_GET(self) -> None:
+        self._body_read = False
         try:
             self._get()
         except ApiError as e:
+            self._close_if_body_unread()
             payload = {"error": e.message}
             if e.code:
                 payload["code"] = e.code
@@ -4344,8 +4380,12 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception:
+            self._close_if_body_unread()
             traceback.print_exc()
             self.send_json(500, {"error": "服务器出了点问题。"})
+
+    def do_HEAD(self) -> None:
+        self.do_GET()
 
     def do_POST(self) -> None:
         self._body_read = False
@@ -4367,16 +4407,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(500, {"error": "服务器出了点问题。"})
 
     def do_DELETE(self) -> None:
+        self._body_read = False
         try:
             self._delete()
         except ApiError as e:
+            self._close_if_body_unread()
             payload = {"error": e.message}
             if e.code:
                 payload["code"] = e.code
             if e.extra:
                 payload.update(e.extra)
             self.send_json(e.status, payload)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
         except Exception:
+            self._close_if_body_unread()
             traceback.print_exc()
             self.send_json(500, {"error": "服务器出了点问题。"})
 
@@ -4392,6 +4437,8 @@ class Handler(BaseHTTPRequestHandler):
             if e.extra:
                 payload.update(e.extra)
             self.send_json(e.status, payload)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
         except Exception:
             self._close_if_body_unread()
             traceback.print_exc()
@@ -6250,9 +6297,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get("Content-Length") or 0)
             if n > 0:
-                self.rfile.read(min(n, 400000))
+                if n <= 400000:
+                    self.rfile.read(n)
+                    self._body_read = True
+                else:
+                    self.close_connection = True
         except Exception:
-            pass
+            self.close_connection = True
         with db() as conn:
             get_persona(conn, pid, int(u["id"]))
         got = cancel_active_chat(pid)
