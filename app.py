@@ -78,7 +78,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
 )
 
 # 0.12.159：默认模型切回 claude-sonnet-5-5（保留玩家手动选过的模型），并在更新公告追加提示。
-BUILD = "0.12.159-2026-12-29"
+BUILD = "0.12.160-2026-12-31"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -1100,6 +1100,56 @@ CREATE TABLE IF NOT EXISTS idempotent_requests (
     created_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, scope, request_id)
 );
+CREATE TABLE IF NOT EXISTS user_ui_prefs (
+    user_id INTEGER PRIMARY KEY,
+    prefs_json TEXT NOT NULL DEFAULT '{}',
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS user_favorites (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    chat_kind TEXT NOT NULL DEFAULT 'persona',
+    chat_id INTEGER NOT NULL DEFAULT 0,
+    chat_name TEXT NOT NULL DEFAULT '',
+    msg_id TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'assistant',
+    sender_name TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_user_favorites_user ON user_favorites(user_id, id DESC);
+CREATE TABLE IF NOT EXISTS moments_posts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    author_type TEXT NOT NULL DEFAULT 'me',
+    persona_id INTEGER NOT NULL DEFAULT 0,
+    world_id INTEGER NOT NULL DEFAULT 0,
+    author_name TEXT NOT NULL DEFAULT '',
+    tag TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL DEFAULT '',
+    images_json TEXT NOT NULL DEFAULT '[]',
+    location TEXT NOT NULL DEFAULT '',
+    likes_json TEXT NOT NULL DEFAULT '[]',
+    liked_by_me INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_moments_posts_user ON moments_posts(user_id, id DESC);
+CREATE TABLE IF NOT EXISTS moments_comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id INTEGER NOT NULL REFERENCES moments_posts(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL,
+    author_name TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_moments_comments_post ON moments_comments(post_id, id ASC);
+CREATE TABLE IF NOT EXISTS moments_images (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    mime TEXT NOT NULL DEFAULT 'image/jpeg',
+    image BLOB NOT NULL,
+    created_at INTEGER NOT NULL
+);
 """
 
 
@@ -1480,6 +1530,7 @@ def persona_payload(row: sqlite3.Row) -> Dict[str, Any]:
         "card": card_from_row(row),
         "source_text": row["source_text"] or "",
         "chat_model": effective_chat_model(row),
+        "is_sample": bool(row["is_sample"]) if "is_sample" in row.keys() else False,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "appearance": public_appearance(int(row["id"]), parse_appearance(row["appearance"])),
@@ -4489,6 +4540,15 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 row = conn.execute("SELECT avatar FROM users WHERE id = ?", (u["id"],)).fetchone()
             return self.send_image_data(row["avatar"] if row else "")
+        if path == "/api/me/ui-prefs":
+            return self.api_ui_prefs_get()
+        if path == "/api/favorites":
+            return self.api_favorites_list()
+        if path == "/api/moments":
+            return self.api_moments_list()
+        m = re.fullmatch(r"/api/moments/images/(\d+)", path)
+        if m:
+            return self.api_moment_image(int(m.group(1)))
         m = re.fullmatch(r"/api/messages/(\d+)/export", path)
         if m:
             return self.api_export_message(int(m.group(1)))
@@ -4680,6 +4740,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_worlds_parse()
         if path == "/api/worlds":
             return self.api_world_create()
+        if path == "/api/favorites":
+            return self.api_favorites_toggle()
+        if path == "/api/moments":
+            return self.api_moments_create()
+        m = re.fullmatch(r"/api/moments/(\d+)/like", path)
+        if m:
+            return self.api_moments_like(int(m.group(1)))
+        m = re.fullmatch(r"/api/moments/(\d+)/comments", path)
+        if m:
+            return self.api_moments_comment(int(m.group(1)))
         m = re.fullmatch(r"/api/worlds/(\d+)/generate-scenes", path)
         if m:
             return self.api_world_generate_scenes(int(m.group(1)))
@@ -4736,6 +4806,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _delete(self) -> None:
         path = urlparse(self.path).path
+        mf = re.fullmatch(r"/api/favorites/(\d+)", path)
+        if mf:
+            return self.api_favorites_delete(int(mf.group(1)))
+        mm = re.fullmatch(r"/api/moments/(\d+)", path)
+        if mm:
+            return self.api_moments_delete(int(mm.group(1)))
         mw = re.fullmatch(r"/api/worlds/(\d+)", path)
         if mw:
             return self.api_world_delete(int(mw.group(1)))
@@ -4757,6 +4833,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/api/me/settings":
             return self.api_patch_settings()
+        if path == "/api/me/ui-prefs":
+            return self.api_ui_prefs_patch()
         if path == "/api/push/prefs":
             return self.api_push_patch_prefs()
         mw = re.fullmatch(r"/api/worlds/(\d+)", path)
@@ -8536,6 +8614,426 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, resp_payload)
         finally:
             lock.release()
+
+    # ---------- 手机端 QQ9 风格 UI 持久化（偏好 / 收藏 / 动态） ----------
+
+    def _ui_prefs_for(self, conn: sqlite3.Connection, uid: int) -> Dict[str, Any]:
+        row = conn.execute("SELECT prefs_json FROM user_ui_prefs WHERE user_id = ?", (uid,)).fetchone()
+        if not row or not row["prefs_json"]:
+            return {}
+        try:
+            d = json.loads(row["prefs_json"])
+            return d if isinstance(d, dict) else {}
+        except Exception:
+            return {}
+
+    def api_ui_prefs_get(self) -> None:
+        u = self.require_user()
+        with db() as conn:
+            prefs = self._ui_prefs_for(conn, int(u["id"]))
+        return self.send_json(200, {"prefs": prefs})
+
+    def api_ui_prefs_patch(self) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json(max_bytes=5_500_000)
+        allowed = (
+            "pinned_chats", "hidden_chats", "unread_marks", "muted_chats",
+            "bubble_id", "bubble_name", "bubble_color",
+            "custom_theme_img", "custom_theme_scrim",
+            "feed_cover_type", "feed_cover_id", "feed_cover_img",
+            "default_model",
+        )
+        with _db_lock, db() as conn:
+            prefs = self._ui_prefs_for(conn, uid)
+            for k in allowed:
+                if k not in body:
+                    continue
+                val = body.get(k)
+                if k in ("custom_theme_img", "feed_cover_img"):
+                    prefs[k] = _image_data(val, 4_000_000) if val else ""
+                elif k == "custom_theme_scrim":
+                    try:
+                        prefs[k] = max(0, min(80, int(val)))
+                    except Exception:
+                        prefs[k] = 30
+                elif k in ("pinned_chats", "hidden_chats", "unread_marks", "muted_chats"):
+                    prefs[k] = val if isinstance(val, dict) else {}
+                else:
+                    prefs[k] = clean_text(val, 120) if val is not None else ""
+            conn.execute(
+                "INSERT INTO user_ui_prefs(user_id, prefs_json, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(user_id) DO UPDATE SET prefs_json = excluded.prefs_json, updated_at = excluded.updated_at",
+                (uid, json.dumps(prefs, ensure_ascii=False), now_ts()),
+            )
+        return self.send_json(200, {"ok": True, "prefs": prefs})
+
+    def _list_favorites_rows(self, conn: sqlite3.Connection, uid: int) -> List[Dict[str, Any]]:
+        rows = conn.execute(
+            "SELECT * FROM user_favorites WHERE user_id = ? ORDER BY id DESC LIMIT 300",
+            (uid,),
+        ).fetchall()
+        return [
+            {
+                "id": int(r["id"]),
+                "chat_kind": r["chat_kind"] or "persona",
+                "chat_id": int(r["chat_id"] or 0),
+                "chat_name": r["chat_name"] or "",
+                "msg_id": r["msg_id"] or "",
+                "role": r["role"] or "assistant",
+                "sender_name": r["sender_name"] or "",
+                "text": r["text"] or "",
+                "created_at": int(r["created_at"] or 0),
+            }
+            for r in rows
+        ]
+
+    def api_favorites_list(self) -> None:
+        u = self.require_user()
+        with db() as conn:
+            items = self._list_favorites_rows(conn, int(u["id"]))
+        return self.send_json(200, {"items": items})
+
+    def api_favorites_toggle(self) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json(max_bytes=200_000)
+        chat_kind = "world" if body.get("chat_kind") == "world" else "persona"
+        try:
+            chat_id = int(body.get("chat_id") or 0)
+        except Exception:
+            chat_id = 0
+        chat_name = clean_text(body.get("chat_name"), 80)
+        msg_id = clean_text(body.get("msg_id"), 80)
+        role = "user" if body.get("role") == "user" else "assistant"
+        sender_name = clean_text(body.get("sender_name"), 80)
+        text = clean_text(body.get("text"), 4000)
+        if not text:
+            raise ApiError(400, "收藏内容不能为空。")
+        action = clean_text(body.get("action"), 20) or "toggle"
+        with _db_lock, db() as conn:
+            existing = None
+            if msg_id:
+                existing = conn.execute(
+                    "SELECT id FROM user_favorites WHERE user_id = ? AND chat_kind = ? AND chat_id = ? AND msg_id = ?",
+                    (uid, chat_kind, chat_id, msg_id),
+                ).fetchone()
+            if existing is None:
+                existing = conn.execute(
+                    "SELECT id FROM user_favorites WHERE user_id = ? AND chat_kind = ? AND chat_id = ? AND text = ? AND sender_name = ?",
+                    (uid, chat_kind, chat_id, text, sender_name),
+                ).fetchone()
+            favorited = False
+            if existing and action in ("toggle", "remove"):
+                conn.execute("DELETE FROM user_favorites WHERE id = ? AND user_id = ?", (int(existing["id"]), uid))
+                favorited = False
+            elif not existing and action in ("toggle", "add"):
+                conn.execute(
+                    "INSERT INTO user_favorites(user_id, chat_kind, chat_id, chat_name, msg_id, role, sender_name, text, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (uid, chat_kind, chat_id, chat_name, msg_id, role, sender_name, text, now_ts()),
+                )
+                favorited = True
+            elif existing:
+                favorited = True
+            items = self._list_favorites_rows(conn, uid)
+        return self.send_json(200, {"ok": True, "favorited": favorited, "items": items})
+
+    def api_favorites_delete(self, fid: int) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        with _db_lock, db() as conn:
+            conn.execute("DELETE FROM user_favorites WHERE id = ? AND user_id = ?", (fid, uid))
+            items = self._list_favorites_rows(conn, uid)
+        return self.send_json(200, {"ok": True, "items": items})
+
+    def _save_moment_image_data_url(self, conn: sqlite3.Connection, uid: int, data_url: str) -> Optional[str]:
+        s = _image_data(data_url, 5_500_000)
+        if not s or "," not in s:
+            return None
+        header, b64 = s.split(",", 1)
+        m = re.match(r"data:(image/(?:jpeg|jpg|png|webp|gif));base64", header, re.I)
+        if not m:
+            return None
+        mime = m.group(1).lower()
+        if mime == "image/jpg":
+            mime = "image/jpeg"
+        try:
+            raw = base64.b64decode(b64)
+        except Exception:
+            return None
+        if not raw or len(raw) > 4_000_000:
+            return None
+        try:
+            from PIL import Image
+            im = Image.open(io.BytesIO(raw))
+            im.thumbnail((1400, 1400))
+            if im.mode not in ("RGB", "RGBA"):
+                im = im.convert("RGBA" if "transparency" in im.info else "RGB")
+            out = io.BytesIO()
+            im.save(out, "WEBP", quality=84, method=4)
+            raw = out.getvalue()
+            mime = "image/webp"
+        except Exception:
+            pass
+        cur = conn.execute(
+            "INSERT INTO moments_images(user_id, mime, image, created_at) VALUES (?, ?, ?, ?)",
+            (uid, mime, sqlite3.Binary(raw), now_ts()),
+        )
+        return "/api/moments/images/%d" % int(cur.lastrowid)
+
+    def _seed_moments_if_needed(self, conn: sqlite3.Connection, uid: int) -> None:
+        cnt = conn.execute("SELECT COUNT(*) FROM moments_posts WHERE user_id = ?", (uid,)).fetchone()[0]
+        if int(cnt or 0) > 0:
+            return
+        personas = list_personas(conn, uid)
+        if not personas:
+            return
+        ts = now_ts()
+        seeded = 0
+        for idx, p in enumerate(personas[:6]):
+            lw = (p.get("linked_worlds") or [None])[0]
+            wid = int(lw.get("world_id") or 0) if lw else 0
+            wname = str(lw.get("world_name") or "") if lw else ""
+            tagline = clean_text(p.get("tagline"), 180)
+            name = clean_text(p.get("name"), 60)
+            if not name:
+                continue
+            text = tagline or ("刚忙完手头的事，今天过得还好吗？")
+            if "程晏如" in name:
+                text = "阴雨天最适合给旧纸回潮。刚把那卷清末小楷托完，门口那只橘猫又来蹭暖气了。"
+                loc = "上海 · 富民路素纸斋"
+            elif "周叙白" in name:
+                text = "跨海段风浪限速，晚点四十分钟。吧台留了热姜茶，零点后失物箱在老地方。"
+                loc = "夜航三号 · 餐车"
+            elif "梁清禾" in name:
+                text = "车厢信号断断续续，窗外只剩海面反光。倒是很适合画两笔草图。"
+                loc = "夜航三号 · 3A软卧"
+            elif "程雾" in name:
+                text = "刚换完一卷黑白胶片，今晚这趟车上的人，个个都像藏着事。"
+                loc = "夜航三号 · 走廊连接处"
+            else:
+                loc = ("多人世界 · " + wname) if wname else "跨领域"
+            tag = ("关联角色 · " + wname) if wname else ""
+            conn.execute(
+                "INSERT INTO moments_posts(user_id, author_type, persona_id, world_id, author_name, tag, text, images_json, location, likes_json, liked_by_me, created_at) "
+                "VALUES (?, 'persona', ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?)",
+                (
+                    uid, int(p["id"]), wid, name, tag, text, loc,
+                    json.dumps(["我"] if idx == 0 else [], ensure_ascii=False),
+                    1 if idx == 0 else 0,
+                    ts - (idx + 1) * 1800,
+                ),
+            )
+            seeded += 1
+        if seeded:
+            first_p = personas[0]
+            conn.execute(
+                "INSERT INTO moments_posts(user_id, author_type, persona_id, world_id, author_name, tag, text, images_json, location, likes_json, liked_by_me, created_at) "
+                "VALUES (?, 'me', ?, 0, '我', '我发出的', ?, '[]', '跨领域', ?, 0, ?)",
+                (
+                    uid, int(first_p["id"]),
+                    "来到跨领域的第一天，打个卡记录一下。",
+                    json.dumps([first_p["name"]], ensure_ascii=False),
+                    ts - 7200,
+                ),
+            )
+
+    def _serialize_moments(self, conn: sqlite3.Connection, uid: int, persona_id: int = 0, mine_only: bool = False) -> List[Dict[str, Any]]:
+        personas = list_personas(conn, uid)
+        pmap = {int(p["id"]): p for p in personas}
+        linked_peer_ids = set()
+        if persona_id > 0:
+            linked_peer_ids.add(persona_id)
+            target_p = pmap.get(persona_id)
+            if target_p:
+                target_worlds = {int(w.get("world_id") or 0) for w in (target_p.get("linked_worlds") or []) if int(w.get("world_id") or 0) > 0}
+                for op in personas:
+                    ow = {int(w.get("world_id") or 0) for w in (op.get("linked_worlds") or []) if int(w.get("world_id") or 0) > 0}
+                    if target_worlds and (target_worlds & ow):
+                        linked_peer_ids.add(int(op["id"]))
+        rows = conn.execute(
+            "SELECT * FROM moments_posts WHERE user_id = ? ORDER BY id DESC LIMIT 200",
+            (uid,),
+        ).fetchall()
+        post_ids = [int(r["id"]) for r in rows]
+        comments_map: Dict[int, List[Dict[str, Any]]] = {}
+        if post_ids:
+            qmarks = ",".join("?" for _ in post_ids)
+            crows = conn.execute(
+                f"SELECT * FROM moments_comments WHERE post_id IN ({qmarks}) ORDER BY id ASC",
+                post_ids,
+            ).fetchall()
+            for cr in crows:
+                comments_map.setdefault(int(cr["post_id"]), []).append({
+                    "id": int(cr["id"]),
+                    "author_name": cr["author_name"] or "我",
+                    "text": cr["text"] or "",
+                    "created_at": int(cr["created_at"] or 0),
+                })
+        out = []
+        for r in rows:
+            atype = r["author_type"] or "me"
+            rpid = int(r["persona_id"] or 0)
+            if mine_only and atype != "me":
+                continue
+            if persona_id > 0:
+                if atype == "me":
+                    if rpid not in (0, persona_id) and rpid not in linked_peer_ids:
+                        continue
+                else:
+                    if rpid not in linked_peer_ids:
+                        continue
+            try:
+                images = json.loads(r["images_json"] or "[]")
+                if not isinstance(images, list):
+                    images = []
+            except Exception:
+                images = []
+            try:
+                likes = json.loads(r["likes_json"] or "[]")
+                if not isinstance(likes, list):
+                    likes = []
+            except Exception:
+                likes = []
+            pinfo = pmap.get(rpid) if rpid else None
+            out.append({
+                "id": int(r["id"]),
+                "author_type": atype,
+                "persona_id": rpid,
+                "world_id": int(r["world_id"] or 0),
+                "author_name": (pinfo["name"] if (atype == "persona" and pinfo) else (r["author_name"] or "我")),
+                "avatar": (pinfo.get("avatar") or "") if (atype == "persona" and pinfo) else "",
+                "tag": r["tag"] or ("我发出的" if atype == "me" else ""),
+                "text": r["text"] or "",
+                "images": images,
+                "location": r["location"] or "跨领域",
+                "likes": likes,
+                "liked_by_me": bool(r["liked_by_me"]),
+                "comments": comments_map.get(int(r["id"]), []),
+                "created_at": int(r["created_at"] or 0),
+            })
+        return out
+
+    def api_moments_list(self) -> None:
+        u = self.require_user()
+        uid = int(u["id"])
+        qs = parse_qs(urlparse(self.path).query)
+        try:
+            pid = int((qs.get("persona_id") or ["0"])[0] or 0)
+        except Exception:
+            pid = 0
+        mine_only = (qs.get("mine") or ["0"])[0] in ("1", "true", "yes")
+        with _db_lock, db() as conn:
+            self._seed_moments_if_needed(conn, uid)
+            items = self._serialize_moments(conn, uid, persona_id=pid, mine_only=mine_only)
+        return self.send_json(200, {"items": items})
+
+    def api_moments_create(self) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json(max_bytes=28_000_000)
+        text = clean_text(body.get("text"), 2000)
+        raw_images = body.get("images") if isinstance(body.get("images"), list) else []
+        raw_images = raw_images[:9]
+        if not text and not raw_images:
+            raise ApiError(400, "先写点文字或上传一张图片吧。")
+        try:
+            pid = int(body.get("persona_id") or 0)
+        except Exception:
+            pid = 0
+        location = clean_text(body.get("location"), 80) or "跨领域"
+        with _db_lock, db() as conn:
+            saved_urls: List[str] = []
+            for durl in raw_images:
+                if isinstance(durl, str) and durl.startswith("data:image/"):
+                    url = self._save_moment_image_data_url(conn, uid, durl)
+                    if url:
+                        saved_urls.append(url)
+            cur = conn.execute(
+                "INSERT INTO moments_posts(user_id, author_type, persona_id, world_id, author_name, tag, text, images_json, location, likes_json, liked_by_me, created_at) "
+                "VALUES (?, 'me', ?, 0, '我', '我发出的', ?, ?, ?, '[]', 0, ?)",
+                (uid, pid, text, json.dumps(saved_urls, ensure_ascii=False), location, now_ts()),
+            )
+            new_id = int(cur.lastrowid)
+            items = self._serialize_moments(conn, uid, persona_id=0, mine_only=False)
+        created = next((x for x in items if x["id"] == new_id), None)
+        return self.send_json(200, {"ok": True, "item": created, "items": items})
+
+    def api_moments_delete(self, post_id: int) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        with _db_lock, db() as conn:
+            conn.execute("DELETE FROM moments_comments WHERE post_id = ? AND user_id = ?", (post_id, uid))
+            conn.execute("DELETE FROM moments_posts WHERE id = ? AND user_id = ? AND author_type = 'me'", (post_id, uid))
+        return self.send_json(200, {"ok": True})
+
+    def api_moments_like(self, post_id: int) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        with _db_lock, db() as conn:
+            row = conn.execute(
+                "SELECT likes_json, liked_by_me FROM moments_posts WHERE id = ? AND user_id = ?",
+                (post_id, uid),
+            ).fetchone()
+            if not row:
+                raise ApiError(404, "这条动态不存在。")
+            try:
+                likes = json.loads(row["likes_json"] or "[]")
+                if not isinstance(likes, list):
+                    likes = []
+            except Exception:
+                likes = []
+            liked = not bool(row["liked_by_me"])
+            if liked:
+                if "我" not in likes:
+                    likes.append("我")
+            else:
+                likes = [x for x in likes if x != "我"]
+            conn.execute(
+                "UPDATE moments_posts SET likes_json = ?, liked_by_me = ? WHERE id = ? AND user_id = ?",
+                (json.dumps(likes, ensure_ascii=False), 1 if liked else 0, post_id, uid),
+            )
+        return self.send_json(200, {"ok": True, "liked_by_me": liked, "likes": likes})
+
+    def api_moments_comment(self, post_id: int) -> None:
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json(max_bytes=20_000)
+        text = clean_text(body.get("text"), 500)
+        if not text:
+            raise ApiError(400, "评论内容不能为空。")
+        with _db_lock, db() as conn:
+            row = conn.execute("SELECT id FROM moments_posts WHERE id = ? AND user_id = ?", (post_id, uid)).fetchone()
+            if not row:
+                raise ApiError(404, "这条动态不存在。")
+            ts = now_ts()
+            cur = conn.execute(
+                "INSERT INTO moments_comments(post_id, user_id, author_name, text, created_at) VALUES (?, ?, '我', ?, ?)",
+                (post_id, uid, text, ts),
+            )
+            comment = {"id": int(cur.lastrowid), "author_name": "我", "text": text, "created_at": ts}
+        return self.send_json(200, {"ok": True, "comment": comment})
+
+    def api_moment_image(self, img_id: int) -> None:
+        u = self.require_user()
+        uid = int(u["id"])
+        with db() as conn:
+            row = conn.execute(
+                "SELECT image, mime FROM moments_images WHERE id = ? AND user_id = ?",
+                (img_id, uid),
+            ).fetchone()
+        if not row:
+            raise ApiError(404, "图片不存在。")
+        raw = bytes(row["image"] or b"")
+        mime = row["mime"] or "image/jpeg"
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "private, max-age=86400")
+        self.end_headers()
+        self.wfile.write(raw)
+
 
 
 _proactive_scheduler_started = False

@@ -1233,6 +1233,27 @@
         '</div>';
       var sfeed = document.getElementById("kyw-stage-feed");
       if (sfeed) sfeed.scrollTop = sfeed.scrollHeight;
+      if (window.KYQQMobile && window.KYQQMobile.isMobile()) {
+        window.KYQQMobile.ensureUserData(function () {
+          window.KYQQMobile.enhanceWorldStage(ws, {
+            repaint: paint,
+            setModel: function (mid) {
+              ws.chatModel = mid;
+              if (ws.worldId) persistWorld({ chat_model: ws.chatModel }).catch(function () {});
+              paint();
+            },
+            resetStage: function () {
+              if (!ws.worldId) return;
+              host().api("/api/worlds/" + ws.worldId + "/reset-chat", { method: "POST", body: {} })
+                .then(function (r) {
+                  if (r && r.world) hydrateWorld(r.world);
+                  paint();
+                  toast("已重开本场群聊");
+                }).catch(function (e) { toast(e.message || "重置失败"); });
+            }
+          });
+        });
+      }
       return;
     }
     var bodyHtml = "";
@@ -1449,6 +1470,9 @@
 
   function sendStageChat(rawText) {
     var text = String(rawText || "").trim();
+    if (window.KYQQMobile && window.KYQQMobile.isMobile()) {
+      text = window.KYQQMobile.consumeWorldQuote(text);
+    }
     if (!text || ws.sendingChat || !ws.worldId) return;
     ws.sendingChat = true;
     ws.messages.push({ type: "user", text: text });

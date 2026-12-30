@@ -720,6 +720,10 @@
         state.worlds = d.items;
         state.worldsLoaded = true;
         if (document.getElementById("roster-area")) renderRosterArea();
+        if (window.KYQQMobile && window.KYQQMobile.isMobile()) {
+          if (document.getElementById("qqm-msg-list")) window.KYQQMobile.renderMessages(app);
+          else if (document.getElementById("qqm-contact-list")) window.KYQQMobile.renderContacts(app);
+        }
       }
     }).catch(function () {});
   }
@@ -1135,6 +1139,45 @@
   }
 
   function renderHome() {
+    if (window.KYQQMobile && window.KYQQMobile.isMobile()) {
+      var mseq = ++state.renderSeq;
+      state.chat = null;
+      var paintMobileHome = function () {
+        if (mseq !== state.renderSeq) return;
+        window.KYQQMobile.ensureUserData(function () {
+          if (mseq !== state.renderSeq) return;
+          window.KYQQMobile.renderMessages(app);
+        });
+      };
+      if (state.personasLoaded) {
+        paintMobileHome();
+        if (!state.worldsLoaded) ensureWorldsQuietly();
+        api("/api/personas").then(function (data) {
+          if (mseq !== state.renderSeq) return;
+          state.personas = (data && data.items) || [];
+          if (location.hash === "" || location.hash === "#" || location.hash === "#/") paintMobileHome();
+        }).catch(function () {});
+        return;
+      }
+      app.innerHTML = '<div class="loading">……</div>';
+      Promise.all([
+        api("/api/personas"),
+        api("/api/worlds").catch(function () { return null; })
+      ]).then(function (res) {
+        if (mseq !== state.renderSeq) return;
+        state.personas = (res[0] && res[0].items) || [];
+        state.personasLoaded = true;
+        if (res[1] && Array.isArray(res[1].items)) {
+          state.worlds = res[1].items;
+          state.worldsLoaded = true;
+        }
+        paintMobileHome();
+      }).catch(function (err) {
+        if (mseq !== state.renderSeq) return;
+        app.innerHTML = errorPageHTML(err.message);
+      });
+      return;
+    }
     var seq = ++state.renderSeq;
     state.chat = null;
     state.newDraft = null;
@@ -2348,6 +2391,10 @@
     updateSelectionUI();
     hydrateDiagrams(thread);
     syncSidebarFromChat();
+    if (window.KYQQMobile && window.KYQQMobile.isMobile()) {
+      window.KYQQMobile.decorateChatMessages(chat);
+      window.KYQQMobile.applyThemeVars();
+    }
   }
 
   function syncSidebarFromChat() {
@@ -2753,6 +2800,11 @@
     scrollBottom($("#chat-scroll"));
     loadModels().then(updateModelButton).catch(function () {});
     scheduleChatWarm(pid);
+    if (window.KYQQMobile && window.KYQQMobile.isMobile()) {
+      window.KYQQMobile.ensureUserData(function () {
+        window.KYQQMobile.enhanceChatView(state.chat);
+      });
+    }
     if (state.chat.awaitingReply) resumeChatWatch(state.chat, true);
     window.__kliyuRefreshChat = function (targetPid) {
       if (state.chat && Number(state.chat.personaId) === Number(targetPid)) {
@@ -3995,6 +4047,9 @@
     }
     chat.pendingSends = chat.pendingSends || [];
     if (chat.pendingSends.length >= 8) { showToast("先攒 8 条，等 TA 回完再加。", 3200); return; }
+    if (window.KYQQMobile && window.KYQQMobile.isMobile()) {
+      text = window.KYQQMobile.consumeActiveQuoteForSend(text);
+    }
     chat.pendingSends.push(text);
     ta.value = "";
     autoGrow(ta);
@@ -6198,6 +6253,18 @@
     var parsed = parseHash(location.hash || "#/");
     var hash = parsed.path;
     var inChat = /^#\/chat\/\d+$/.test(hash);
+    if (window.KYQQMobile) {
+      window.KYQQMobile.closeOverlays();
+      var onMob = window.KYQQMobile.isMobile();
+      if (!onMob) {
+        window.KYQQMobile.setShellClasses(false, false);
+        var oldCs = document.getElementById("qqm-cs-overlay");
+        if (oldCs) oldCs.remove();
+      } else {
+        var oldCs2 = document.getElementById("qqm-cs-overlay");
+        if (oldCs2) oldCs2.remove();
+      }
+    }
     // 离开聊天页时别让后台预热继续占着跨境连接；从列表点进聊天则保留（可能正好用的就是它）。
     if (!inChat) cancelChatWarm();
     rememberActiveChat();
@@ -6226,6 +6293,41 @@
     }
     if (!state.user) { location.replace("#/login"); return; }
     if (!state.user.verified) { location.replace("#/verify"); return; }
+    if (window.KYQQMobile && window.KYQQMobile.isMobile()) {
+      var loadMobDataThen = function (fn) {
+        var mseq = ++state.renderSeq;
+        state.chat = null;
+        var go = function () {
+          if (mseq !== state.renderSeq) return;
+          window.KYQQMobile.ensureUserData(function () {
+            if (mseq !== state.renderSeq) return;
+            fn();
+          });
+        };
+        if (state.personasLoaded && state.worldsLoaded) { go(); return; }
+        Promise.all([
+          state.personasLoaded ? Promise.resolve(null) : api("/api/personas").catch(function () { return null; }),
+          state.worldsLoaded ? Promise.resolve(null) : api("/api/worlds").catch(function () { return null; })
+        ]).then(function (rs) {
+          if (rs[0] && Array.isArray(rs[0].items)) { state.personas = rs[0].items; state.personasLoaded = true; }
+          if (rs[1] && Array.isArray(rs[1].items)) { state.worlds = rs[1].items; state.worldsLoaded = true; }
+          go();
+        });
+      };
+      if (hash === "#/contacts") { loadMobDataThen(function () { window.KYQQMobile.renderContacts(app); }); return; }
+      if (hash === "#/feed") { loadMobDataThen(function () { window.KYQQMobile.renderFeed(app); }); return; }
+      if (hash === "#/my-moments") { loadMobDataThen(function () { window.KYQQMobile.renderMyMoments(app); }); return; }
+      if (hash === "#/favorites") { loadMobDataThen(function () { window.KYQQMobile.renderFavorites(app); }); return; }
+      var prf = hash.match(/^#\/profile\/(\d+)$/);
+      if (prf) { loadMobDataThen(function () { window.KYQQMobile.renderProfile(app, Number(prf[1])); }); return; }
+      var mmv = hash.match(/^#\/moments\/(\d+)$/);
+      if (mmv) { loadMobDataThen(function () { window.KYQQMobile.renderPersonaMoments(app, Number(mmv[1])); }); return; }
+    } else if (window.KYQQMobile) {
+      window.KYQQMobile.setShellClasses(false, false);
+    }
+    if (window.KYQQMobile && window.KYQQMobile.isMobile() && !inChat && !/^#\/world\/\d+$/.test(hash)) {
+      window.KYQQMobile.setShellClasses(false, false);
+    }
     if (hash === "#/" || hash === "#") { renderHome(); return; }
     if (hash === "#/new") { renderNew(); return; }
     if (hash === "#/recharge") { renderRecharge(); return; }
@@ -6482,6 +6584,51 @@
       syncPersonas: function (items) { if (Array.isArray(items)) { state.personas = items; state.personasLoaded = true; } },
       syncBalance: function (cents) { if (state.user && typeof cents === "number") state.user.balance_cents = cents; }
     };
+    window.KYQQHost = {
+      api: api,
+      esc: esc,
+      money: money,
+      showToast: showToast,
+      topNoticeText: TOP_NOTICE_TEXT,
+      getUser: function () { return state.user; },
+      getPersonas: function () { return state.personas || []; },
+      getWorlds: function () { return state.worlds || []; },
+      loadModels: loadModels,
+      modelDisplayName: modelDisplayName,
+      applyTheme: applyTheme,
+      anyAnnouncementUnread: anyAnnouncementUnread,
+      markAllAnnouncementsRead: markAllAnnouncementsRead,
+      readChatCount: readChatCount,
+      openImageDialog: openImageDialog,
+      openModelDialog: openModelDialog,
+      openCardDialog: openCardDialog,
+      toggleTranslate: toggleLanguageConversion,
+      languageConversionDisabled: languageConversionDisabled,
+      regenerateMessage: regenerateMessage,
+      messageDisplayText: messageDisplayText,
+      startSelection: startSelection,
+      deleteMessages: deleteMessages,
+      confirmAndDeleteMessage: function (id) {
+        confirmDialog("删除这条消息？删掉的内容也会从长期记忆里清掉重建。").then(function (ok) {
+          if (ok) deleteMessages([id]);
+        });
+      },
+      logout: function () {
+        api("/api/logout", { method: "POST" }).then(function (d) {
+          state.user = null;
+          if (d && d.signup_bonus) state.signupBonus = d.signup_bonus;
+          resetChatCache();
+          showToast("已退出登录。");
+          location.hash = "#/login";
+        }).catch(function (err) { showToast(err.message || "退出失败。"); });
+      }
+    };
+    if (window.matchMedia) {
+      var mqMob = window.matchMedia("(max-width: 760px)");
+      var onMqChange = function () { if (state.user && state.user.verified) route(); };
+      if (mqMob.addEventListener) mqMob.addEventListener("change", onMqChange);
+      else if (mqMob.addListener) mqMob.addListener(onMqChange);
+    }
     setInterval(refreshRosterQuietly, 15000);
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden) refreshRosterQuietly();

@@ -1,0 +1,2642 @@
+/* =====================================================================
+   跨领域 · 手机端 QQ9 风格 UI（<= 760px）
+   严格约束：全部规则包裹在 @media (max-width: 760px) 内，桌面端（> 760px）保持完全不动。
+   视觉准绳：_handoff_qq_mobile_ui/prototype.html
+   ===================================================================== */
+
+@media (max-width: 760px) {
+  :root {
+    --qqm-surface: #ffffff;
+    --qqm-surface-soft: #f5f6f8;
+    --qqm-canvas: #f2f4f8;
+    --qqm-line: #ebedf0;
+    --qqm-line-strong: #dfe3e8;
+    --qqm-ink: #191c22;
+    --qqm-ink-2: #5b6370;
+    --qqm-ink-3: #8c95a3;
+    --qqm-blue: #0099ff;
+    --qqm-blue-hover: #0084e6;
+    --qqm-blue-soft: #eaf5ff;
+    --qqm-bubble-me: #0099ff;
+    --qqm-bubble-me-ink: #ffffff;
+    --qqm-bubble-ai: #ffffff;
+    --qqm-bubble-ai-ink: #191c22;
+    --qqm-online: #22c55e;
+    --qqm-unread: #ff3b30;
+    --qqm-warn: #ff9500;
+    --qqm-pin-bg: #f3f9ff;
+    --qqm-drawer-bg: #f6f7f9;
+    --qqm-radius-bubble: 16px;
+  }
+
+  html.ky-dark {
+    --qqm-surface: #18191c;
+    --qqm-surface-soft: #222429;
+    --qqm-canvas: #111214;
+    --qqm-line: #26282e;
+    --qqm-line-strong: #32353d;
+    --qqm-ink: #f1f3f5;
+    --qqm-ink-2: #a5adb8;
+    --qqm-ink-3: #717985;
+    --qqm-blue: #0084ff;
+    --qqm-blue-hover: #1a92ff;
+    --qqm-blue-soft: rgba(0, 132, 255, 0.16);
+    --qqm-bubble-ai: #24262b;
+    --qqm-bubble-ai-ink: #eef0f3;
+    --qqm-pin-bg: #1c222b;
+    --qqm-drawer-bg: #16171a;
+  }
+
+  html.qqm-active,
+  body.qqm-active {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--qqm-surface);
+    color: var(--qqm-ink);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+
+  body.qqm-active #app {
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* 顶部全局置顶公告：在 QQ 手机壳下（消息页内置单行蓝底置顶公告条，避免重复）；
+     其他子页面保留极简紧凑单行样式，绝不撑破 390×700 矮屏。 */
+  body.qqm-hide-global-notice #top-notice {
+    display: none !important;
+  }
+
+  .top-notice {
+    background: var(--qqm-blue);
+    color: #fff;
+  }
+
+  .top-notice-inner {
+    padding: 6px 12px;
+    gap: 7px;
+  }
+
+  .top-notice-tag {
+    background: rgba(255, 255, 255, 0.22);
+    border: 0;
+    border-radius: 4px;
+    padding: 2px 6px;
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+
+  .top-notice-text {
+    font-size: 11px;
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  /* -------------------- 手机端通用壳层 -------------------- */
+  .qqm-root {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    width: 100%;
+    max-width: 100vw;
+    display: flex;
+    flex-direction: column;
+    background: var(--qqm-surface);
+    color: var(--qqm-ink);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .qqm-root *,
+  .qqm-root *::before,
+  .qqm-root *::after {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .qqm-screen {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--qqm-surface);
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* 48px QQ9 紧凑顶栏 */
+  .qqm-header {
+    height: calc(48px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 14px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--qqm-surface);
+    border-bottom: 1px solid var(--qqm-line);
+    flex-shrink: 0;
+    position: relative;
+    z-index: 12;
+  }
+
+  .qqm-header.no-border {
+    border-bottom-color: transparent;
+  }
+
+  .qqm-hdr-left {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    z-index: 2;
+  }
+
+  .qqm-hdr-center {
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    height: 48px;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    max-width: 58%;
+    pointer-events: none;
+  }
+
+  .qqm-hdr-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--qqm-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.2;
+  }
+
+  .qqm-hdr-sub {
+    font-size: 11px;
+    color: var(--qqm-ink-3);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 1px;
+    white-space: nowrap;
+  }
+
+  .qqm-dot-online {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--qqm-online);
+    display: inline-block;
+    flex-shrink: 0;
+  }
+
+  .qqm-hdr-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    z-index: 2;
+  }
+
+  .qqm-icon-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--qqm-ink);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    position: relative;
+    padding: 0;
+    text-decoration: none;
+  }
+
+  .qqm-icon-btn:active {
+    background: var(--qqm-surface-soft);
+  }
+
+  .qqm-red-dot {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--qqm-unread);
+    border: 1.5px solid var(--qqm-surface);
+  }
+
+  /* 头像 */
+  .qqm-avatar-btn {
+    border: none;
+    padding: 0;
+    background: transparent;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .qqm-avatar {
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 600;
+    color: #fff;
+    flex-shrink: 0;
+    position: relative;
+    user-select: none;
+    overflow: hidden;
+    background: linear-gradient(135deg, #0099ff, #38bdf8);
+  }
+
+  .qqm-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .qqm-avatar-sm { width: 32px; height: 32px; font-size: 13px; }
+  .qqm-avatar-md { width: 44px; height: 44px; font-size: 16px; }
+  .qqm-avatar-lg { width: 54px; height: 54px; font-size: 20px; }
+  .qqm-avatar-chat { width: 36px; height: 36px; font-size: 14px; }
+
+  .qqm-avatar-online {
+    position: relative;
+    display: inline-flex;
+    flex-shrink: 0;
+  }
+
+  .qqm-avatar-online::after {
+    content: "";
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--qqm-online);
+    border: 2px solid var(--qqm-surface);
+    z-index: 2;
+  }
+
+  /* 搜索框 & 单行蓝底置顶公告条 */
+  .qqm-search-wrap {
+    padding: 8px 14px 6px;
+    background: var(--qqm-surface);
+    flex-shrink: 0;
+  }
+
+  .qqm-search-box {
+    height: 34px;
+    background: var(--qqm-surface-soft);
+    border-radius: 17px;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    gap: 6px;
+    color: var(--qqm-ink-3);
+  }
+
+  .qqm-search-box input {
+    border: none;
+    background: transparent;
+    outline: none;
+    flex: 1;
+    min-width: 0;
+    font-size: 13.5px;
+    color: var(--qqm-ink);
+    font-family: inherit;
+    padding: 0;
+  }
+
+  .qqm-search-box input::placeholder {
+    color: var(--qqm-ink-3);
+  }
+
+  .qqm-notice-bar {
+    margin: 4px 14px 6px;
+    padding: 7px 11px;
+    border-radius: 10px;
+    background: var(--qqm-blue-soft);
+    color: var(--qqm-blue);
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    border: none;
+    width: calc(100% - 28px);
+    text-align: left;
+    flex-shrink: 0;
+    font-family: inherit;
+  }
+
+  .qqm-notice-bar-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .qqm-pin-notice-tag {
+    background: var(--qqm-blue);
+    color: #fff;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 5px;
+    flex-shrink: 0;
+    line-height: 1.2;
+  }
+
+  .qqm-notice-bar-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 500;
+  }
+
+  /* 滚动内容区 */
+  .qqm-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .qqm-scroll::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+  }
+
+  /* 空态 */
+  .qqm-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 52px 28px 36px;
+    text-align: center;
+  }
+
+  .qqm-empty-icon {
+    width: 68px;
+    height: 68px;
+    border-radius: 22px;
+    background: var(--qqm-blue-soft);
+    color: var(--qqm-blue);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 16px;
+  }
+
+  .qqm-empty-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--qqm-ink);
+    margin: 0 0 6px;
+  }
+
+  .qqm-empty-desc {
+    font-size: 13px;
+    color: var(--qqm-ink-3);
+    line-height: 1.5;
+    margin: 0 0 20px;
+    max-width: 245px;
+  }
+
+  .qqm-btn-primary {
+    background: var(--qqm-blue);
+    color: #fff;
+    border: none;
+    border-radius: 20px;
+    padding: 10px 24px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .qqm-btn-primary:active {
+    background: var(--qqm-blue-hover);
+    transform: scale(0.98);
+  }
+
+  .qqm-btn-sec {
+    background: var(--qqm-surface);
+    color: var(--qqm-ink);
+    border: 1px solid var(--qqm-line-strong);
+    border-radius: 20px;
+    padding: 9px 20px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .qqm-empty-sub-btn {
+    margin-top: 12px;
+    background: transparent;
+    border: none;
+    color: var(--qqm-ink-3);
+    font-size: 12.5px;
+    cursor: pointer;
+    padding: 4px 8px;
+    font-family: inherit;
+  }
+
+  /* -------------------- 消息页会话行 & 左滑三按钮 -------------------- */
+  .qqm-swipe-item {
+    position: relative;
+    overflow: hidden;
+    background: var(--qqm-surface);
+    border-bottom: 1px solid var(--qqm-line);
+    user-select: none;
+    touch-action: pan-y;
+  }
+
+  .qqm-swipe-actions {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 198px;
+    display: flex;
+    z-index: 1;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.12s ease;
+  }
+
+  .qqm-swipe-item.dragging .qqm-swipe-actions,
+  .qqm-swipe-item.is-open .qqm-swipe-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .qqm-swipe-btn {
+    flex: 1;
+    border: none;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 4px;
+    white-space: nowrap;
+    font-family: inherit;
+  }
+
+  .qqm-swipe-pin { background: #0099ff; }
+  .qqm-swipe-hide { background: #ff3b30; }
+  .qqm-swipe-read { background: #ff9500; }
+
+  .qqm-chat-row {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 11px 14px;
+    cursor: pointer;
+    background: var(--qqm-surface);
+    position: relative;
+    z-index: 2;
+    transform: translateX(0);
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+  }
+
+  .qqm-chat-row.pinned {
+    background: var(--qqm-pin-bg);
+  }
+
+  .qqm-swipe-item.dragging .qqm-chat-row {
+    transition: none;
+  }
+
+  .qqm-row-body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .qqm-row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 3px;
+  }
+
+  .qqm-name-wrap {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .qqm-row-name {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--qqm-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .qqm-tag-pill {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--qqm-blue-soft);
+    color: var(--qqm-blue);
+    font-weight: 600;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .qqm-row-time {
+    font-size: 11px;
+    color: var(--qqm-ink-3);
+    flex-shrink: 0;
+  }
+
+  .qqm-row-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .qqm-row-preview {
+    font-size: 13px;
+    color: var(--qqm-ink-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .qqm-unread-badge {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: var(--qqm-unread);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .qqm-swipe-hint {
+    text-align: center;
+    font-size: 11.5px;
+    color: var(--qqm-ink-3);
+    padding: 12px 14px 20px;
+  }
+
+  /* -------------------- 联系人页 -------------------- */
+  .qqm-ctabs {
+    display: flex;
+    border-bottom: 1px solid var(--qqm-line);
+    padding: 0 10px;
+    background: var(--qqm-surface);
+    flex-shrink: 0;
+  }
+
+  .qqm-ctab {
+    flex: 1;
+    border: none;
+    background: transparent;
+    padding: 9px 4px;
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--qqm-ink-2);
+    cursor: pointer;
+    position: relative;
+    font-family: inherit;
+  }
+
+  .qqm-ctab.active {
+    color: var(--qqm-blue);
+    font-weight: 600;
+  }
+
+  .qqm-ctab.active::after {
+    content: "";
+    position: absolute;
+    left: 26%;
+    right: 26%;
+    bottom: 0;
+    height: 2.5px;
+    border-radius: 2px;
+    background: var(--qqm-blue);
+  }
+
+  .qqm-group-hdr {
+    width: 100%;
+    border: none;
+    background: var(--qqm-surface);
+    padding: 11px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    color: var(--qqm-ink);
+    font-size: 13px;
+    font-weight: 600;
+    font-family: inherit;
+  }
+
+  .qqm-group-hdr-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .qqm-chevron {
+    transition: transform 0.18s ease;
+    color: var(--qqm-ink-3);
+  }
+
+  .qqm-group-hdr.collapsed .qqm-chevron {
+    transform: rotate(-90deg);
+  }
+
+  .qqm-group-count {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--qqm-ink-3);
+  }
+
+  .qqm-group-empty {
+    padding: 10px 18px 14px 36px;
+    font-size: 12.5px;
+    color: var(--qqm-ink-3);
+  }
+
+  .qqm-contact-item {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 9px 14px 9px 18px;
+    cursor: pointer;
+    background: var(--qqm-surface);
+    border-bottom: 1px solid var(--qqm-line);
+    text-decoration: none;
+    color: inherit;
+  }
+
+  .qqm-contact-item:active {
+    background: var(--qqm-surface-soft);
+  }
+
+  .qqm-gender-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    border: 1px solid var(--qqm-line-strong);
+    font-size: 10px;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+
+  .qqm-gender-f { color: #e86b8a; border-color: rgba(232, 107, 138, 0.35); }
+  .qqm-gender-m { color: #3b82f6; border-color: rgba(59, 130, 246, 0.35); }
+
+  .qqm-contact-bio {
+    font-size: 12px;
+    color: var(--qqm-ink-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 2px;
+  }
+
+  .qqm-world-card {
+    margin: 12px 14px;
+    padding: 14px;
+    border-radius: 14px;
+    background: var(--qqm-surface-soft);
+    border: 1px solid var(--qqm-line);
+    cursor: pointer;
+    text-decoration: none;
+    color: inherit;
+    display: block;
+  }
+
+  .qqm-world-card-title {
+    font-size: 15px;
+    font-weight: 600;
+    margin: 0 0 4px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--qqm-ink);
+  }
+
+  .qqm-world-card-desc {
+    font-size: 12px;
+    color: var(--qqm-ink-2);
+    line-height: 1.5;
+    margin: 0 0 10px;
+  }
+
+  .qqm-world-members {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .qqm-member-chip {
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 10px;
+    background: var(--qqm-surface);
+    border: 1px solid var(--qqm-line-strong);
+    color: var(--qqm-ink-2);
+  }
+
+  /* -------------------- 底部三栏导航 -------------------- */
+  .qqm-bottom-nav {
+    height: calc(54px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: var(--qqm-surface);
+    border-top: 1px solid var(--qqm-line);
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    z-index: 15;
+  }
+
+  .qqm-nav-item {
+    flex: 1;
+    height: 54px;
+    border: none;
+    background: transparent;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    color: var(--qqm-ink-3);
+    font-size: 10.5px;
+    font-weight: 500;
+    cursor: pointer;
+    position: relative;
+    text-decoration: none;
+    font-family: inherit;
+    padding: 0;
+  }
+
+  .qqm-nav-item.active {
+    color: var(--qqm-blue);
+    font-weight: 600;
+  }
+
+  .qqm-nav-badge {
+    position: absolute;
+    top: 5px;
+    left: calc(50% + 7px);
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--qqm-unread);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* -------------------- QQ 左侧边栏（点左上角「我」唤出） -------------------- */
+  .qqm-me-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.42);
+    z-index: 900;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.22s ease;
+  }
+
+  .qqm-me-backdrop.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .qqm-me-drawer {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 82%;
+    max-width: 320px;
+    background: var(--qqm-canvas);
+    z-index: 901;
+    display: flex;
+    flex-direction: column;
+    transform: translateX(-104%);
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    box-shadow: 8px 0 28px rgba(0, 0, 0, 0.18);
+    overflow: hidden;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .qqm-me-drawer.open {
+    transform: translateX(0);
+  }
+
+  .qqm-me-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .qqm-me-hero {
+    padding: 16px 14px 14px;
+    background: linear-gradient(180deg, var(--qqm-blue-soft) 0%, var(--qqm-canvas) 100%);
+  }
+
+  .qqm-me-card {
+    background: var(--qqm-surface);
+    border-radius: 16px;
+    padding: 14px;
+    box-shadow: 0 2px 10px rgba(15, 28, 46, 0.04);
+  }
+
+  .qqm-me-profile {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+
+  .qqm-me-name {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--qqm-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .qqm-me-id {
+    font-size: 12px;
+    color: var(--qqm-ink-3);
+    margin-top: 2px;
+  }
+
+  .qqm-balance-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--qqm-surface-soft);
+    border-radius: 12px;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .qqm-balance-label {
+    font-size: 11px;
+    color: var(--qqm-ink-3);
+  }
+
+  .qqm-balance-val {
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--qqm-ink);
+  }
+
+  .qqm-btn-sm {
+    background: var(--qqm-blue);
+    color: #fff;
+    border: none;
+    border-radius: 16px;
+    padding: 6px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+    flex-shrink: 0;
+    font-family: inherit;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .qqm-me-body {
+    background: var(--qqm-canvas);
+    padding: 0 14px 20px;
+  }
+
+  .qqm-settings-group {
+    background: var(--qqm-surface);
+    border-radius: 14px;
+    overflow: hidden;
+    margin-bottom: 10px;
+  }
+
+  .qqm-settings-row {
+    width: 100%;
+    border: none;
+    background: transparent;
+    padding: 12.5px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 14px;
+    color: var(--qqm-ink);
+    cursor: pointer;
+    border-bottom: 1px solid var(--qqm-line);
+    text-align: left;
+    text-decoration: none;
+    font-family: inherit;
+    gap: 10px;
+  }
+
+  .qqm-settings-row:last-child {
+    border-bottom: none;
+  }
+
+  .qqm-settings-row:active {
+    background: var(--qqm-surface-soft);
+  }
+
+  .qqm-settings-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .qqm-settings-right {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--qqm-ink-3);
+    flex-shrink: 0;
+  }
+
+  .qqm-danger-text {
+    color: var(--qqm-unread);
+    justify-content: center;
+    font-weight: 500;
+  }
+
+  .qqm-switch {
+    width: 42px;
+    height: 24px;
+    border-radius: 12px;
+    background: var(--qqm-line-strong);
+    position: relative;
+    transition: background 0.2s;
+    flex-shrink: 0;
+  }
+
+  .qqm-switch.on {
+    background: var(--qqm-blue);
+  }
+
+  .qqm-switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+    transition: transform 0.2s;
+  }
+
+  .qqm-switch.on::after {
+    transform: translateX(18px);
+  }
+
+  /* -------------------- 我的收藏 -------------------- */
+  .qqm-fav-filters {
+    display: flex;
+    gap: 6px;
+    padding: 4px 14px 8px;
+    background: var(--qqm-surface);
+    border-bottom: 1px solid var(--qqm-line);
+    flex-shrink: 0;
+  }
+
+  .qqm-fav-pill {
+    border: none;
+    background: var(--qqm-surface-soft);
+    color: var(--qqm-ink-2);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 5px 12px;
+    border-radius: 14px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+
+  .qqm-fav-pill.active {
+    background: var(--qqm-blue);
+    color: #fff;
+    font-weight: 600;
+  }
+
+  .qqm-fav-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--qqm-canvas);
+    padding: 10px 14px calc(20px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .qqm-fav-card {
+    background: var(--qqm-surface);
+    border-radius: 14px;
+    padding: 12px 13px;
+    margin-bottom: 10px;
+    border: 1px solid var(--qqm-line);
+  }
+
+  .qqm-fav-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 7px;
+  }
+
+  .qqm-fav-sender {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--qqm-ink);
+  }
+
+  .qqm-fav-time {
+    font-size: 11px;
+    color: var(--qqm-ink-3);
+  }
+
+  .qqm-fav-text {
+    font-size: 13.5px;
+    color: var(--qqm-ink);
+    line-height: 1.55;
+    word-break: break-word;
+    margin-bottom: 9px;
+    white-space: pre-wrap;
+  }
+
+  .qqm-fav-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    border-top: 1px solid var(--qqm-line);
+    padding-top: 8px;
+  }
+
+  .qqm-fav-act-btn {
+    border: none;
+    background: var(--qqm-surface-soft);
+    color: var(--qqm-ink-2);
+    font-size: 11.5px;
+    padding: 4px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+
+  .qqm-fav-act-btn.del {
+    color: var(--qqm-unread);
+  }
+
+  /* -------------------- 角色资料卡 -------------------- */
+  .qqm-profile-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--qqm-canvas);
+  }
+
+  .qqm-profile-cover {
+    height: calc(112px + env(safe-area-inset-top, 0px));
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 10px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    position: relative;
+    background-size: cover;
+    background-position: center;
+  }
+
+  .qqm-cover-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(0, 0, 0, 0.28);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .qqm-profile-head-card {
+    background: var(--qqm-surface);
+    padding: 0 16px 16px;
+    margin-bottom: 10px;
+    position: relative;
+  }
+
+  .qqm-profile-avatar-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    margin-top: -34px;
+    margin-bottom: 10px;
+    position: relative;
+    z-index: 2;
+  }
+
+  .qqm-profile-avatar-lg {
+    width: 68px;
+    height: 68px;
+    border-radius: 50%;
+    border: 3.5px solid var(--qqm-surface);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    font-weight: 700;
+    color: #fff;
+    position: relative;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+    overflow: hidden;
+  }
+
+  .qqm-profile-avatar-lg img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .qqm-profile-avatar-wrap {
+    position: relative;
+    display: inline-flex;
+  }
+
+  .qqm-profile-avatar-wrap::after {
+    content: "";
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--qqm-online);
+    border: 2.5px solid var(--qqm-surface);
+    z-index: 3;
+  }
+
+  .qqm-profile-name-line {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
+  }
+
+  .qqm-profile-name {
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--qqm-ink);
+  }
+
+  .qqm-profile-meta {
+    font-size: 12px;
+    color: var(--qqm-ink-3);
+    margin-bottom: 10px;
+  }
+
+  .qqm-profile-sign {
+    background: var(--qqm-surface-soft);
+    border-radius: 10px;
+    padding: 9px 11px;
+    font-size: 12.5px;
+    color: var(--qqm-ink-2);
+    line-height: 1.5;
+  }
+
+  .qqm-profile-body {
+    padding: 0 14px 18px;
+  }
+
+  .qqm-profile-footer {
+    background: var(--qqm-surface);
+    border-top: 1px solid var(--qqm-line);
+    padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  .qqm-profile-footer .qqm-btn-sec { flex: 1; height: 40px; }
+  .qqm-profile-footer .qqm-btn-primary { flex: 1.3; height: 40px; }
+
+  /* -------------------- 动态广场 / TA 的动态 / 我的动态 -------------------- */
+  .qqm-moments-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--qqm-surface);
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .qqm-moments-cover {
+    height: calc(152px + env(safe-area-inset-top, 0px));
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 10px;
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    background-size: cover;
+    background-position: center;
+  }
+
+  .qqm-moments-cover.is-tab-cover {
+    height: 152px;
+    padding-top: 10px;
+  }
+
+  .qqm-moments-cover-info {
+    position: absolute;
+    right: 16px;
+    bottom: -20px;
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    cursor: pointer;
+  }
+
+  .qqm-moments-cover-name {
+    color: #fff;
+    font-size: 16px;
+    font-weight: 700;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+    margin-bottom: 24px;
+  }
+
+  .qqm-moments-cover-avatar {
+    width: 58px;
+    height: 58px;
+    border-radius: 14px;
+    border: 3px solid var(--qqm-surface);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 21px;
+    font-weight: 700;
+    color: #fff;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+    overflow: hidden;
+  }
+
+  .qqm-moments-cover-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .qqm-moments-spacer {
+    height: 26px;
+    background: var(--qqm-surface);
+    border-bottom: 1px solid var(--qqm-line);
+  }
+
+  .qqm-moment-post {
+    display: flex;
+    gap: 10px;
+    padding: 14px 14px 13px;
+    border-bottom: 1px solid var(--qqm-line);
+    background: var(--qqm-surface);
+  }
+
+  .qqm-moment-avatar {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-weight: 600;
+    font-size: 15px;
+    flex-shrink: 0;
+    overflow: hidden;
+    cursor: pointer;
+  }
+
+  .qqm-moment-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .qqm-moment-body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .qqm-moment-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 5px;
+  }
+
+  .qqm-moment-author {
+    font-size: 14px;
+    font-weight: 600;
+    color: #4b6584;
+    cursor: pointer;
+  }
+
+  html.ky-dark .qqm-moment-author {
+    color: #7cb7ff;
+  }
+
+  .qqm-moment-text {
+    font-size: 13.5px;
+    color: var(--qqm-ink);
+    line-height: 1.55;
+    margin-bottom: 8px;
+    word-break: break-word;
+    white-space: pre-wrap;
+  }
+
+  .qqm-moment-img-single {
+    display: block;
+    max-width: 220px;
+    max-height: 220px;
+    width: auto;
+    height: auto;
+    border-radius: 10px;
+    object-fit: cover;
+    margin-bottom: 8px;
+    border: 1px solid var(--qqm-line);
+  }
+
+  .qqm-moment-img-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 76px);
+    gap: 5px;
+    margin-bottom: 8px;
+  }
+
+  .qqm-moment-img-grid img {
+    width: 76px;
+    height: 76px;
+    object-fit: cover;
+    border-radius: 8px;
+    display: block;
+    border: 1px solid var(--qqm-line);
+  }
+
+  .qqm-moment-meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--qqm-ink-3);
+    margin-bottom: 6px;
+    gap: 8px;
+  }
+
+  .qqm-moment-ops {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .qqm-moment-op-btn {
+    border: none;
+    background: var(--qqm-surface-soft);
+    color: var(--qqm-ink-2);
+    border-radius: 8px;
+    padding: 3px 9px;
+    font-size: 11.5px;
+    cursor: pointer;
+    font-family: inherit;
+    white-space: nowrap;
+  }
+
+  .qqm-moment-op-btn.liked {
+    color: #ff3b30;
+    background: rgba(255, 59, 48, 0.1);
+  }
+
+  .qqm-moment-social {
+    background: var(--qqm-surface-soft);
+    border-radius: 8px;
+    padding: 6px 9px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--qqm-ink-2);
+  }
+
+  .qqm-moment-likes {
+    color: #4b6584;
+    font-weight: 500;
+    padding-bottom: 4px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--qqm-line);
+  }
+
+  html.ky-dark .qqm-moment-likes {
+    color: #7cb7ff;
+  }
+
+  .qqm-moment-likes.only {
+    border-bottom: none;
+    margin-bottom: 0;
+    padding-bottom: 0;
+  }
+
+  .qqm-moment-comment strong {
+    color: #4b6584;
+    font-weight: 600;
+  }
+
+  html.ky-dark .qqm-moment-comment strong {
+    color: #7cb7ff;
+  }
+
+  .qqm-moment-cm-row {
+    display: flex;
+    gap: 6px;
+    margin-top: 7px;
+  }
+
+  .qqm-moment-cm-input {
+    flex: 1;
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid var(--qqm-line-strong);
+    background: var(--qqm-surface);
+    color: var(--qqm-ink);
+    padding: 0 9px;
+    font-size: 12.5px;
+    outline: none;
+    min-width: 0;
+    font-family: inherit;
+  }
+
+  /* -------------------- 1v1 聊天页 QQ9 覆写 -------------------- */
+  .sq-app.is-chat {
+    height: 100dvh;
+    background: var(--qqm-canvas);
+  }
+
+  .sq-app.is-chat .chat-page {
+    background: var(--qqm-canvas);
+    color: var(--qqm-ink);
+  }
+
+  .sq-app.is-chat .chat-header {
+    background: var(--qqm-surface);
+    border-bottom: 1px solid var(--qqm-line);
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .sq-app.is-chat .chat-header-inner {
+    height: 48px;
+    padding: 0 10px 0 4px;
+    position: relative;
+    justify-content: space-between;
+  }
+
+  .sq-app.is-chat .chat-header .back {
+    width: 38px;
+    height: 40px;
+    color: var(--qqm-ink);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2;
+  }
+
+  .sq-app.is-chat .chat-header .who {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: 60%;
+    justify-content: center;
+    text-align: center;
+    gap: 0;
+    pointer-events: auto;
+  }
+
+  .sq-app.is-chat .chat-header .who .avatar {
+    display: none;
+  }
+
+  .sq-app.is-chat .chat-header .who-text {
+    align-items: center;
+    text-align: center;
+  }
+
+  .sq-app.is-chat .chat-header .who strong {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--qqm-ink);
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+
+  .sq-app.is-chat .chat-header .who small {
+    font-size: 10.5px;
+    color: var(--qqm-ink-3);
+    margin-top: 1px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
+  .sq-app.is-chat .chat-header .who small::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--qqm-online);
+    display: inline-block;
+  }
+
+  /* 删除顶栏小手机、主动消息、共同记录、翻译、模型按钮，只留右侧 ··· */
+  .sq-app.is-chat .sq-header-actions .sq-header-link,
+  .sq-app.is-chat .sq-header-actions .translate-btn,
+  .sq-app.is-chat .sq-header-actions .model-btn {
+    display: none !important;
+  }
+
+  .sq-app.is-chat .chat-header .chat-more-btn {
+    width: 38px;
+    height: 40px;
+    color: var(--qqm-ink);
+    z-index: 2;
+  }
+
+  .sq-app.is-chat .ky-world-sync-bar {
+    display: none;
+  }
+
+  .sq-app.is-chat .chat-scroll {
+    background: var(--qqm-canvas);
+  }
+
+  .sq-app.is-chat .chat-thread {
+    padding: 12px 12px 18px;
+  }
+
+  .qqm-chat-hint {
+    text-align: center;
+    font-size: 11px;
+    color: var(--qqm-ink-3);
+    margin: 4px 0 10px;
+  }
+
+  .sq-app.is-chat .msg {
+    gap: 8px;
+    max-width: 100%;
+    margin-bottom: 12px;
+    position: relative;
+    touch-action: pan-y;
+    user-select: none;
+  }
+
+  .sq-app.is-chat .msg-avatar {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    font-size: 14px;
+    flex-shrink: 0;
+  }
+
+  .sq-app.is-chat .msg-who {
+    font-size: 11px;
+    color: var(--qqm-ink-3);
+    margin-bottom: 3px;
+  }
+
+  .sq-app.is-chat .msg-body {
+    max-width: 76%;
+  }
+
+  .sq-app.is-chat .chat-page .msg-a .msg-text,
+  .sq-app.is-chat .msg-a .msg-text {
+    background: var(--qqm-bubble-ai) !important;
+    color: var(--qqm-bubble-ai-ink) !important;
+    border-radius: var(--qqm-radius-bubble);
+    border-top-left-radius: 5px;
+    padding: 9px 12px;
+    font-size: 14.5px;
+    line-height: 1.55;
+    box-shadow: 0 1px 2px rgba(15, 28, 46, 0.06);
+    border: none;
+  }
+
+  .sq-app.is-chat .chat-page .msg-u .msg-text,
+  .sq-app.is-chat .msg-u .msg-text {
+    background: var(--qqm-bubble-me) !important;
+    color: var(--qqm-bubble-me-ink) !important;
+    border-radius: var(--qqm-radius-bubble);
+    border-top-right-radius: 5px;
+    padding: 9px 12px;
+    font-size: 14.5px;
+    line-height: 1.55;
+    border: none;
+  }
+
+  .sq-app.is-chat .msg-u .msg-avatar {
+    background: linear-gradient(135deg, #0099ff, #38bdf8) !important;
+    color: #fff !important;
+  }
+
+  .sq-app.is-chat .msg-swipe-badge {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%) scale(0.6);
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--qqm-blue-soft);
+    color: var(--qqm-blue);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.14s, transform 0.14s;
+  }
+
+  .sq-app.is-chat .msg-swipe-badge.ready {
+    background: var(--qqm-blue);
+    color: #fff;
+  }
+
+  .qqm-bubble-quote {
+    background: rgba(255, 255, 255, 0.18);
+    border-left: 2.5px solid rgba(255, 255, 255, 0.78);
+    border-radius: 6px;
+    padding: 4px 8px;
+    margin-bottom: 6px;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .msg-a .qqm-bubble-quote {
+    background: var(--qqm-surface-soft);
+    border-left-color: var(--qqm-blue);
+    color: var(--qqm-ink-2);
+  }
+
+  .qqm-bubble-trans {
+    margin-top: 7px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--qqm-line-strong);
+    font-size: 12.5px;
+    color: var(--qqm-ink-2);
+    line-height: 1.45;
+  }
+
+  .qqm-bubble-fav-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 10px;
+    color: #f59e0b;
+    margin-top: 4px;
+  }
+
+  .msg-u .qqm-bubble-fav-tag {
+    color: #fef08a;
+  }
+
+  /* 1v1 输入栏 & QQ 表情库 & + 2×4 抽屉 */
+  .sq-app.is-chat .composer-dock {
+    padding: 0;
+    background: var(--qqm-surface);
+    border-top: 1px solid var(--qqm-line);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .sq-app.is-chat .composer-note,
+  .sq-app.is-chat .composer-bottom {
+    display: none !important;
+  }
+
+  .sq-app.is-chat .composer {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .sq-app.is-chat .composer textarea {
+    flex: 1;
+    min-width: 0;
+    min-height: 36px;
+    max-height: 92px;
+    height: 36px;
+    border-radius: 18px;
+    border: 1px solid var(--qqm-line);
+    background: var(--qqm-surface-soft);
+    padding: 7px 13px;
+    font-size: 15px;
+    line-height: 20px;
+    color: var(--qqm-ink);
+    resize: none;
+  }
+
+  .sq-app.is-chat .composer-attachment {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 100%;
+    margin-bottom: 6px;
+    background: var(--qqm-surface);
+    border: 1px solid var(--qqm-line);
+    border-radius: 12px;
+    padding: 6px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
+  }
+
+  .qqm-inline-bar-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--qqm-ink);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  .qqm-inline-send-btn {
+    height: 34px;
+    padding: 0 14px;
+    border-radius: 17px;
+    border: none;
+    background: var(--qqm-blue);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+    font-family: inherit;
+  }
+
+  .qqm-quote-bar {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 12px;
+    background: var(--qqm-surface-soft);
+    border-bottom: 1px solid var(--qqm-line);
+    font-size: 12px;
+    color: var(--qqm-ink-2);
+  }
+
+  .qqm-quote-bar.open {
+    display: flex;
+  }
+
+  .qqm-quote-bar-text {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-left: 2.5px solid var(--qqm-blue);
+    padding-left: 8px;
+  }
+
+  .qqm-quote-bar-close {
+    border: none;
+    background: transparent;
+    color: var(--qqm-ink-3);
+    font-size: 14px;
+    cursor: pointer;
+    padding: 2px 6px;
+  }
+
+  /* QQ 表情库抽屉 */
+  .qqm-emoji-drawer {
+    display: none;
+    background: var(--qqm-drawer-bg);
+    border-top: 1px solid var(--qqm-line);
+    flex-direction: column;
+  }
+
+  .qqm-emoji-drawer.open {
+    display: flex;
+  }
+
+  .qqm-emoji-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--qqm-line);
+    background: var(--qqm-surface);
+  }
+
+  .qqm-emoji-tab {
+    border: none;
+    background: transparent;
+    color: var(--qqm-ink-3);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 10px;
+    border-radius: 10px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+
+  .qqm-emoji-tab.active {
+    background: var(--qqm-blue-soft);
+    color: var(--qqm-blue);
+    font-weight: 600;
+  }
+
+  .qqm-emoji-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 4px;
+    padding: 10px 10px 8px;
+    max-height: 176px;
+    overflow-y: auto;
+  }
+
+  .qqm-emoji-btn {
+    border: none;
+    background: transparent;
+    font-size: 23px;
+    line-height: 1;
+    height: 38px;
+    border-radius: 10px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .qqm-emoji-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 12px 10px;
+    font-size: 11px;
+    color: var(--qqm-ink-3);
+  }
+
+  .qqm-emoji-del-btn {
+    border: 1px solid var(--qqm-line-strong);
+    background: var(--qqm-surface);
+    color: var(--qqm-ink-2);
+    border-radius: 8px;
+    padding: 4px 12px;
+    font-size: 12px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+
+  /* QQ 2×4 + 抽屉 */
+  .qqm-plus-drawer {
+    display: none;
+    background: var(--qqm-drawer-bg);
+    border-top: 1px solid var(--qqm-line);
+    padding: 14px 14px 16px;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px 8px;
+  }
+
+  .qqm-plus-drawer.open {
+    display: grid;
+  }
+
+  .qqm-drawer-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    padding: 0;
+    color: var(--qqm-ink-2);
+    font-size: 11px;
+    font-family: inherit;
+  }
+
+  .qqm-drawer-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    background: var(--qqm-surface);
+    border: 1px solid var(--qqm-line);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--qqm-ink);
+  }
+
+  /* 多选操作栏 */
+  .sq-app.is-chat .chat-page.selecting .composer-dock {
+    display: none;
+  }
+
+  .sq-app.is-chat .multi-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+    background: var(--qqm-surface);
+    border-top: 1px solid var(--qqm-line);
+    gap: 6px;
+  }
+
+  .sq-app.is-chat .multi-bar[hidden] {
+    display: none !important;
+  }
+
+  .sq-app.is-chat .multi-actions {
+    display: flex;
+    gap: 5px;
+    flex-wrap: nowrap;
+  }
+
+  .sq-app.is-chat .multi-btn {
+    border: none;
+    background: var(--qqm-surface-soft);
+    color: var(--qqm-ink);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 7px 10px;
+    border-radius: 10px;
+  }
+
+  .sq-app.is-chat .multi-btn.is-danger {
+    color: var(--qqm-unread);
+  }
+
+  /* 长按深色悬浮菜单（对方 2×4 / 自己单排 5 项） */
+  .qqm-msg-menu-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 950;
+    background: rgba(0, 0, 0, 0.16);
+  }
+
+  .qqm-msg-menu-backdrop.open {
+    display: block;
+  }
+
+  .qqm-msg-context-menu {
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 296px;
+    max-width: calc(100vw - 24px);
+    background: #22252b;
+    color: #fff;
+    border-radius: 14px;
+    padding: 10px 8px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px 4px;
+  }
+
+  .qqm-msg-context-menu.self-menu {
+    width: 280px;
+    grid-template-columns: repeat(5, 1fr);
+  }
+
+  .qqm-ctx-btn {
+    border: none;
+    background: transparent;
+    color: #f3f4f6;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 2px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 11px;
+    font-family: inherit;
+  }
+
+  .qqm-ctx-btn.danger {
+    color: #ff6b6b;
+  }
+
+  /* 聊天设置 / 群聊设置页 */
+  .qqm-cs-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--qqm-canvas);
+    padding: 12px 14px calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .qqm-cs-profile-card {
+    background: var(--qqm-surface);
+    border-radius: 14px;
+    padding: 14px;
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    cursor: pointer;
+    border: none;
+    width: 100%;
+    text-align: left;
+    font-family: inherit;
+  }
+
+  .qqm-cs-members-card {
+    background: var(--qqm-surface);
+    border-radius: 14px;
+    padding: 14px;
+    margin-bottom: 10px;
+  }
+
+  .qqm-cs-members-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+  }
+
+  .qqm-cs-member-mini {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--qqm-ink-2);
+  }
+
+  /* 弹窗 / 底部抽屉 Sheet / 右上角 + Popover */
+  .qqm-popover {
+    display: none;
+    position: fixed;
+    top: calc(48px + env(safe-area-inset-top, 0px));
+    right: 12px;
+    width: 166px;
+    background: var(--qqm-surface);
+    border: 1px solid var(--qqm-line-strong);
+    border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+    padding: 5px;
+    z-index: 910;
+  }
+
+  .qqm-popover.open {
+    display: block;
+  }
+
+  .qqm-pop-item {
+    width: 100%;
+    border: none;
+    background: transparent;
+    padding: 9px 10px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--qqm-ink);
+    cursor: pointer;
+    text-align: left;
+    text-decoration: none;
+    font-family: inherit;
+  }
+
+  .qqm-pop-item:active {
+    background: var(--qqm-surface-soft);
+    color: var(--qqm-blue);
+  }
+
+  .qqm-sheet-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.42);
+    z-index: 960;
+    align-items: flex-end;
+    justify-content: center;
+  }
+
+  .qqm-sheet-backdrop.open {
+    display: flex;
+  }
+
+  .qqm-sheet {
+    width: 100%;
+    max-width: 100vw;
+    background: var(--qqm-surface);
+    border-radius: 18px 18px 0 0;
+    padding: 14px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+    max-height: 78dvh;
+    overflow-y: auto;
+    color: var(--qqm-ink);
+  }
+
+  .qqm-sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+
+  .qqm-sheet-title {
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .qqm-sheet-close {
+    border: none;
+    background: var(--qqm-surface-soft);
+    color: var(--qqm-ink-2);
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    cursor: pointer;
+    font-size: 14px;
+  }
+
+  .qqm-sheet-card {
+    background: var(--qqm-surface-soft);
+    border-radius: 12px;
+    padding: 11px 12px;
+    margin-bottom: 8px;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--qqm-ink-2);
+  }
+
+  .qqm-sheet-card strong {
+    color: var(--qqm-ink);
+    display: block;
+    margin-bottom: 3px;
+  }
+
+  .qqm-swatch-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+  }
+
+  .qqm-swatch {
+    padding: 7px 11px;
+    border-radius: 10px;
+    border: 1.5px solid var(--qqm-line-strong);
+    background: var(--qqm-surface);
+    color: var(--qqm-ink);
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: inherit;
+  }
+
+  .qqm-swatch.active {
+    border-color: var(--qqm-blue);
+    color: var(--qqm-blue);
+    font-weight: 600;
+  }
+
+  .qqm-swatch-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  .qqm-color-pick-label {
+    padding: 6px 10px;
+    border-radius: 10px;
+    border: 1.5px solid var(--qqm-line-strong);
+    background: var(--qqm-surface);
+    color: var(--qqm-ink);
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .qqm-color-pick-label input[type="color"] {
+    width: 16px;
+    height: 16px;
+    border: none;
+    padding: 0;
+    background: transparent;
+  }
+
+  .qqm-theme-preview-box {
+    width: 100%;
+    height: 92px;
+    border-radius: 12px;
+    border: 1px solid var(--qqm-line-strong);
+    background: var(--qqm-surface-soft);
+    background-size: cover;
+    background-position: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--qqm-ink-3);
+    font-size: 12px;
+    margin: 8px 0 10px;
+    overflow: hidden;
+  }
+
+  .qqm-theme-preview-badge {
+    background: rgba(0, 0, 0, 0.48);
+    color: #fff;
+    font-size: 11px;
+    padding: 3px 10px;
+    border-radius: 10px;
+  }
+
+  .qqm-theme-slider-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--qqm-ink-2);
+    margin: 8px 0 4px;
+  }
+
+  .qqm-theme-slider-row input[type="range"] {
+    flex: 1;
+    accent-color: var(--qqm-blue);
+  }
+
+  .qqm-cover-preset-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin: 10px 0 12px;
+  }
+
+  .qqm-cover-preset-btn {
+    height: 52px;
+    border-radius: 10px;
+    border: 2px solid transparent;
+    color: #fff;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: flex-end;
+    padding: 5px 7px;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+    font-family: inherit;
+  }
+
+  .qqm-cover-preset-btn.active {
+    border-color: var(--qqm-blue);
+    box-shadow: 0 0 0 2px var(--qqm-blue-soft);
+  }
+
+  .qqm-composer-textarea {
+    width: 100%;
+    min-height: 78px;
+    border-radius: 12px;
+    border: 1px solid var(--qqm-line-strong);
+    background: var(--qqm-surface-soft);
+    color: var(--qqm-ink);
+    padding: 10px 12px;
+    font-size: 14px;
+    font-family: inherit;
+    resize: none;
+    outline: none;
+    margin-bottom: 10px;
+  }
+
+  .qqm-upload-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .qqm-upload-thumb {
+    position: relative;
+    aspect-ratio: 1 / 1;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid var(--qqm-line);
+    background: var(--qqm-surface-soft);
+  }
+
+  .qqm-upload-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .qqm-upload-thumb-del {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(0, 0, 0, 0.62);
+    color: #fff;
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .qqm-upload-add-tile {
+    aspect-ratio: 1 / 1;
+    border-radius: 10px;
+    border: 1.5px dashed var(--qqm-line-strong);
+    background: var(--qqm-surface-soft);
+    color: var(--qqm-ink-3);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-size: 11px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+
+  /* -------------------- 1vN 多人世界群聊手机端 QQ9 对齐 -------------------- */
+  .kyw-root.kyw-stage-mode {
+    height: 100dvh;
+    background: var(--qqm-canvas);
+  }
+
+  .kyw-root .kys-head {
+    height: calc(48px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 10px 0 4px;
+    background: var(--qqm-surface);
+    border-bottom: 1px solid var(--qqm-line);
+    position: relative;
+    justify-content: space-between;
+  }
+
+  .kyw-root .kys-back {
+    color: var(--qqm-ink);
+    z-index: 2;
+  }
+
+  .kyw-root .kys-titles {
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    height: 48px;
+    transform: translateX(-50%);
+    max-width: 62%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    pointer-events: none;
+  }
+
+  .kyw-root .kys-titles strong {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--qqm-ink);
+    font-family: inherit;
+  }
+
+  .kyw-root .kys-titles span {
+    font-size: 10.5px;
+    color: var(--qqm-ink-3);
+    margin-top: 1px;
+  }
+
+  .kyw-root .kys-scene,
+  .kyw-root .kys-quick {
+    display: none;
+  }
+
+  .kyw-root .kys-more {
+    display: none;
+  }
+
+  .kyw-root .kys-qqm-more-btn {
+    width: 38px;
+    height: 40px;
+    border: none;
+    background: transparent;
+    color: var(--qqm-ink);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 2;
+    padding: 0;
+  }
+
+  .kyw-root .kys-presence {
+    background: var(--qqm-surface);
+    border-bottom: 1px solid var(--qqm-line);
+    padding: 6px 12px;
+  }
+
+  .kyw-root .kys-feed {
+    background: var(--qqm-canvas);
+    padding: 12px 12px 16px;
+    gap: 10px;
+  }
+
+  .kyw-root .kys-feed .msg {
+    max-width: 88%;
+    touch-action: pan-y;
+    user-select: none;
+    position: relative;
+  }
+
+  .kyw-root .kys-feed .msg.is-char .msg-bubble {
+    background: var(--qqm-bubble-ai);
+    color: var(--qqm-bubble-ai-ink);
+    border-radius: var(--qqm-radius-bubble);
+    border-top-left-radius: 5px;
+    box-shadow: 0 1px 2px rgba(15, 28, 46, 0.05);
+    border: none;
+  }
+
+  .kyw-root .kys-feed .msg.is-user .msg-bubble {
+    background: var(--qqm-bubble-me);
+    color: var(--qqm-bubble-me-ink);
+    border-radius: var(--qqm-radius-bubble);
+    border-top-right-radius: 5px;
+    border: none;
+  }
+
+  .kyw-root .kys-composer-wrap {
+    flex: 0 0 auto;
+    background: var(--qqm-surface);
+    border-top: 1px solid var(--qqm-line);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .kyw-root .kys-composer {
+    border-top: none;
+    background: transparent;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .kyw-root .kys-composer .input {
+    height: 36px;
+    border-radius: 18px;
+    background: var(--qqm-surface-soft);
+    border: 1px solid var(--qqm-line);
+    font-size: 15px;
+    padding: 0 13px;
+    color: var(--qqm-ink);
+  }
+
+  .kyw-root .kys-send {
+    min-height: 34px;
+    height: 34px;
+    border-radius: 17px;
+    background: var(--qqm-blue);
+    color: #fff;
+    padding: 0 14px;
+    font-size: 13px;
+    font-weight: 600;
+    border: none;
+  }
+
+  .kyw-root .kys-multi-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    gap: 6px;
+    background: var(--qqm-surface);
+  }
+
+  .kyw-root .kys-multi-bar[hidden] {
+    display: none !important;
+  }
+
+  .kyw-root .kys-feed .msg.is-selected .msg-bubble {
+    outline: 2px solid var(--qqm-blue);
+    outline-offset: 2px;
+  }
+
+  .qqm-cs-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 940;
+    background: var(--qqm-canvas);
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* 手机端 toast 顶部浮动（避免遮挡输入框或底栏） */
+  #toast.toast {
+    top: calc(56px + env(safe-area-inset-top, 0px));
+    bottom: auto;
+    z-index: 1000;
+    border-radius: 18px;
+    background: rgba(25, 28, 34, 0.92);
+    color: #fff;
+    font-size: 12.5px;
+    padding: 7px 14px;
+  }
+
+  /* QQ 手机壳下隐藏旧版「安装到桌面」悬浮黑条（已收纳至左上角「我」侧边栏） */
+  body.qqm-active .install-chip {
+    display: none !important;
+  }
+}
