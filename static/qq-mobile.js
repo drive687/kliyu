@@ -88,6 +88,36 @@
     return window.innerWidth <= 760;
   }
 
+  // ---------- 自适应尺寸：自动识别当前手机的阅读尺寸，等比缩放到最合适 ----------
+  function applyAdaptiveScale() {
+    try {
+      if (!isMobile()) {
+        document.documentElement.style.removeProperty("--qqm-k");
+        return;
+      }
+      var w = window.innerWidth || document.documentElement.clientWidth || 390;
+      var h = (window.screen && window.screen.height) || window.innerHeight || 844;
+      // 设计基准 390 宽：窄屏略缩、大屏略放；屏幕特别矮时再缩一点。
+      var s = Math.min(w / 390, h / 820 + 0.05);
+      s = Math.max(0.82, Math.min(1.14, s));
+      document.documentElement.style.setProperty("--qqm-k", s.toFixed(4) + "px");
+    } catch (e) {}
+  }
+
+  (function () {
+    applyAdaptiveScale();
+    var timer = 0;
+    var onResize = function () {
+      if (timer) return;
+      timer = setTimeout(function () { timer = 0; applyAdaptiveScale(); }, 60);
+    };
+    window.addEventListener("resize", onResize);
+    window.addEventListener("orientationchange", onResize);
+    if (window.visualViewport && window.visualViewport.addEventListener) {
+      window.visualViewport.addEventListener("resize", onResize);
+    }
+  })();
+
   function host() { return window.KYQQHost || null; }
 
   function esc(s) {
@@ -544,9 +574,9 @@
           '<span class="' + (img ? "qqm-theme-preview-badge" : "") + '">' + (img ? "已应用自定义主题图" : "暂未上传自定义主题图") + '</span>' +
         '</div>' +
         '<input type="file" id="qqm-theme-file" accept="image/*" style="display:none">' +
-        '<div style="display:flex;gap:8px;margin-bottom:6px">' +
-          '<button type="button" class="qqm-btn-primary" id="qqm-btn-upload-theme" style="flex:1;padding:9px 12px;font-size:13px">上传自定义主题图</button>' +
-          (img ? '<button type="button" class="qqm-btn-sec" id="qqm-btn-clear-theme" style="flex:0 0 auto;padding:8px 12px;font-size:12px">恢复默认</button>' : "") +
+        '<div style="display:flex;gap:calc(8 * var(--qqm-k));margin-bottom:calc(6 * var(--qqm-k))">' +
+          '<button type="button" class="qqm-btn-primary" id="qqm-btn-upload-theme" style="flex:1;padding:calc(9 * var(--qqm-k)) calc(12 * var(--qqm-k));font-size:calc(13 * var(--qqm-k))">上传自定义主题图</button>' +
+          (img ? '<button type="button" class="qqm-btn-sec" id="qqm-btn-clear-theme" style="flex:0 0 auto;padding:calc(8 * var(--qqm-k)) calc(12 * var(--qqm-k));font-size:calc(12 * var(--qqm-k))">恢复默认</button>' : "") +
         '</div>' +
         (img ? '<div class="qqm-theme-slider-row"><span>柔和遮罩</span><input type="range" id="qqm-theme-scrim" min="0" max="75" value="' + scrim + '"><span id="qqm-theme-scrim-val">' + scrim + '%</span></div>' : "") +
       '</div>'
@@ -1078,7 +1108,7 @@
           '<div class="qqm-world-members">' + members.map(function (m) { return '<span class="qqm-member-chip">' + esc(m) + '</span>'; }).join("") + '</div>' +
         '</a>';
       }).join("") +
-      '<div style="padding:8px 14px 20px"><a class="qqm-btn-primary" href="#/worlds/new" style="width:100%">新建多人世界</a></div>';
+      '<div style="padding:calc(8 * var(--qqm-k)) calc(14 * var(--qqm-k)) calc(20 * var(--qqm-k))"><a class="qqm-btn-primary" href="#/worlds/new" style="width:100%">新建多人世界</a></div>';
       return;
     }
 
@@ -1165,7 +1195,7 @@
           '<div class="qqm-profile-head-card">' +
             '<div class="qqm-profile-avatar-row">' +
               '<span class="qqm-profile-avatar-wrap"><span class="qqm-profile-avatar-lg" style="background:' + gradFor(persona.name) + '">' + avatarInner(persona.name, avatarUrl, persona.name.slice(0, 1)) + '</span></span>' +
-              '<span class="qqm-tag-pill" style="font-size:11px;padding:3px 8px">' + esc(catLabel + " · " + groupLabel) + '</span>' +
+              '<span class="qqm-tag-pill" style="font-size:calc(11 * var(--qqm-k));padding:calc(3 * var(--qqm-k)) calc(8 * var(--qqm-k))">' + esc(catLabel + " · " + groupLabel) + '</span>' +
             '</div>' +
             '<div class="qqm-profile-name-line"><span class="qqm-profile-name">' + esc(persona.name) + '</span>' +
               genderBadge(card.gender || persona.gender) +
@@ -1175,7 +1205,7 @@
           '</div>' +
           '<div class="qqm-profile-body">' +
             '<div class="qqm-settings-group">' +
-              '<div class="qqm-settings-row" style="cursor:default"><span style="color:var(--qqm-ink-3);flex-shrink:0">身份与场景</span><span style="font-size:13px;text-align:right;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.45">' + esc(bio) + '</span></div>' +
+              '<div class="qqm-settings-row" style="cursor:default"><span style="color:var(--qqm-ink-3);flex-shrink:0">身份与场景</span><span style="font-size:calc(13 * var(--qqm-k));text-align:right;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.45">' + esc(bio) + '</span></div>' +
               '<a class="qqm-settings-row" href="#/chat/' + persona.id + '"><span>对话模型</span><span class="qqm-settings-right">' + esc(modelLabel) + ' ›</span></a>' +
             '</div>' +
             '<div class="qqm-settings-group">' +
@@ -1295,7 +1325,7 @@
       return '<div class="qqm-fav-card">' +
         '<div class="qqm-fav-head">' +
           '<div class="qqm-fav-sender">' +
-            '<span class="qqm-avatar qqm-avatar-sm" style="width:26px;height:26px;font-size:11px;background:' + (f.role === "user" ? "linear-gradient(135deg,#0099ff,#38bdf8)" : gradFor(f.sender_name)) + '">' +
+            '<span class="qqm-avatar qqm-avatar-sm" style="width:calc(26 * var(--qqm-k));height:calc(26 * var(--qqm-k));font-size:calc(11 * var(--qqm-k));background:' + (f.role === "user" ? "linear-gradient(135deg,#0099ff,#38bdf8)" : gradFor(f.sender_name)) + '">' +
               esc((f.role === "user" ? "我" : (f.sender_name || "友")).slice(0, 1)) + '</span>' +
             '<span>' + esc(f.sender_name || (f.role === "user" ? "我" : "角色")) + '</span>' +
             (f.chat_name && f.chat_name !== f.sender_name ? '<span class="qqm-tag-pill">' + esc(f.chat_name) + '</span>' : "") +
@@ -1377,7 +1407,7 @@
           return '<button type="button" class="qqm-cover-preset-btn' + (act ? " active" : "") + '" data-qqm-cpreset="' + pr.id + '" style="background:' + pr.style + '">' + pr.name + '</button>';
         }).join("") +
       '</div>' +
-      '<button type="button" class="qqm-btn-sec" id="qqm-btn-reset-cover" style="width:100%;height:38px;font-size:13px">恢复默认封面</button>'
+      '<button type="button" class="qqm-btn-sec" id="qqm-btn-reset-cover" style="width:100%;height:calc(38 * var(--qqm-k));font-size:calc(13 * var(--qqm-k))">恢复默认封面</button>'
     );
     var fileInp = document.getElementById("qqm-feed-cover-file");
     document.getElementById("qqm-btn-upload-cover").addEventListener("click", function () { fileInp.click(); });
@@ -1491,7 +1521,7 @@
       '</div>' : "";
     var cmRow = ms.activeCommentPostId === Number(p.id) ?
       '<div class="qqm-moment-cm-row"><input class="qqm-moment-cm-input" id="qqm-cm-input" type="text" placeholder="评论 ' + esc(p.author_name) + '...">' +
-      '<button type="button" class="qqm-btn-sm" id="qqm-cm-send" style="border-radius:8px;padding:0 12px">发送</button></div>' : "";
+      '<button type="button" class="qqm-btn-sm" id="qqm-cm-send" style="border-radius:calc(8 * var(--qqm-k));padding:0 calc(12 * var(--qqm-k))">发送</button></div>' : "";
     var isMe = p.author_type === "me";
     var avStyle = isMe ? "background:linear-gradient(135deg,#0099ff,#38bdf8)" : "background:" + gradFor(p.author_name);
     var authorAttr = isMe ? 'data-qqm-jump="me"' : ('data-qqm-jump="' + p.persona_id + '"');
@@ -2229,10 +2259,10 @@
       '</header>' +
       '<div class="qqm-cs-body">' +
         '<button type="button" class="qqm-cs-profile-card" id="qqm-cs-profile">' +
-          '<div style="display:flex;align-items:center;gap:12px;min-width:0">' +
+          '<div style="display:flex;align-items:center;gap:calc(12 * var(--qqm-k));min-width:0">' +
             '<span class="qqm-avatar-online"><span class="qqm-avatar qqm-avatar-md" style="background:' + gradFor(p.name) + '">' + avatarInner(p.name, avatarUrl, (p.name || "友").slice(0, 1)) + '</span></span>' +
-            '<div style="min-width:0"><div style="font-size:15px;font-weight:600;color:var(--qqm-ink)">' + esc(p.name) + '</div>' +
-              '<div style="font-size:12px;color:var(--qqm-ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc((p.card && p.card.tagline) || "查看角色资料卡与设定") + '</div></div>' +
+            '<div style="min-width:0"><div style="font-size:calc(15 * var(--qqm-k));font-weight:600;color:var(--qqm-ink)">' + esc(p.name) + '</div>' +
+              '<div style="font-size:calc(12 * var(--qqm-k));color:var(--qqm-ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc((p.card && p.card.tagline) || "查看角色资料卡与设定") + '</div></div>' +
           '</div>' +
           '<span class="qqm-settings-right">角色卡 ›</span>' +
         '</button>' +
@@ -2390,8 +2420,8 @@
     var mbar = document.createElement("div");
     mbar.className = "kys-multi-bar";
     mbar.hidden = true;
-    mbar.innerHTML = '<span id="qqm-wm-count" style="font-size:12px;color:var(--qqm-ink-2)">已选 0 条</span>' +
-      '<div style="display:flex;gap:6px">' +
+    mbar.innerHTML = '<span id="qqm-wm-count" style="font-size:calc(12 * var(--qqm-k));color:var(--qqm-ink-2)">已选 0 条</span>' +
+      '<div style="display:flex;gap:calc(6 * var(--qqm-k))">' +
         '<button type="button" class="qqm-fav-act-btn" id="qqm-wm-fwd">转发</button>' +
         '<button type="button" class="qqm-fav-act-btn" id="qqm-wm-fav">收藏</button>' +
         '<button type="button" class="qqm-fav-act-btn del" id="qqm-wm-del">删除</button>' +
@@ -2605,8 +2635,8 @@
       '<div class="qqm-cs-body">' +
         '<div class="qqm-cs-members-card">' +
           '<div style="display:flex;justify-content:space-between;align-items:center">' +
-            '<strong style="font-size:14px">群聊成员 (' + (activeChars.length + 1) + ')</strong>' +
-            '<span style="font-size:12px;color:var(--qqm-ink-3)">' + esc(ws.worldName || "") + '</span>' +
+            '<strong style="font-size:calc(14 * var(--qqm-k))">群聊成员 (' + (activeChars.length + 1) + ')</strong>' +
+            '<span style="font-size:calc(12 * var(--qqm-k));color:var(--qqm-ink-3)">' + esc(ws.worldName || "") + '</span>' +
           '</div>' +
           '<div class="qqm-cs-members-row">' +
             activeChars.map(function (c) {
@@ -2682,6 +2712,7 @@
     consumeActiveQuoteForSend: consumeActiveQuoteForSend,
     enhanceWorldStage: enhanceWorldStage,
     consumeWorldQuote: consumeWorldQuote,
-    closeOverlays: function () { closeMeDrawer(); closePopover(); closeSheet(); closeMsgMenu(); }
+    closeOverlays: function () { closeMeDrawer(); closePopover(); closeSheet(); closeMsgMenu(); },
+    applyAdaptiveScale: applyAdaptiveScale
   };
 })();
