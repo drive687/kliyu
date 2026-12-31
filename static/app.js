@@ -18,7 +18,7 @@
   var THEME_KEY = "ky_theme";
   var ANNOUNCEMENT_SEEN_KEY = "ky_announcement_seen_v1";
   var ACTIVITY_NOTICE_ID = "2026-12-29-v141-gemini-feedback";
-  var UPDATE_NOTICE_ID = "2026-12-29-default-claude-sonnet";
+  var UPDATE_NOTICE_ID = "2026-12-31-qq9-moments-memory";
   var ANNOUNCEMENT_IDS = [ACTIVITY_NOTICE_ID, UPDATE_NOTICE_ID];
 
   var state = {
@@ -594,12 +594,14 @@
     "</section>" +
     '<section class="site-notice update-notice" role="note" aria-label="更新公告">' +
       '<span class="notice-tag">更新公告' + (updateUnread ? announcementDotHTML(UPDATE_NOTICE_ID) : "") + "</span>" +
-      "<p>本次更新：①「TA 的小手机」升级全新景深液态玻璃视觉，每位角色拥有专属壁纸、相片与口吻回应，支持顶部一键切换角色手机并新增时钟应用；" +
-        "② 角色列表升级为分组折叠（系统好友 / 自添好友 / 多人世界好友）并标注性别符号，优化手机端列表留白与图标，修复部分手机矮屏下公告栏不显示的问题；" +
-        "③ 新增示例角色「程晏如」，下线 3 张旧示例（已有聊天记录的均已保留）；" +
-        "④ 1vN 示例世界更新为新版《夜航三号车厢》（失物箱主线），旧版示例世界仅对未聊账号清理（聊过的均已保留）；" +
-        "⑤ 修复连接复用导致的偶发 501 报错，对话与加载更稳定；" +
-        "⑥ 模型已更换为 Claude，老师可手动选择模型。" +
+      "<p>本次更新：① 手机端升级 QQ9 风格三栏（消息 / 联系人 / 动态），新增左侧「我」边栏、角色资料卡、我的收藏、表情库、快捷抽屉、左滑引用与长按菜单；角色列表按分组折叠并标注性别符号；" +
+        "② 「动态」全新上线：角色会按自己的角色卡发日常朋友圈，点「让 TA 发一条」还能勾选配图；动态封面可上传自己的图片，动态首屏加载也不再卡顿；" +
+        "③ 修复长期记忆一直不整理：记忆整理遇到模型不可用会自动换模型，聊天记录会继续自动整理进记忆卡；" +
+        "④ 修复偶发的回复整段重复；修复手机输入框聚焦时自动放大、不恢复的问题；" +
+        "⑤ 新增自定义名称（头像与账号设置 →「我的名字」）；侧边栏 ID 改为显示账号邮箱；" +
+        "⑥ 重新实测全部模型：下架 2 个已失效的模型，当前 22 个模型都能正常使用；整理 / 记忆 / 识图 / 动态都补上了备用模型链，减少上游偶发失败；" +
+        "⑦ 修复上游写超时导致的偶发 502、站点巡检重复告警；" +
+        "⑧ 默认模型仍为 Claude Sonnet 5.5，可在角色里随时切换。" +
         (updateUnread
           ? ' <button type="button" class="notice-read-btn" data-announcement-read="' + UPDATE_NOTICE_ID + '">已阅，取消提醒</button>'
           : "") +
