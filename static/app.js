@@ -1532,7 +1532,7 @@
           '<div class="field">' +
             '<label for="f-model">聊天模型</label>' +
             '<select id="f-model" class="select-control" disabled><option value="">加载中…</option></select>' +
-            '<p class="hint">创建后，在聊天页顶部也能随时换。主模型没接上时，DeepSeek Flash 自动备选。</p>' +
+            '<p class="hint">创建后，在聊天页顶部也能随时换。主模型用不了时，会自动切换到备选模型继续回答。</p>' +
           "</div>" +
           '<div class="field"><p class="field-label">说话的样子（来自原文，暂不在此修改）</p>' + examplesHTML(card) + "</div>" +
           (sourceText ? '<details class="source-details"><summary>查看原始设定</summary><pre>' + esc(sourceText) + "</pre></details>" : "") +
@@ -3239,7 +3239,7 @@
         '<div><p class="eyebrow">聊天模型</p><h2 class="sheet-name">让谁来演 TA？</h2></div>' +
         '<button type="button" class="sheet-close" id="model-sheet-close" aria-label="关闭">×</button>' +
       "</div>" +
-      '<p class="model-sheet-note">选完，这个角色就用这个模型说话。它没接上时，DeepSeek Flash 会自动顶上。' +
+      '<p class="model-sheet-note">选完，这个角色就用这个模型说话。它用不了时，会自动按顺序切换备选模型继续回答。' +
         "按 token 或按次扣余额，每次最低 1 分。按 token 的轮数按 ¥10 估：短对话约 5,000 token/轮，长对话约 12,000 token/轮；" +
         "标「按次」的模型按每次价格扣（输入超 100K 走长上下文价），和 token 用量无关。</p>" +
       '<div class="model-list">' + rows + "</div>" +
@@ -3691,8 +3691,8 @@
       }
       if (state.chat === chat && doneEvent.model &&
           doneEvent.model !== chat.persona.chat_model) {
-        showToast("「" + modelDisplayName(chat.persona.chat_model) + "」这次没接上，" +
-          modelDisplayName(doneEvent.model) + " 代答。", 4200);
+        showToast("「" + modelDisplayName(doneEvent.fallback_from || chat.persona.chat_model) +
+          "」用不了，已自动切换到「" + modelDisplayName(doneEvent.model) + "」继续回答。", 6000);
       }
       if (state.chat === chat) {
         rebuildThread();
@@ -4345,8 +4345,8 @@
               }
               if (state.chat === chat && doneEvent && doneEvent.model &&
                     doneEvent.model !== chat.persona.chat_model) {
-                showToast("「" + modelDisplayName(chat.persona.chat_model) + "」这次没接上，" +
-                  modelDisplayName(doneEvent.model) + " 代答。", 4200);
+                showToast("「" + modelDisplayName(doneEvent.fallback_from || chat.persona.chat_model) +
+          "」用不了，已自动切换到「" + modelDisplayName(doneEvent.model) + "」继续回答。", 6000);
               }
               if (state.chat === chat) {
                 rebuildThread();
@@ -6611,6 +6611,7 @@
       esc: esc,
       money: money,
       showToast: showToast,
+      modelDisplayName: modelDisplayName,
       invalidateChatCache: invalidateChatCache,
       getState: function () { return state; },
       syncWorlds: function (items) { state.worlds = items || []; state.worldsLoaded = true; },

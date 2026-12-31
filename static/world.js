@@ -1499,6 +1499,16 @@
         ws.balanceCents = res.balance_cents;
         host().syncBalance(res.balance_cents);
       }
+      if (res && res.fallbacks && res.fallbacks.length) {
+        var fb = res.fallbacks[0];
+        var fbTo = [];
+        res.fallbacks.forEach(function (x) {
+          if (fbTo.indexOf(x.to) < 0) fbTo.push(x.to);
+        });
+        toast("「" + host().modelDisplayName(fb.from) + "」用不了，已自动切换到「" +
+          fbTo.map(function (id) { return host().modelDisplayName(id); }).join(" / ") +
+          "」继续回答。", 6000);
+      }
       // 清除关联单人角色的旧聊天缓存，切过去 1v1 时保持最新时间与状态
       ws.chars.forEach(function (c) {
         if (c.persona_id) host().invalidateChatCache(c.persona_id);

@@ -77,8 +77,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.175：未回复同句重试复用窗口 15→60 分钟（401 恢复后重发不再变「连续相同用户消息」）。
-BUILD = "0.12.175-2026-12-31"
+# 0.12.176：聊天备选从 1 条扩到 7 条；401/503/空回/首包前超时按链切换；切换时提示用户。
+BUILD = "0.12.176-2026-12-31"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -161,11 +161,23 @@ DISABLED_CHAT_MODELS = {
 }
 
 
+# 0.12.176：聊天备选不只 DeepSeek 一条。主模型挂了（401/503/空回/首包前超时）
+# 依次换到别家模型继续答，不能断。可用 KY_CHAT_FALLBACK_MODELS 覆盖（逗号分隔）；
+# 下架模型会被过滤掉。顺序按“平时可用性 + 速度”排：DeepSeek → Gemini → GPT → 千问 → Gemini Argon → Grok → GLM。
+CHAT_FALLBACK_MODELS = [
+    m.strip()
+    for m in (os.environ.get("KY_CHAT_FALLBACK_MODELS") or
+              "deepseek-flash,gemini-3.8-flash,gpt-6.2-sol,qwen3.8-flash,gemini-4-argon,grok-4.7,glm-5.3").split(",")
+    if m.strip() and m.strip() not in DISABLED_CHAT_MODELS
+]
+
+
 def chain_for(primary: str) -> List[str]:
-    """主模型 → DeepSeek 备选。"""
-    out = [primary] if primary else []
-    if BACKUP_MODEL and BACKUP_MODEL not in out:
-        out.append(BACKUP_MODEL)
+    """主模型 → 多条备选（去重、跳过已下架模型）。"""
+    out: List[str] = []
+    for m in [primary] + CHAT_FALLBACK_MODELS + [BACKUP_MODEL]:
+        if m and m not in out and m not in DISABLED_CHAT_MODELS:
+            out.append(m)
     return out
 
 
@@ -2856,8 +2868,8 @@ class UpstreamError(RuntimeError):
 class UpstreamTransportError(UpstreamError):
     """连接超时 / 断开 / 读取中断：上游是否已经处理过不确定。
 
-    这种失败**不能**把同一个请求再发一次——上游可能已经计费，重试就是
-    重复扣费。只有明确的 HTTP 报错 / 空回复才允许重试。
+    0.12.176：首包前的传输失败不再原地重试同一模型（会白等第二次 300 秒），
+    而是换下一条备选模型继续答；所有模型都失败才 502，用户消息保留、不扣费。
     """
 
 
@@ -6976,7 +6988,12 @@ class Handler(BaseHTTPRequestHandler):
                 model_chain.append(_m)
                 model_chain.append(_m)
             transport_abort = False
+            transport_failed_models: set = set()
             for attempt_i, model in enumerate(model_chain):
+                # 0.12.176：同一个模型如果已经首包前传输失败，不再原地重试，
+                # 直接让下一条备选模型顶上（不能因为一家抽风就整轮 502）。
+                if model in transport_failed_models:
+                    continue
                 if attempt_i > 0 and chat_tries and model == model_chain[attempt_i - 1]:
                     time.sleep(0.4)
                 if is_claude_model(model):
@@ -7000,11 +7017,12 @@ class Handler(BaseHTTPRequestHandler):
                     last_error = str(e)[:200]
                     chat_tries.append({"model": model, "error": last_error})
                     resp = None
-                    # 连接超时 / 断线：上游可能已经接单，绝不能重试同一个请求
-                    # （也不会换模型再发一次，避免结果未知时重复扣费）。
+                    # 0.12.176：首包前连接失败 / 读超时不再直接 502，也不再在原模型上
+                    # 重试一次（会白等第二次 300 秒）；记入 transport_failed_models，
+                    # 让下一条备选模型接上。若全部失败仍 502，用户消息保留且不扣费。
                     if looks_like_transport_failure(e):
                         transport_abort = True
-                        break
+                        transport_failed_models.add(model)
                     continue
                 try:
                     usage_box.clear()
@@ -7021,14 +7039,13 @@ class Handler(BaseHTTPRequestHandler):
                     chat_tries.append({"model": model, "error": last_error})
                     if looks_like_transport_failure(e):
                         transport_abort = True
+                        transport_failed_models.add(model)
                 try:
                     resp.close()
                 except Exception:
                     pass
                 resp = None
                 stream_iter = None
-                if transport_abort:
-                    break
 
             if chat_tries:
                 try:
@@ -7339,6 +7356,8 @@ class Handler(BaseHTTPRequestHandler):
                                "角色发图 · %s · 1K" % IMAGE_MODEL, str(aid))
             emit({
                 "done": True, "message_id": aid, "model": chosen_model,
+                "fallback_from": chat_primary if chosen_model != chat_primary else "",
+                "fallback_used": bool(chosen_model != chat_primary),
                 "cost": total_cost, "balance_cents": bal,
                 "image_id": image_id, "image_cost": image_cost, "image_error": image_error,
                 "vision_cost": vision_cost,
@@ -8881,11 +8900,19 @@ class Handler(BaseHTTPRequestHandler):
                     (schedule_mode, sc_id, chosen_model, ts, wid, uid),
                 )
                 detail = world_engine.world_detail(conn, wid, uid)
+                fallback_events = []
+                for _c, _rt, _um, _sc in turn_replies:
+                    if _um != chosen_model:
+                        fallback_events.append({
+                            "character": _c.get("name", ""),
+                            "from": chosen_model, "to": _um,
+                        })
                 resp_payload = {
                     "ok": True,
                     "world": detail,
                     "charged_cents": total_cost,
                     "balance_cents": new_bal,
+                    "fallbacks": fallback_events,
                 }
                 if request_id:
                     save_idempotent_result(conn, uid, "world_chat", request_id, {
