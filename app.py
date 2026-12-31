@@ -77,10 +77,14 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.177：朋友圈评论可回复（角色自动追评） + 2027 跨年 00:00 定时活动。
-BUILD = "0.12.177-2026-12-31"
+# 0.12.178：跨年只给玩家自添且聊过的角色；文案用最便宜 DeepSeek Flash；不再生成新图。
+BUILD = "0.12.178-2026-12-31"
 # 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
 NEWYEAR_2027_AT = 1798732800
+# 0.12.178：跨年文案改用最便宜的 DeepSeek Flash（比 Gemini 3.8 Flash 便宜），
+# 只在玩家自添且有过 user 消息的角色里发；不再生成新配图，用已有的 2027 跨年图兜底。
+NEWYEAR_2027_TEXT_MODEL = os.environ.get("KY_NEWYEAR_2027_TEXT_MODEL") or "deepseek-flash"
+NEWYEAR_2027_TEXT_FALLBACK = os.environ.get("KY_NEWYEAR_2027_TEXT_FALLBACK") or "qwen3.8-flash"
 
 NEWYEAR_2027_SCHEMA = """
 CREATE TABLE IF NOT EXISTS newyear_2027_queue (
@@ -93,6 +97,10 @@ CREATE TABLE IF NOT EXISTS newyear_2027_queue (
     image_id INTEGER NOT NULL DEFAULT 0,
     image_prompt TEXT NOT NULL DEFAULT '',
     model TEXT NOT NULL DEFAULT '',
+    text_tokens_in INTEGER NOT NULL DEFAULT 0,
+    text_tokens_out INTEGER NOT NULL DEFAULT 0,
+    text_cost_cents INTEGER NOT NULL DEFAULT 0,
+    image_cost_cents INTEGER NOT NULL DEFAULT 0,
     prepared_at INTEGER NOT NULL DEFAULT 0,
     message_id INTEGER NOT NULL DEFAULT 0,
     moment_post_id INTEGER NOT NULL DEFAULT 0,
@@ -223,6 +231,7 @@ def model_roles() -> Dict[str, Any]:
         "memory": memory_chain(),
         "image_describe": image_describe_chain(),
         "moment": moment_chain(),
+        "newyear_2027_text": newyear_2027_text_chain(),
         "backup": BACKUP_MODEL,
     }
 
@@ -1389,6 +1398,15 @@ def init_db() -> None:
         proactive_engine.ensure_vapid_keys(conn)
         world_engine.init_world_schema(conn)
         conn.executescript(NEWYEAR_2027_SCHEMA)
+        nycols = {r[1] for r in conn.execute("PRAGMA table_info(newyear_2027_queue)").fetchall()}
+        for _col, _ddl in (
+            ("text_tokens_in", "ALTER TABLE newyear_2027_queue ADD COLUMN text_tokens_in INTEGER NOT NULL DEFAULT 0"),
+            ("text_tokens_out", "ALTER TABLE newyear_2027_queue ADD COLUMN text_tokens_out INTEGER NOT NULL DEFAULT 0"),
+            ("text_cost_cents", "ALTER TABLE newyear_2027_queue ADD COLUMN text_cost_cents INTEGER NOT NULL DEFAULT 0"),
+            ("image_cost_cents", "ALTER TABLE newyear_2027_queue ADD COLUMN image_cost_cents INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if _col not in nycols:
+                conn.execute(_ddl)
         seed_admin(conn)
         conn.execute("PRAGMA journal_mode = WAL")
     _ensure_phone_reaper_thread()
@@ -3560,6 +3578,10 @@ def _newyear_2027_card_fields(card: Dict[str, Any]) -> Dict[str, Any]:
     return fields
 
 
+def newyear_2027_text_chain() -> List[str]:
+    return pipeline_chain_for(NEWYEAR_2027_TEXT_MODEL, NEWYEAR_2027_TEXT_FALLBACK)
+
+
 def generate_newyear_2027_payload(card: Dict[str, Any], memory: Optional[Dict[str, Any]] = None,
                                    recent_messages: Optional[List[Dict[str, Any]]] = None,
                                    player_name: str = "") -> Optional[Dict[str, str]]:
@@ -3590,12 +3612,14 @@ def generate_newyear_2027_payload(card: Dict[str, Any], memory: Optional[Dict[st
         {"role": "system", "content": NEWYEAR_2027_PROMPT},
         {"role": "user", "content": "\n\n".join(parts) + "\n\n请写 2027 年 1 月 1 日 00:00 的跨年内容："},
     ]
-    for model in moment_chain():
+    for model in newyear_2027_text_chain():
         messages = list(base_messages)
         for attempt in range(2):
             try:
+                usage_box: Dict[str, int] = {}
                 raw = upstream_text(messages, model, max_tokens=2200,
-                                    temperature=0.85 if attempt == 0 else 0.55, timeout=120)
+                                    temperature=0.85 if attempt == 0 else 0.55, timeout=120,
+                                    usage=usage_box)
             except UpstreamTransportError as e:
                 print("newyear 2027 generate failed (transport): model=%s %s" % (model, str(e)[:160]),
                       flush=True)
@@ -3608,12 +3632,22 @@ def generate_newyear_2027_payload(card: Dict[str, Any], memory: Optional[Dict[st
                 message = clean_text(data.get("message"), 120)
                 moment_text = clean_text(data.get("moment_text"), 360)
                 if message and moment_text:
+                    pt = int(usage_box.get("prompt_tokens") or 0)
+                    ct = int(usage_box.get("completion_tokens") or 0)
+                    if not pt:
+                        pt = approx_tokens(NEWYEAR_2027_PROMPT + "\n" + user)
+                    if not ct:
+                        ct = approx_tokens(message + moment_text)
                     return {
                         "message": message,
                         "moment_text": moment_text,
                         "image": clean_text(data.get("image"), 260),
                         "location": clean_text(data.get("location"), 40),
                         "model": model,
+                        "prompt_tokens": pt,
+                        "completion_tokens": ct,
+                        "cached_tokens": int(usage_box.get("cached_tokens") or 0),
+                        "cost_cents": token_cost_cents(model, pt, ct, int(usage_box.get("cached_tokens") or 0)),
                     }
             if attempt == 0:
                 messages = messages + [{
@@ -10114,7 +10148,8 @@ def _newyear_2027_eligible_rows(conn: sqlite3.Connection) -> List[sqlite3.Row]:
         SELECT p.id AS persona_id, p.owner_id AS user_id
         FROM personas p
         JOIN users u ON u.id = p.owner_id
-        WHERE EXISTS (
+        WHERE p.is_sample = 0
+          AND EXISTS (
             SELECT 1 FROM messages m
             WHERE m.persona_id = p.id AND m.role = 'user'
         )
@@ -10172,7 +10207,7 @@ def newyear_2027_deliver_due(now: Optional[int] = None) -> int:
                 "FROM newyear_2027_queue q "
                 "JOIN personas p ON p.id = q.persona_id AND p.owner_id = q.user_id "
                 "JOIN users u ON u.id = q.user_id "
-                "WHERE q.delivered_at = 0 "
+                "WHERE q.delivered_at = 0 AND p.is_sample = 0 "
                 "ORDER BY q.id"
             ).fetchall()
             for q in rows:
