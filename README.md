@@ -1839,3 +1839,12 @@ kuayulingyu/
 - 手机输入框：≤760px 的可输入控件强制 `font-size:16px`（iOS Safari 对 <16px 输入框聚焦会自动放大整页）；`applyAdaptiveScale()` 的 h 改 `window.innerHeight`（原来 `screen.height` 永远整屏 → 矮屏不生效），双指放大时不重算；`focusout` 后 scale>1 时临时 `maximum-scale=1` 复位、120ms 恢复（不永久禁用缩放）。
 - 版本：`BUILD=0.12.168-2026-12-31` / `FRONTEND_VERSION=0.12.168` / index 10 处 `?v=0.12.168` / SW `kliyu-v102-ios-zoom-models-memory`。
 - 只上 staging（`origin/dev f4a4d97`）；正式 `/opt/kliyu` 没动。**上线正式时还要删掉正式 app.env 里 4 个 `KY_*=glm-5.3-flash` 的临时 override**（0.12.160 留下的），并记得把正式 0.12.160/0.12.161 两个提交合回 dev（这次 staging 基线不含）。
+
+## 0.12.169（2026-12-31）：角色朋友圈按角色卡发日常（可配图）+ 整段重复回复去重（仅 staging）
+
+- `_seed_moments_if_needed` 不再把 `tagline`/身份简介当动态：新增 `generate_persona_moment(card)`（`MOMENT_MODEL=gemini-3.8-flash → gpt-6.2-sol → deepseek-flash`，`MOMENT_PROMPT` 禁止人物简介、要求今天的具体日常、可给 image 描述），首次进「动态」6 条并发按卡生成；失败的角色不硬塞（下次再试）。
+- 新增 `POST /api/personas/<pid>/moments/generate`（30 秒冷却）；「TA 的动态」页多一条「让 TA 发一条」+「配图」勾选。配图走 `gpt-image-2.5` 存入 `moments_images`；配图失败只发文字并回 `image_error`。`/api/health` 增加 `moment_model` / `moment_chain`。
+- staging 已把旧的 10 条 persona 动态按角色卡重写（`_test/migrate_012169_moments.py --apply`），又给缺的 162/120 各补一条（120 实测配图时上游生图 401，只返回文字）。
+- 重复输出：5 次都是 `grok-4.6` 的回复“整段原样两遍”（如 staging 502：284=142×2；prod 28406/28423/35810）。新增 `collapse_duplicate_reply()`：只在整段是同一段的 2/3/4 倍时收成一份；chat 收尾（存消息 / done.content）和 `pick_history` 都过一遍，另记 `data/chat_duplicate_reply.log`。staging 已修掉剩下的 502；旧 504 被用户删了。
+- 版本：`BUILD=0.12.169-2026-12-31` / `?v=0.12.169` / SW `kliyu-v103-role-moments-dedupe`。`0.12.169.1` 把 moment 的 max_tokens 700→2000（粤语/思考型输出会截断 JSON，黄天纵实测）。
+- 15:25 后上游 tk1688 渠道大面积 `401 Invalid token`（gpt-6.2-sol / deepseek-flash / claude / grok-4.6 / 生图…），gemini-3.8-flash 200；**不是本次改动**，要等上游恢复。正式站仍未动。
