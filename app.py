@@ -77,8 +77,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.172：更新「更新公告」为 0.12.160–0.12.171 的内容汇总。
-BUILD = "0.12.172-2026-12-31"
+# 0.12.173：动态头像同步；玩家发动态后角色按设定自动点赞/评论；点名字可直接改；更新公告补这一条。
+BUILD = "0.12.173-2026-12-31"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -3368,6 +3368,67 @@ def generate_persona_moment(card: Dict[str, Any], when: Optional[int] = None) ->
     return None
 
 
+# 0.12.173 · 玩家发动态后：互动过的角色按自己的角色卡自动点赞 / 评论 / 点赞+评论。
+MOMENT_REACTION_PROMPT = """你是「跨领域」的一个角色，刚刷到玩家发的朋友圈。请根据角色卡（性格、语气、和玩家的关系）决定怎么互动。
+
+只能从三种里选一种，只输出一个 JSON 对象，不要解释、不要 Markdown、不要代码围栏：
+{"like": true, "comment": ""}
+{"like": false, "comment": "评论内容"}
+{"like": true, "comment": "评论内容"}
+
+要求：
+1. 评论要像角色本人随手留的，10–60 字，有性格、具体；可以反问、调侃、关心或接梗。
+2. 不要助手腔，不要解释，不要“作为 AI”，不要总结，不要署角色名。
+3. 不要编造玩家没提过的事；可以自然提到角色卡里的生活。
+4. 按角色性格决定只点赞、只评论或都来；不要每一条都热情夸夸。
+5. like=false 且 comment 为空不算互动——不能这样。"""
+
+
+def generate_moment_reaction(card: Dict[str, Any], post_text: str) -> Optional[Dict[str, Any]]:
+    """角色根据角色卡对玩家动态做出 点赞 / 评论 / 点赞+评论。失败返回 None。"""
+    if not isinstance(card, dict):
+        return None
+    fields = {k: card.get(k) for k in _MOMENT_CARD_FIELDS if card.get(k)}
+    ex = card.get("examples")
+    if isinstance(ex, list) and ex:
+        fields["examples"] = ex[:2]
+    if not fields.get("name"):
+        return None
+    user = (
+        "【角色卡】\n" + json.dumps(fields, ensure_ascii=False) + "\n\n"
+        "【玩家发的朋友圈】\n" + (clean_text(post_text, 1200) or "（玩家发了一条配图动态）")
+    )
+    base_messages = [
+        {"role": "system", "content": MOMENT_REACTION_PROMPT},
+        {"role": "user", "content": user},
+    ]
+    for model in moment_chain():
+        messages = list(base_messages)
+        for attempt in range(2):
+            try:
+                raw = upstream_text(messages, model, max_tokens=1500,
+                                    temperature=0.8 if attempt == 0 else 0.5, timeout=120)
+            except UpstreamTransportError as e:
+                print("moment reaction failed (transport): model=%s %s" % (model, str(e)[:160]),
+                      flush=True)
+                return None
+            except Exception as e:
+                print("moment reaction failed: model=%s %s" % (model, str(e)[:160]), flush=True)
+                break
+            data = extract_json_object(raw)
+            if isinstance(data, dict):
+                like = bool(data.get("like"))
+                comment = clean_text(data.get("comment"), 160)
+                if like or comment:
+                    return {"like": like, "comment": comment, "model": model}
+            if attempt == 0:
+                messages = messages + [{
+                    "role": "user",
+                    "content": "请只输出一个严格合法的 JSON 对象，包含 like / comment 两个字段。",
+                }]
+    return None
+
+
 def _photo_style(raw: Any) -> str:
     s = clean_text(raw, 40).lower()
     if "editorial" in s or "艺术" in s or "写真" in s or "大片" in s or "摆拍" in s:
@@ -3741,6 +3802,9 @@ _chat_locks_guard = threading.Lock()
 # 0.12.171：首次进「动态」的角色日常生成改到后台线程；请求立刻返回，不再等 6 次模型调用。
 _MOMENTS_SEED_INFLIGHT: set = set()
 _MOMENTS_SEED_LOCK = threading.Lock()
+# 0.12.173：玩家发动态后，互动过的角色在后台自动点赞/评论。
+_MOMENT_REACTION_BUSY: set = set()
+_MOMENT_REACTION_LOCK = threading.Lock()
 _db_lock = threading.RLock()
 # 24MB 文件 base64 JSON 读入的实测峰值约 159MB/次，并发太多会吃光 1.6GB 主机
 # 的余量。最多同时跑 2 个旧对话整理（其余 429，稍后再试）。
@@ -9114,6 +9178,13 @@ class Handler(BaseHTTPRequestHandler):
                     "text": cr["text"] or "",
                     "created_at": int(cr["created_at"] or 0),
                 })
+        me_avatar = ""
+        try:
+            urow = conn.execute("SELECT avatar FROM users WHERE id = ?", (uid,)).fetchone()
+            if urow and urow["avatar"]:
+                me_avatar = "/api/me/avatar?v=" + media_version(urow["avatar"])
+        except Exception:
+            me_avatar = ""
         out = []
         for r in rows:
             atype = r["author_type"] or "me"
@@ -9146,7 +9217,7 @@ class Handler(BaseHTTPRequestHandler):
                 "persona_id": rpid,
                 "world_id": int(r["world_id"] or 0),
                 "author_name": (pinfo["name"] if (atype == "persona" and pinfo) else (r["author_name"] or "我")),
-                "avatar": (pinfo.get("avatar") or "") if (atype == "persona" and pinfo) else "",
+                "avatar": (pinfo.get("avatar") or "") if (atype == "persona" and pinfo) else me_avatar,
                 "tag": r["tag"] or ("我发出的" if atype == "me" else ""),
                 "text": r["text"] or "",
                 "images": images,
@@ -9154,6 +9225,7 @@ class Handler(BaseHTTPRequestHandler):
                 "likes": likes,
                 "liked_by_me": bool(r["liked_by_me"]),
                 "comments": comments_map.get(int(r["id"]), []),
+                "reaction_pending": int(r["id"]) in _MOMENT_REACTION_BUSY,
                 "created_at": int(r["created_at"] or 0),
             })
         return out
@@ -9196,6 +9268,112 @@ class Handler(BaseHTTPRequestHandler):
 
         threading.Thread(target=_worker, daemon=True, name="ky-moments-seed-%d" % uid).start()
         return True
+
+    def _start_moment_reactions(self, uid: int, post_id: int) -> None:
+        """玩家发完动态：后台让最近互动过的 2–3 个角色按角色卡自动点赞/评论。"""
+        with _MOMENT_REACTION_LOCK:
+            if post_id in _MOMENT_REACTION_BUSY:
+                return
+            _MOMENT_REACTION_BUSY.add(post_id)
+
+        def _worker() -> None:
+            try:
+                self._moment_reactions_worker(uid, post_id)
+            except Exception:
+                traceback.print_exc()
+            finally:
+                with _MOMENT_REACTION_LOCK:
+                    _MOMENT_REACTION_BUSY.discard(post_id)
+
+        threading.Thread(target=_worker, daemon=True,
+                         name="ky-moment-reactions-%d" % post_id).start()
+
+    def _moment_reactions_worker(self, uid: int, post_id: int) -> None:
+        with _db_lock, db() as conn:
+            post = conn.execute(
+                "SELECT text, persona_id FROM moments_posts "
+                "WHERE id = ? AND user_id = ? AND author_type = 'me'",
+                (post_id, uid),
+            ).fetchone()
+            if not post:
+                return
+            post_text = clean_text(post["text"], 1200) or "（玩家发了一条配图动态）"
+            personas = list_personas(conn, uid)
+            if not personas:
+                return
+            target = int(post["persona_id"] or 0)
+            interacted = [p for p in personas if int(p.get("message_count") or 0) > 0]
+            pool = list(interacted) if interacted else list(personas)
+            pool.sort(key=lambda x: -int(x.get("updated_at") or 0))
+            picked = []
+            if target:
+                tp = next((p for p in personas if int(p["id"]) == target), None)
+                if tp:
+                    picked.append(tp)
+            for p in pool + personas:
+                if len(picked) >= 3:
+                    break
+                if all(int(p["id"]) != int(q["id"]) for q in picked):
+                    picked.append(p)
+            cards = []
+            for p in picked:
+                row = conn.execute(
+                    "SELECT * FROM personas WHERE id = ? AND owner_id = ?",
+                    (int(p["id"]), uid),
+                ).fetchone()
+                if row:
+                    cards.append((p, card_from_row(row)))
+        if not cards:
+            return
+
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        with ThreadPoolExecutor(max_workers=min(3, len(cards))) as ex:
+            futs = {ex.submit(generate_moment_reaction, c, post_text): p for p, c in cards}
+            for fut in as_completed(futs):
+                p = futs[fut]
+                try:
+                    r = fut.result()
+                except Exception:
+                    traceback.print_exc()
+                    continue
+                if not r:
+                    continue
+                nm = clean_text(p.get("name"), 60)
+                if not nm:
+                    continue
+                with _db_lock, db() as conn:
+                    prow = conn.execute(
+                        "SELECT likes_json FROM moments_posts WHERE id = ? AND user_id = ?",
+                        (post_id, uid),
+                    ).fetchone()
+                    if not prow:
+                        continue
+                    try:
+                        likes = json.loads(prow["likes_json"] or "[]")
+                        if not isinstance(likes, list):
+                            likes = []
+                    except Exception:
+                        likes = []
+                    if r.get("like") and nm not in likes:
+                        likes.append(nm)
+                        conn.execute(
+                            "UPDATE moments_posts SET likes_json = ? WHERE id = ? AND user_id = ?",
+                            (json.dumps(likes, ensure_ascii=False), post_id, uid),
+                        )
+                    cmt = clean_text(r.get("comment"), 160)
+                    if cmt:
+                        exists = conn.execute(
+                            "SELECT 1 FROM moments_comments WHERE post_id = ? AND author_name = ? AND text = ?",
+                            (post_id, nm, cmt),
+                        ).fetchone()
+                        if not exists:
+                            conn.execute(
+                                "INSERT INTO moments_comments(post_id, user_id, author_name, text, created_at) "
+                                "VALUES (?, ?, ?, ?, ?)",
+                                (post_id, uid, nm, cmt, now_ts()),
+                            )
+                    print("moment reaction: post=%d %s like=%s comment=%s" % (
+                        post_id, nm, bool(r.get("like")), bool(cmt)), flush=True)
 
     def api_persona_moment_generate(self, pid: int) -> None:
         """让角色按自己的角色卡发一条「日常」朋友圈（可带配图）。"""
@@ -9275,6 +9453,7 @@ class Handler(BaseHTTPRequestHandler):
                 (uid, pid, text, json.dumps(saved_urls, ensure_ascii=False), location, now_ts()),
             )
             new_id = int(cur.lastrowid)
+            self._start_moment_reactions(uid, new_id)
             items = self._serialize_moments(conn, uid, persona_id=0, mine_only=False)
         created = next((x for x in items if x["id"] == new_id), None)
         return self.send_json(200, {"ok": True, "item": created, "items": items})

@@ -927,6 +927,24 @@
     margin-top: calc(2 * var(--qqm-k));
   }
 
+  .qqm-me-name-edit {
+    background: transparent;
+    border: 0;
+    padding: 0;
+    font-family: inherit;
+    display: inline-flex;
+    align-items: center;
+    gap: calc(4 * var(--qqm-k));
+    cursor: pointer;
+    max-width: 100%;
+  }
+
+  .qqm-me-name-pen {
+    font-size: calc(12 * var(--qqm-k));
+    color: var(--qqm-ink-3);
+    font-weight: 400;
+  }
+
   .qqm-balance-row {
     display: flex;
     align-items: center;

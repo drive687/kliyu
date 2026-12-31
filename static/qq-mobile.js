@@ -436,6 +436,55 @@
     if (bd) bd.classList.remove("open");
   }
 
+  function refreshMeNameEverywhere() {
+    var nm = meDisplayName();
+    Array.prototype.forEach.call(document.querySelectorAll('.qqm-moment-author[data-qqm-jump="me"]'), function (el) {
+      el.textContent = nm;
+    });
+    var coverName = document.querySelector('#qqm-feed-cover .qqm-moments-cover-name');
+    if (coverName) coverName.textContent = nm;
+    var drawerName = document.querySelector('#qqm-me-drawer .qqm-me-name');
+    if (drawerName) drawerName.childNodes[0] && (drawerName.childNodes[0].nodeValue = nm);
+  }
+
+  function openNameEditor(onDone) {
+    var h = host();
+    var u = (h && h.getUser ? h.getUser() : null) || {};
+    openSheet("修改名字",
+      '<div class="qqm-sheet-card">显示在侧边栏和你的朋友圈动态里；留空就用邮箱前缀。</div>' +
+      '<input class="qqm-composer-textarea" id="qqm-name-edit-input" type="text" maxlength="24" placeholder="给自己起个名字" value="' + esc(u.display_name || "") + '" autocomplete="nickname">' +
+      '<button type="button" class="qqm-btn-primary" id="qqm-name-edit-save" style="width:100%">保存</button>'
+    );
+    var inp = document.getElementById("qqm-name-edit-input");
+    var btn = document.getElementById("qqm-name-edit-save");
+    if (!inp || !btn) return;
+    function save() {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = "保存中…";
+      h.api("/api/me/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ display_name: String(inp.value || "").trim() })
+      }).then(function (d) {
+        if (d && d.user && h.setUser) h.setUser(d.user);
+        closeSheet();
+        refreshMeNameEverywhere();
+        toast("名字改好了");
+        if (onDone) onDone();
+      }).catch(function (err) {
+        btn.disabled = false;
+        btn.textContent = "保存";
+        toast((err && err.message) || "名字没改成，再试一次", 4200);
+      });
+    }
+    btn.addEventListener("click", save);
+    inp.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); save(); }
+    });
+    setTimeout(function () { try { inp.focus(); } catch (e) {} }, 60);
+  }
+
   function openMeDrawer() {
     ensureGlobalOverlays();
     closePopover();
@@ -487,7 +536,7 @@
           '<div class="qqm-me-profile">' +
             '<span class="qqm-avatar-online"><span class="qqm-avatar qqm-avatar-lg">' + avatarInner("我", u.avatar, "我") + '</span></span>' +
             '<div style="min-width:0;flex:1">' +
-              '<div class="qqm-me-name">' + esc(nick) + '</div>' +
+              '<button type="button" class="qqm-me-name qqm-me-name-edit" id="qqm-me-name-edit" title="点击修改名字">' + esc(nick) + '<span class="qqm-me-name-pen">✎</span></button>' +
               '<div class="qqm-me-id">账号：' + esc(String(u.email || ("ID " + (u.id || 0)))) + ' · ' + (isDark ? "夜间主题" : "蓝白主题") + '</div>' +
             '</div>' +
           '</div>' +
@@ -559,6 +608,10 @@
     document.getElementById("qqm-dr-fav").addEventListener("click", function () {
       closeMeDrawer();
       location.hash = "#/favorites";
+    });
+    var meNameEdit = document.getElementById("qqm-me-name-edit");
+    if (meNameEdit) meNameEdit.addEventListener("click", function () {
+      openNameEditor(function () { renderMeDrawer(); });
     });
     document.getElementById("qqm-dr-dark").addEventListener("click", function () {
       var next = !document.documentElement.classList.contains("ky-dark");
@@ -1697,7 +1750,7 @@
           '<div class="qqm-moments-cover is-tab-cover" id="qqm-feed-cover" style="' + coverStyleCSS() + ';cursor:pointer">' +
             '<div></div><div></div>' +
             '<div class="qqm-moments-cover-info" id="qqm-feed-me">' +
-              '<span class="qqm-moments-cover-name">' + esc(nick) + '</span>' +
+              '<span class="qqm-moments-cover-name" id="qqm-feed-name-edit" role="button" tabindex="0" title="点击修改名字">' + esc(meDisplayName()) + '</span>' +
               '<div class="qqm-moments-cover-avatar" style="background:linear-gradient(135deg,#0084e6,#0ea5e9)">' + avatarInner("我", u.avatar, "我") + '</div>' +
             '</div>' +
           '</div>' +
@@ -1710,6 +1763,11 @@
           ev.stopPropagation();
           location.hash = "#/my-moments";
         });
+        var feedNameEdit = document.getElementById("qqm-feed-name-edit");
+        if (feedNameEdit) feedNameEdit.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          openNameEditor(function () { load(); });
+        });
         wireMomentPosts(box, load);
         var inp = document.getElementById("qqm-cm-input");
         if (inp) inp.focus();
@@ -1720,6 +1778,7 @@
         ms.momentsSeeding = !!(d && d.seeding);
         paint(ms.moments);
         if (ms.momentsSeeding) scheduleMomentsReload(load, "qqm-feed-scroll");
+        else if ((ms.moments || []).some(function (x) { return x && x.reaction_pending; })) scheduleMomentsReload(load, "qqm-feed-scroll");
       }).catch(function () { paint(ms.moments); });
     };
     document.getElementById("qqm-btn-feed-post").addEventListener("click", function () {
@@ -1788,6 +1847,7 @@
         ms.momentsSeeding = !!(d && d.seeding);
         paint(ms.moments);
         if (ms.momentsSeeding) scheduleMomentsReload(load, "qqm-pm-scroll");
+        else if ((ms.moments || []).some(function (x) { return x && x.reaction_pending; })) scheduleMomentsReload(load, "qqm-pm-scroll");
       }).catch(function () { paint([]); });
     };
     load();
@@ -1835,6 +1895,7 @@
         ms.momentsSeeding = !!(d && d.seeding);
         paint(ms.moments);
         if (ms.momentsSeeding) scheduleMomentsReload(load, "qqm-mm-scroll");
+        else if ((ms.moments || []).some(function (x) { return x && x.reaction_pending; })) scheduleMomentsReload(load, "qqm-mm-scroll");
       }).catch(function () { paint([]); });
     };
     load();

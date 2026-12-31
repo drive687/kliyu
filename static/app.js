@@ -18,7 +18,7 @@
   var THEME_KEY = "ky_theme";
   var ANNOUNCEMENT_SEEN_KEY = "ky_announcement_seen_v1";
   var ACTIVITY_NOTICE_ID = "2026-12-29-v141-gemini-feedback";
-  var UPDATE_NOTICE_ID = "2026-12-31-qq9-moments-memory";
+  var UPDATE_NOTICE_ID = "2026-12-31-qq9-moments-memory-2";
   var ANNOUNCEMENT_IDS = [ACTIVITY_NOTICE_ID, UPDATE_NOTICE_ID];
 
   var state = {
@@ -601,7 +601,8 @@
         "⑤ 新增自定义名称（头像与账号设置 →「我的名字」）；侧边栏 ID 改为显示账号邮箱；" +
         "⑥ 重新实测全部模型：下架 2 个已失效的模型，当前 22 个模型都能正常使用；整理 / 记忆 / 识图 / 动态都补上了备用模型链，减少上游偶发失败；" +
         "⑦ 修复上游写超时导致的偶发 502、站点巡检重复告警；" +
-        "⑧ 默认模型仍为 Claude Sonnet 5.5，可在角色里随时切换。" +
+        "⑧ 玩家发动态后，互动过的角色会按各自设定自动点赞、评论或两者都来；动态头像会同步玩家和角色的自定义头像；点侧边栏或动态封面的名字可直接改名。" +
+        "⑨ 默认模型仍为 Claude Sonnet 5.5，可在角色里随时切换。" +
         (updateUnread
           ? ' <button type="button" class="notice-read-btn" data-announcement-read="' + UPDATE_NOTICE_ID + '">已阅，取消提醒</button>'
           : "") +
@@ -6621,6 +6622,7 @@
       showToast: showToast,
       topNoticeText: TOP_NOTICE_TEXT,
       getUser: function () { return state.user; },
+      setUser: function (u) { if (u && typeof u === "object") state.user = u; },
       getPersonas: function () { return state.personas || []; },
       getWorlds: function () { return state.worlds || []; },
       loadModels: loadModels,
