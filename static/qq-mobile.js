@@ -1715,10 +1715,33 @@
             '</div>' +
           '</div>' +
           '<div class="qqm-moments-spacer"></div>' +
+          '<div class="qqm-moment-ai-bar">' +
+            '<button type="button" class="qqm-btn-sec" id="qqm-pm-ai">让 TA 发一条</button>' +
+            '<label class="qqm-moment-ai-chk"><input type="checkbox" id="qqm-pm-ai-img"><span>配图</span></label>' +
+          '</div>' +
           '<div>' + (items.length ? items.map(function (it) { return momentPostHTML(it, false); }).join("") : '<div class="qqm-empty"><p class="qqm-empty-desc">暂时还没有动态，点右上角相机发一条吧</p></div>') + '</div>';
         document.getElementById("qqm-pm-back").addEventListener("click", function () { location.hash = "#/profile/" + pid; });
         document.getElementById("qqm-pm-post").addEventListener("click", function () {
           openPublishMomentSheet("发布后将出现在「" + p.name + "的动态」中，TA 与关联角色都能看到并互动。", pid, function () { load(); });
+        });
+        var aiBtn = document.getElementById("qqm-pm-ai");
+        if (aiBtn) aiBtn.addEventListener("click", function () {
+          if (aiBtn.disabled) return;
+          var imgChk = document.getElementById("qqm-pm-ai-img");
+          aiBtn.disabled = true;
+          aiBtn.textContent = "TA 正在想…";
+          h.api("/api/personas/" + pid + "/moments/generate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ with_image: !!(imgChk && imgChk.checked) })
+          }).then(function (d) {
+            toast("TA 发了一条新动态" + ((d && d.image_error) ? "（配图失败，只发了文字）" : ""), 3200);
+            load();
+          }).catch(function (err) {
+            aiBtn.disabled = false;
+            aiBtn.textContent = "让 TA 发一条";
+            toast((err && err.message) || "TA 这次没想好，稍后再试", 4200);
+          });
         });
         wireMomentPosts(box, load);
         var inp = document.getElementById("qqm-cm-input");

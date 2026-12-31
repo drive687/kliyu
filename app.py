@@ -77,8 +77,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.168：下架失效的 GLM 5.3 Flash 系列；修复记忆整理（模型链 + 回退）与手机输入框自动放大。
-BUILD = "0.12.168-2026-12-31"
+# 0.12.169：角色朋友圈按角色卡生成日常（可配图）；同段回复重复去重。
+BUILD = "0.12.169-2026-12-31"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -185,6 +185,7 @@ def model_roles() -> Dict[str, Any]:
         "creative": pipeline_chain_for(CREATIVE_MODEL, CREATIVE_FALLBACK_MODEL),
         "memory": memory_chain(),
         "image_describe": image_describe_chain(),
+        "moment": moment_chain(),
         "backup": BACKUP_MODEL,
     }
 
@@ -2127,6 +2128,29 @@ def strip_sys_note(text: str) -> str:
     return out[:i] if i >= 0 else out
 
 
+def collapse_duplicate_reply(text: str) -> str:
+    """模型偶尔把整段回答原样重复两遍（实测只有 grok-4.6 会这样）。
+
+    例如 286 字 = 143 字 × 2，前后两半 strip 后完全一样。直接返回一份，
+    免得存进消息、进历史后又继续教坏下一轮（也保住客服/计费/界面一致）。
+    只在「整段就是同一段的整数倍」时动手，正常内容碰不到。
+    """
+    s = str(text or "")
+    st = s.strip()
+    n = len(st)
+    if n < 60:
+        return s
+    h = n // 2
+    if st[:h].strip() and st[:h].strip() == st[h:].strip():
+        return st[:h].strip()
+    for times in (3, 4):
+        if n % times == 0:
+            part = st[:n // times]
+            if part.strip() and part * times == st:
+                return part.strip()
+    return s
+
+
 def sys_note_safe_visible(text: str) -> str:
     """流式显示用：不把还没闭合的 <sys_note> 标签/残片漏给前端。"""
     out = strip_sys_note(text)
@@ -2370,6 +2394,7 @@ def pick_history(rows: Iterable[sqlite3.Row]) -> List[Dict[str, str]]:
     n_total = len(items)
     for rev_idx, r in enumerate(reversed(items)):
         content = _message_text_with_image(r)
+        content = collapse_duplicate_reply(content)
         # 仅当最近 6 条内包含玩家点击手机反应弹窗带回主聊天的消息时，附上单句语境锚点；
         # 普通手机条目绝不进入日常聊天上下文，旧轮次也自动褪去该临时前缀。
         if rev_idx < 6:
@@ -3231,6 +3256,85 @@ PHOTO_NEGATIVE_PROMPT = (
     "不要塑料皮肤、过度磨皮、过度对称、影楼摆拍、廉价特效，"
     "不要一眼假的 AI 感，保留生活痕迹与自然光。"
 )
+
+
+# 0.12.169 · 「动态」里的角色朋友圈：不再把 tagline / 身份简介当动态，按角色卡生成
+# 角色自己会发的日常文案（可以带图）。
+MOMENT_MODEL = os.environ.get("KY_MOMENT_MODEL") or "gemini-3.8-flash"
+MOMENT_FALLBACK_MODEL = os.environ.get("KY_MOMENT_FALLBACK_MODEL") or "gpt-6.2-sol"
+MOMENT_PROMPT = """你是「跨领域」的角色朋友圈文案作者。请根据下面的角色卡，以这个角色本人的口吻，写一条 TA 自己今天发在朋友圈的动态。
+
+只输出一个 JSON 对象，不要解释、不要 Markdown、不要代码围栏：
+{"text": "动态正文", "location": "地点（不知道就空）", "image": "配图描述（可以空）"}
+
+要求：
+1. text 就像真人在朋友圈随手发的：一件今天发生的小事、看到/听到/吃到的具体东西、一个念头或一句自语；1–4 句，40–200 字。
+2. 必须从角色卡的性格、说话习惯、职业、生活环境里自然长出来，有生活气、具体细节。不要写人物简介、身份介绍、简历或“我是谁 / 我多少岁 / 我的职业是”；不要复述 tagline 或设定原文。
+3. 以角色本人口吻写（第一人称或省略主语的随手口吻都行）；不要替玩家说话，不要编造玩家做过的事。
+4. 不要总结升华、不要鸡汤、不要“今天也要加油”一类模板；少用感叹号和 emoji。
+5. image 写一句能配这条动态的画面描述（不要出现角色姓名）；没想好配图就留空字符串。
+6. 不要提到这是 AI / 朋友圈 / 平台，不要问问题。"""
+
+_MOMENT_CARD_FIELDS = (
+    "name", "type", "gender", "age", "relation", "personality", "voice",
+    "background", "scenario", "goal_now", "secret", "stake", "stress_tell",
+    "attitude", "body", "tagline",
+)
+
+
+def moment_chain() -> List[str]:
+    """角色朋友圈日常文案：主模型 → 第一备选 → DeepSeek Flash。"""
+    return pipeline_chain_for(MOMENT_MODEL, MOMENT_FALLBACK_MODEL)
+
+
+def generate_persona_moment(card: Dict[str, Any], when: Optional[int] = None) -> Optional[Dict[str, str]]:
+    """按角色卡写一条“角色自己发的”朋友圈日常（不写身份简介）。失败返回 None。"""
+    if not isinstance(card, dict):
+        return None
+    fields = {k: card.get(k) for k in _MOMENT_CARD_FIELDS if card.get(k)}
+    ex = card.get("examples")
+    if isinstance(ex, list) and ex:
+        fields["examples"] = ex[:3]
+    if not fields.get("name"):
+        return None
+    ts = int(when or time.time())
+    user = (
+        "【角色卡】\n" + json.dumps(fields, ensure_ascii=False) + "\n\n"
+        "现在是北京时间 " + time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) +
+        "。请写 TA 今天这一条朋友圈。"
+    )
+    base_messages = [
+        {"role": "system", "content": MOMENT_PROMPT},
+        {"role": "user", "content": user},
+    ]
+    for model in moment_chain():
+        messages = list(base_messages)
+        for attempt in range(2):
+            try:
+                raw = upstream_text(messages, model, max_tokens=700,
+                                    temperature=0.9, timeout=120)
+            except UpstreamTransportError as e:
+                print("moment generate failed (transport): model=%s %s" % (model, str(e)[:160]),
+                      flush=True)
+                return None
+            except Exception as e:
+                print("moment generate failed: model=%s %s" % (model, str(e)[:160]), flush=True)
+                break
+            data = extract_json_object(raw)
+            text = clean_text(data.get("text") if isinstance(data, dict) else "", 400)
+            if text:
+                return {
+                    "text": text,
+                    "location": clean_text(data.get("location"), 60),
+                    "image": clean_text(data.get("image"), 200),
+                    "model": model,
+                }
+            if attempt == 0:
+                messages = messages + [{
+                    "role": "user",
+                    "content": "请只输出一个严格合法的 JSON 对象，包含 text / location / image 三个字段。",
+                }]
+    return None
 
 
 def _photo_style(raw: Any) -> str:
@@ -4576,6 +4680,8 @@ class Handler(BaseHTTPRequestHandler):
                     "image_describe_model": IMAGE_DESCRIBE_MODEL,
                     "memory_chain": memory_chain(),
                     "image_describe_chain": image_describe_chain(),
+                    "moment_model": MOMENT_MODEL,
+                    "moment_chain": moment_chain(),
                     "backup_model": BACKUP_MODEL,
                     "roles": model_roles(),
                     "upstream_configured": bool(UPSTREAM_KEY),
@@ -4806,6 +4912,9 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/moments/(\d+)/comments", path)
         if m:
             return self.api_moments_comment(int(m.group(1)))
+        m = re.fullmatch(r"/api/personas/(\d+)/moments/generate", path)
+        if m:
+            return self.api_persona_moment_generate(int(m.group(1)))
         m = re.fullmatch(r"/api/worlds/(\d+)/generate-scenes", path)
         if m:
             return self.api_world_generate_scenes(int(m.group(1)))
@@ -6948,6 +7057,19 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             raw_content = strip_sys_note("".join(collected))
+            collapsed = collapse_duplicate_reply(raw_content)
+            if collapsed != raw_content:
+                raw_content = collapsed
+                try:
+                    with (DATA_DIR / "chat_duplicate_reply.log").open("a", encoding="utf-8") as fh:
+                        fh.write(json.dumps({
+                            "at": now_ts(), "user_id": uid, "persona_id": pid,
+                            "model": chosen_model, "chars": len(raw_content),
+                        }, ensure_ascii=False) + "\n")
+                except OSError:
+                    pass
+                print("chat duplicate reply collapsed: model=%s chars=%d" % (
+                    chosen_model, len(raw_content)), flush=True)
             raw_content, explicit_phone_grant = phone_engine.extract_phone_grant_tag(raw_content)
             if auto_zh:
                 content, translated_content = split_inline_translation(raw_content)
@@ -8838,62 +8960,88 @@ class Handler(BaseHTTPRequestHandler):
         )
         return "/api/moments/images/%d" % int(cur.lastrowid)
 
-    def _seed_moments_if_needed(self, conn: sqlite3.Connection, uid: int) -> None:
-        cnt = conn.execute("SELECT COUNT(*) FROM moments_posts WHERE user_id = ?", (uid,)).fetchone()[0]
-        if int(cnt or 0) > 0:
+    def _seed_moments_if_needed(self, uid: int) -> None:
+        """首次进「动态」时建 6 条角色日常 + 我的欢迎动态。
+
+        0.12.169：不再拿 tagline / 身份简介当动态。每条都让模型读角色卡，
+        写 TA 自己今天会发的一条日常（朋友圈口吻）。调用模型前先放掉 DB 锁；
+        6 条并发写，失败的角色不硬塞假动态（下次打开还会再试）。
+        """
+        with _db_lock, db() as conn:
+            cnt = conn.execute("SELECT COUNT(*) FROM moments_posts WHERE user_id = ?", (uid,)).fetchone()[0]
+            if int(cnt or 0) > 0:
+                return
+            personas = list_personas(conn, uid)
+            if not personas:
+                return
+            jobs = []
+            for idx, p in enumerate(personas[:6]):
+                row = conn.execute(
+                    "SELECT * FROM personas WHERE id = ? AND owner_id = ?",
+                    (int(p["id"]), uid),
+                ).fetchone()
+                if not row:
+                    continue
+                card = card_from_row(row)
+                if not clean_text(card.get("name"), 60):
+                    continue
+                lw = (p.get("linked_worlds") or [None])[0]
+                jobs.append({
+                    "idx": idx,
+                    "pid": int(p["id"]),
+                    "card": card,
+                    "name": clean_text(card.get("name"), 60),
+                    "wid": int(lw.get("world_id") or 0) if lw else 0,
+                    "wname": str(lw.get("world_name") or "") if lw else "",
+                })
+        if not jobs:
             return
-        personas = list_personas(conn, uid)
-        if not personas:
-            return
+        moments: List[Optional[Dict[str, str]]] = []
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as ex:
+                moments = list(ex.map(lambda j: generate_persona_moment(j["card"]), jobs))
+        except Exception:
+            traceback.print_exc()
+            moments = [None] * len(jobs)
+
         ts = now_ts()
         seeded = 0
-        for idx, p in enumerate(personas[:6]):
-            lw = (p.get("linked_worlds") or [None])[0]
-            wid = int(lw.get("world_id") or 0) if lw else 0
-            wname = str(lw.get("world_name") or "") if lw else ""
-            tagline = clean_text(p.get("tagline"), 180)
-            name = clean_text(p.get("name"), 60)
-            if not name:
-                continue
-            text = tagline or ("刚忙完手头的事，今天过得还好吗？")
-            if "程晏如" in name:
-                text = "阴雨天最适合给旧纸回潮。刚把那卷清末小楷托完，门口那只橘猫又来蹭暖气了。"
-                loc = "上海 · 富民路素纸斋"
-            elif "周叙白" in name:
-                text = "跨海段风浪限速，晚点四十分钟。吧台留了热姜茶，零点后失物箱在老地方。"
-                loc = "夜航三号 · 餐车"
-            elif "梁清禾" in name:
-                text = "车厢信号断断续续，窗外只剩海面反光。倒是很适合画两笔草图。"
-                loc = "夜航三号 · 3A软卧"
-            elif "程雾" in name:
-                text = "刚换完一卷黑白胶片，今晚这趟车上的人，个个都像藏着事。"
-                loc = "夜航三号 · 走廊连接处"
-            else:
-                loc = ("多人世界 · " + wname) if wname else "跨领域"
-            tag = ("关联角色 · " + wname) if wname else ""
-            conn.execute(
-                "INSERT INTO moments_posts(user_id, author_type, persona_id, world_id, author_name, tag, text, images_json, location, likes_json, liked_by_me, created_at) "
-                "VALUES (?, 'persona', ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?)",
-                (
-                    uid, int(p["id"]), wid, name, tag, text, loc,
-                    json.dumps(["我"] if idx == 0 else [], ensure_ascii=False),
-                    1 if idx == 0 else 0,
-                    ts - (idx + 1) * 1800,
-                ),
-            )
-            seeded += 1
-        if seeded:
-            first_p = personas[0]
-            conn.execute(
-                "INSERT INTO moments_posts(user_id, author_type, persona_id, world_id, author_name, tag, text, images_json, location, likes_json, liked_by_me, created_at) "
-                "VALUES (?, 'me', ?, 0, '我', '我发出的', ?, '[]', '跨领域', ?, 0, ?)",
-                (
-                    uid, int(first_p["id"]),
-                    "来到跨领域的第一天，打个卡记录一下。",
-                    json.dumps([first_p["name"]], ensure_ascii=False),
-                    ts - 7200,
-                ),
-            )
+        with _db_lock, db() as conn:
+            cnt = conn.execute("SELECT COUNT(*) FROM moments_posts WHERE user_id = ?", (uid,)).fetchone()[0]
+            if int(cnt or 0) > 0:
+                return
+            for idx, (job, moment) in enumerate(zip(jobs, moments)):
+                if not moment or not clean_text(moment.get("text"), 400):
+                    continue
+                loc = clean_text(moment.get("location"), 60) or (
+                    ("多人世界 · " + job["wname"]) if job["wname"] else "跨领域"
+                )
+                tag = ("关联角色 · " + job["wname"]) if job["wname"] else ""
+                conn.execute(
+                    "INSERT INTO moments_posts(user_id, author_type, persona_id, world_id, author_name, tag, text, images_json, location, likes_json, liked_by_me, created_at) "
+                    "VALUES (?, 'persona', ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?)",
+                    (
+                        uid, job["pid"], job["wid"], job["name"], tag,
+                        clean_text(moment.get("text"), 400), loc,
+                        json.dumps(["我"] if idx == 0 else [], ensure_ascii=False),
+                        1 if idx == 0 else 0,
+                        ts - (idx + 1) * 1800,
+                    ),
+                )
+                seeded += 1
+            if seeded:
+                first_p = personas[0]
+                conn.execute(
+                    "INSERT INTO moments_posts(user_id, author_type, persona_id, world_id, author_name, tag, text, images_json, location, likes_json, liked_by_me, created_at) "
+                    "VALUES (?, 'me', ?, 0, '我', '我发出的', ?, '[]', '跨领域', ?, 0, ?)",
+                    (
+                        uid, int(first_p["id"]),
+                        "来到跨领域的第一天，打个卡记录一下。",
+                        json.dumps([first_p["name"]], ensure_ascii=False),
+                        ts - 7200,
+                    ),
+                )
 
     def _serialize_moments(self, conn: sqlite3.Connection, uid: int, persona_id: int = 0, mine_only: bool = False) -> List[Dict[str, Any]]:
         personas = list_personas(conn, uid)
@@ -8980,10 +9128,61 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             pid = 0
         mine_only = (qs.get("mine") or ["0"])[0] in ("1", "true", "yes")
+        self._seed_moments_if_needed(uid)
         with _db_lock, db() as conn:
-            self._seed_moments_if_needed(conn, uid)
             items = self._serialize_moments(conn, uid, persona_id=pid, mine_only=mine_only)
         return self.send_json(200, {"items": items})
+
+    def api_persona_moment_generate(self, pid: int) -> None:
+        """让角色按自己的角色卡发一条「日常」朋友圈（可带配图）。"""
+        u = self.require_verified()
+        uid = int(u["id"])
+        body = self.read_json()
+        with_image = bool(body.get("with_image"))
+        with _db_lock, db() as conn:
+            row = get_persona(conn, pid, uid)
+            card = card_from_row(row)
+            last = conn.execute(
+                "SELECT COALESCE(MAX(created_at), 0) FROM moments_posts "
+                "WHERE user_id = ? AND author_type = 'persona' AND persona_id = ?",
+                (uid, pid),
+            ).fetchone()[0]
+        if last and now_ts() - int(last) < 30:
+            raise ApiError(429, "TA 刚发过动态，30 秒后再让 TA 发吧。")
+        moment = generate_persona_moment(card)
+        if not moment:
+            log_upstream_502("moment", moment_chain(), "角色动态没有生成出可用文案",
+                             {"user_id": uid, "persona_id": pid})
+            raise ApiError(502, "TA 这次没想好发什么，稍后再试。")
+        images: List[str] = []
+        image_error = ""
+        if with_image and moment.get("image"):
+            try:
+                raw_img, mime = generate_image(str(moment["image"]), "1K")
+                data_url = "data:%s;base64,%s" % (mime, base64.b64encode(raw_img).decode("ascii"))
+                with _db_lock, db() as conn:
+                    url = self._save_moment_image_data_url(conn, uid, data_url)
+                    if url:
+                        images.append(url)
+            except Exception as e:
+                image_error = str(e)[:120]
+                print("moment image failed:", image_error, flush=True)
+        ts = now_ts()
+        with _db_lock, db() as conn:
+            cur = conn.execute(
+                "INSERT INTO moments_posts(user_id, author_type, persona_id, world_id, author_name, tag, text, images_json, location, likes_json, liked_by_me, created_at) "
+                "VALUES (?, 'persona', ?, 0, ?, '', ?, ?, ?, '[]', 0, ?)",
+                (uid, pid, str(moment.get("name") or clean_text(row["name"], 60) or "角色"),
+                 clean_text(moment["text"], 400), json.dumps(images, ensure_ascii=False),
+                 clean_text(moment.get("location"), 60) or "跨领域", ts),
+            )
+            new_id = int(cur.lastrowid)
+            items = self._serialize_moments(conn, uid, persona_id=pid, mine_only=False)
+        item = next((x for x in items if int(x.get("id") or 0) == new_id), None)
+        return self.send_json(200, {
+            "ok": True, "item": item, "model": moment.get("model", ""),
+            "image_error": image_error,
+        })
 
     def api_moments_create(self) -> None:
         u = self.require_verified()

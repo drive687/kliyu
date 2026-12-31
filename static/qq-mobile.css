@@ -1360,6 +1360,43 @@
     border-bottom: 1px solid var(--qqm-line);
   }
 
+  /* 0.12.169：让 TA 按角色卡自己发一条日常朋友圈（可配图） */
+  .qqm-moment-ai-bar {
+    display: flex;
+    align-items: center;
+    gap: calc(8 * var(--qqm-k));
+    padding: calc(10 * var(--qqm-k)) calc(14 * var(--qqm-k));
+    background: var(--qqm-surface);
+    border-bottom: 1px solid var(--qqm-line);
+  }
+
+  .qqm-moment-ai-bar .qqm-btn-sec {
+    flex: 1;
+    height: calc(36 * var(--qqm-k));
+    padding: 0 calc(14 * var(--qqm-k));
+    font-size: calc(13 * var(--qqm-k));
+  }
+
+  .qqm-moment-ai-bar .qqm-btn-sec:disabled {
+    opacity: 0.55;
+  }
+
+  .qqm-moment-ai-chk {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(4 * var(--qqm-k));
+    font-size: calc(12.5 * var(--qqm-k));
+    color: var(--qqm-ink-2);
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+
+  .qqm-moment-ai-chk input {
+    width: calc(15 * var(--qqm-k));
+    height: calc(15 * var(--qqm-k));
+    margin: 0;
+  }
+
   .qqm-moment-post {
     display: flex;
     gap: calc(10 * var(--qqm-k));
