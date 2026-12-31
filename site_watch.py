@@ -14,9 +14,13 @@ health_check.py 的 5 分钟 cron 继续负责通用站点/服务/磁盘/证书�
 
 同一组告警 6 小时内只推一次；问题出了 60 分钟滚动窗口就自动清掉状态，
 下一次新问题会立刻推。不会因为一条旧的 5xx 留在全天日志里而每 6 小时重推。
+
+0.12.161：5xx 按「已经推送过的具体事件」去重；窗口滚动让旧的 5xx 掉出去时
+（问题列表变短、signature 变了）不算新问题，不再重复推送旧账。
 """
 from __future__ import annotations
 
+import ast
 import datetime as dt
 import hashlib
 import json
@@ -155,30 +159,67 @@ def _message(issues: list[str], stats: dict) -> str:
     return "\n".join(lines)
 
 
+def _events_from_old_state(state: dict) -> set:
+    """旧版 state 没有 http5 字段：从 issues 的 "业务 5xx：[...]" 里把旧事件读回来。"""
+    out: set = set()
+    for it in state.get("issues") or []:
+        if isinstance(it, str) and it.startswith("业务 5xx："):
+            try:
+                vals = ast.literal_eval(it.split("：", 1)[1])
+                if isinstance(vals, (list, tuple)):
+                    out.update(str(x) for x in vals)
+            except Exception:
+                pass
+    return out
+
+
 def main() -> int:
     now = time.time()
     since_ts = max(SINCE, int(now - WINDOW_SEC))
-    issues, stats = _db_checks(since_ts)
-    log_issues, http5 = _log_checks(since_ts)
-    issues.extend(log_issues)
+    db_issues, stats = _db_checks(since_ts)
+    _log_issues, http5 = _log_checks(since_ts)
     stats["http5"] = len(http5)
-    if not issues:
+    if not db_issues and not http5:
         _save_state({})
         print(now_text(), "OK", json.dumps(stats, ensure_ascii=False), flush=True)
         return 0
 
-    sig = _signature(issues)
     state = _load_state()
-    if state.get("signature") == sig and now - float(state.get("sent_at") or 0) < THROTTLE_SEC:
-        print(now_text(), "ALERT THROTTLED", json.dumps(issues, ensure_ascii=False)[:500], flush=True)
+    sent_at = float(state.get("sent_at") or 0)
+    if "http5" in state:
+        old5 = set(state.get("http5") or [])
+    else:
+        old5 = _events_from_old_state(state)   # 升级前旧格式
+    new5 = [x for x in http5 if x not in old5]
+
+    # 分类型判断：5xx 只看「新冒出来的具体事件」；窗口滚动掉出去的不算新问题。
+    # 其它问题（例如连续相同用户消息）仍旧按 signature + 6 小时节流。
+    db_sig = _signature(db_issues) if db_issues else ""
+    db_throttled = bool(db_issues) and state.get("dup_sig") == db_sig \
+        and sent_at and now - sent_at < THROTTLE_SEC
+    send_issues: list[str] = []
+    if new5:
+        send_issues.append("业务 5xx：%s" % new5[:10])
+    if db_issues and not db_throttled:
+        send_issues.extend(db_issues)
+
+    if not send_issues:
+        # 没有新东西，只是 5xx 列表因窗口滚动变短：更新 seen，别再推一次。
+        state["http5"] = http5
+        state["dup_sig"] = db_sig
+        _save_state(state)
+        shown = (["业务 5xx：%s" % http5] if http5 else []) + db_issues
+        print(now_text(), "ALERT THROTTLED", json.dumps(shown, ensure_ascii=False)[:500], flush=True)
         return 1
 
-    ok = _notify(_message(issues, stats))
+    sig = _signature(send_issues)
+    ok = _notify(_message(send_issues, stats))
     if ok:
-        _save_state({"signature": sig, "sent_at": now, "issues": issues[:10]})
-        print(now_text(), "ALERT SENT_TO_WUXIAN", json.dumps(issues, ensure_ascii=False)[:500], flush=True)
+        _save_state({"signature": sig, "sent_at": now, "issues": send_issues[:10],
+                     "http5": http5, "dup_sig": db_sig})
+        print(now_text(), "ALERT SENT_TO_WUXIAN", json.dumps(send_issues, ensure_ascii=False)[:500], flush=True)
     else:
-        print(now_text(), "ALERT NOTIFY_FAILED", json.dumps(issues, ensure_ascii=False)[:500], flush=True)
+        print(now_text(), "ALERT NOTIFY_FAILED", json.dumps(send_issues, ensure_ascii=False)[:500], flush=True)
     return 1
 
 

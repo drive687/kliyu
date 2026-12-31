@@ -77,8 +77,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.169：角色朋友圈按角色卡生成日常（可配图）；同段回复重复去重。
-BUILD = "0.12.169-2026-12-31"
+# 0.12.170：合并 staging（0.12.168/0.12.169）与正式 0.12.160/0.12.161，统一上线正式。
+BUILD = "0.12.170-2026-12-31"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -353,6 +353,10 @@ PARSE_TIMEOUT = 300
 CHAT_STREAM_TIMEOUT = 300
 IMAGE_GENERATE_TIMEOUT = 600
 UPSTREAM_TEXT_TIMEOUT = 300
+# 0.12.160：connect timeout 之前是 10 秒，但 urllib3 在 conn.request() 发请求体的
+# 阶段也拿它当 socket 写超时（直到 getresponse() 前才换成 read timeout）。上游一忙
+# 就会在 10 秒报 "The write operation timed out" → 502。放宽到 30 秒。
+UPSTREAM_CONNECT_TIMEOUT = 30
 # 0.12.69：记忆整理不能再用会「长考」的 DeepSeek Flash。导入稍长（或稍复杂）
 # 的旧对话时，reasoning_tokens 会把 max_tokens 全部吃掉，正文被截断成空串，
 # 导入就报「记忆整理失败」。
@@ -2877,6 +2881,15 @@ def looks_like_transport_failure(err: Any) -> bool:
     ))
 
 
+def looks_like_write_timeout(err: Any) -> bool:
+    """请求体还没写完就 socket 写超时。
+
+    这时候请求体没有完整送到上游，上游不可能已经拿到这个请求，可以换一条
+    连接重试一次；读超时 / 连接重置仍然是「结果未知」，不能重试。
+    """
+    return "write operation timed out" in str(err).lower()
+
+
 _REQUEST_ID_RE = re.compile(r"request[-_ ]?id\s*[:：]?\s*([A-Za-z0-9_.:-]{6,})", re.I)
 
 
@@ -3012,23 +3025,37 @@ def upstream_open(
     }
     sess = _get_upstream_session()
     if sess is not None:
-        try:
-            resp = sess.post(url, data=body, headers=headers, stream=stream, timeout=(10, timeout))
-        except Exception as e:
-            # 超时 / 连接断开：这个请求可能已被上游接单，结果未知，不能再发一次。
-            raise UpstreamTransportError("上游连接失败：%s" % str(e)[:160])
+        resp = None
+        for attempt in range(2):
+            try:
+                resp = sess.post(url, data=body, headers=headers, stream=stream,
+                                 timeout=(UPSTREAM_CONNECT_TIMEOUT, timeout))
+                break
+            except Exception as e:
+                if attempt == 0 and looks_like_write_timeout(e):
+                    # 0.12.160：只是请求体没写完的写超时 → 上游没拿到完整请求，安全重试一次。
+                    # 别的传输失败（读超时 / 连接断开）可能已被上游接单，仍然不重试。
+                    time.sleep(0.3)
+                    continue
+                raise UpstreamTransportError("上游连接失败：%s" % str(e)[:160])
+        if resp is None:
+            raise UpstreamTransportError("上游连接失败：重试后仍没有响应")
         if resp.status_code >= 400:
             text = resp.text
             resp.close()
             raise UpstreamError("上游 %s：%s" % (resp.status_code, _upstream_message_from_text(text)))
         return resp
     req = urllib.request.Request(url, data=body, method="POST", headers=headers)
-    try:
-        return urllib.request.urlopen(req, timeout=timeout)
-    except urllib.error.HTTPError as e:
-        raise UpstreamError("上游 %s：%s" % (e.code, _upstream_message_from_error(e)))
-    except Exception as e:
-        raise UpstreamTransportError("上游连接失败：%s" % str(e)[:160])
+    for attempt in range(2):
+        try:
+            return urllib.request.urlopen(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            raise UpstreamError("上游 %s：%s" % (e.code, _upstream_message_from_error(e)))
+        except Exception as e:
+            if attempt == 0 and looks_like_write_timeout(e):
+                time.sleep(0.3)
+                continue
+            raise UpstreamTransportError("上游连接失败：%s" % str(e)[:160])
 
 
 def upstream_text(
@@ -3156,7 +3183,8 @@ def generate_image(prompt: str, size: str) -> Tuple[bytes, str]:
     try:
         if requests is not None:
             r = requests.post(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                              headers=headers, timeout=(10, IMAGE_GENERATE_TIMEOUT))
+                              headers=headers,
+                              timeout=(UPSTREAM_CONNECT_TIMEOUT, IMAGE_GENERATE_TIMEOUT))
             if r.status_code >= 400:
                 raise UpstreamError("生图上游 %s：%s" % (
                     r.status_code, _upstream_message_from_text(r.text[:800])))
