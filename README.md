@@ -1830,3 +1830,12 @@ kuayulingyu/
 - 存量数据迁移仅更新未手动改过的默认行（同时排除 `0.12.147` 之前玩家已手动选择 `gemini-3.8-flash` 的角色/世界），保留全部玩家手动选择的模型。
 - `UPDATE_NOTICE_ID` 更新为 `2026-12-29-default-claude-sonnet`，更新公告追加：`⑥ 模型已更换为 Claude，老师可手动选择模型。`
 - 版本：`BUILD = "0.12.159-2026-12-29"` / `FRONTEND_VERSION = "0.12.159"` / `index.html` 10 处 `?v=0.12.159` / SW `kliyu-v98-default-claude`。
+
+## 0.12.168（2026-12-31）：下架失效 GLM 5.3 Flash 两枚 + 记忆整理模型链 + 手机输入框自动放大（仅 staging）
+
+- 上游体检实测：`glm-5.3-flashx` 还在定价目录/service-status（healthy）/v1/models 里，但真实调用 503「模型不存在或暂未上架」；`glm-5.3-flash` 已不在 `/api/pricing`。两个都加入 `DISABLED_CHAT_MODELS`（`/api/models` 23 → 22），历史价目行保留；旧角色指到它们会回默认 Claude。
+- 记忆整理：`MEMORY_MODEL` 默认改 `gemini-3.8-flash`，新增 `MEMORY_FALLBACK_MODEL=gpt-6.2-sol`，链 `gemini-3.8-flash → gpt-6.2-sol → deepseek-flash`；`_summarize_memory` 沿链走（明确报错/两次解析不出 → 下一只；transport error 不重发不换链）；`memory_failures.log` 记录实际失败的模型。**根因**：原 `MEMORY_MODEL=glm-5.3-flashx` 被上游下架，单模型无链，每次 503 → 记忆永远 pending。
+- 辅助模型默认一起换：`PARSE_MODEL`/`CREATIVE_MODEL=gpt-6.2-sol`（fallback `gemini-3.8-flash` → deepseek），`IMAGE_DESCRIBE_MODEL=gemini-3.8-flash` + `IMAGE_DESCRIBE_FALLBACK_MODEL=claude-sonnet-5-5`（识图有链、按实际模型计费）。`/api/health` 新增 `memory_model` / `memory_chain` / `image_describe_model` / `image_describe_chain`。
+- 手机输入框：≤760px 的可输入控件强制 `font-size:16px`（iOS Safari 对 <16px 输入框聚焦会自动放大整页）；`applyAdaptiveScale()` 的 h 改 `window.innerHeight`（原来 `screen.height` 永远整屏 → 矮屏不生效），双指放大时不重算；`focusout` 后 scale>1 时临时 `maximum-scale=1` 复位、120ms 恢复（不永久禁用缩放）。
+- 版本：`BUILD=0.12.168-2026-12-31` / `FRONTEND_VERSION=0.12.168` / index 10 处 `?v=0.12.168` / SW `kliyu-v102-ios-zoom-models-memory`。
+- 只上 staging（`origin/dev f4a4d97`）；正式 `/opt/kliyu` 没动。**上线正式时还要删掉正式 app.env 里 4 个 `KY_*=glm-5.3-flash` 的临时 override**（0.12.160 留下的），并记得把正式 0.12.160/0.12.161 两个提交合回 dev（这次 staging 基线不含）。
