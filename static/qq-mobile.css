@@ -1571,6 +1571,33 @@
     font-weight: 600;
   }
 
+  .qqm-moment-comment {
+    display: flex;
+    align-items: flex-start;
+    gap: calc(6 * var(--qqm-k));
+  }
+
+  .qqm-moment-comment-main {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .qqm-moment-reply-to {
+    color: var(--qqm-ink-3);
+    font-weight: 400;
+  }
+
+  .qqm-moment-comment-reply {
+    flex: 0 0 auto;
+    border: 0;
+    background: none;
+    color: var(--qqm-ink-3);
+    font-family: inherit;
+    font-size: calc(11 * var(--qqm-k));
+    padding: calc(1 * var(--qqm-k)) 0 0;
+    cursor: pointer;
+  }
+
   html.ky-dark .qqm-moment-comment strong {
     color: #7cb7ff;
   }

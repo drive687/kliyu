@@ -77,8 +77,33 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.176：聊天备选从 1 条扩到 7 条；401/503/空回/首包前超时按链切换；切换时提示用户。
-BUILD = "0.12.176-2026-12-31"
+# 0.12.177：朋友圈评论可回复（角色自动追评） + 2027 跨年 00:00 定时活动。
+BUILD = "0.12.177-2026-12-31"
+# 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
+NEWYEAR_2027_AT = 1798732800
+
+NEWYEAR_2027_SCHEMA = """
+CREATE TABLE IF NOT EXISTS newyear_2027_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    persona_id INTEGER NOT NULL,
+    message_text TEXT NOT NULL DEFAULT '',
+    moment_text TEXT NOT NULL DEFAULT '',
+    moment_location TEXT NOT NULL DEFAULT '',
+    image_id INTEGER NOT NULL DEFAULT 0,
+    image_prompt TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT '',
+    prepared_at INTEGER NOT NULL DEFAULT 0,
+    message_id INTEGER NOT NULL DEFAULT 0,
+    moment_post_id INTEGER NOT NULL DEFAULT 0,
+    delivered_at INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    UNIQUE(user_id, persona_id)
+);
+CREATE INDEX IF NOT EXISTS idx_newyear_2027_queue_delivery
+    ON newyear_2027_queue(delivered_at, message_id, moment_post_id);
+"""
+
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -1187,7 +1212,9 @@ CREATE TABLE IF NOT EXISTS moments_comments (
     user_id INTEGER NOT NULL,
     author_name TEXT NOT NULL DEFAULT '',
     text TEXT NOT NULL DEFAULT '',
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    reply_to_comment_id INTEGER NOT NULL DEFAULT 0,
+    persona_id INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_moments_comments_post ON moments_comments(post_id, id ASC);
 CREATE TABLE IF NOT EXISTS moments_images (
@@ -1351,16 +1378,22 @@ def init_db() -> None:
             conn.execute("ALTER TABLE feedback ADD COLUMN reply TEXT NOT NULL DEFAULT ''")
         if "reply_at" not in fcols:
             conn.execute("ALTER TABLE feedback ADD COLUMN reply_at INTEGER NOT NULL DEFAULT 0")
+        mccols = {r[1] for r in conn.execute("PRAGMA table_info(moments_comments)").fetchall()}
+        if "reply_to_comment_id" not in mccols:
+            conn.execute("ALTER TABLE moments_comments ADD COLUMN reply_to_comment_id INTEGER NOT NULL DEFAULT 0")
+        if "persona_id" not in mccols:
+            conn.execute("ALTER TABLE moments_comments ADD COLUMN persona_id INTEGER NOT NULL DEFAULT 0")
         phone_engine.init_phone_schema(conn)
         phone_engine.reap_expired_phone_holds(conn)
         proactive_engine.init_proactive_schema(conn)
         proactive_engine.ensure_vapid_keys(conn)
         world_engine.init_world_schema(conn)
+        conn.executescript(NEWYEAR_2027_SCHEMA)
         seed_admin(conn)
         conn.execute("PRAGMA journal_mode = WAL")
     _ensure_phone_reaper_thread()
     _ensure_proactive_scheduler_thread()
-    _ensure_proactive_scheduler_thread()
+    _ensure_newyear_2027_thread()
 
 
 def seed_admin(conn: sqlite3.Connection) -> None:
@@ -3441,6 +3474,155 @@ def generate_moment_reaction(card: Dict[str, Any], post_text: str) -> Optional[D
     return None
 
 
+# 0.12.177 · 朋友圈评论可回复：玩家回复了某个角色的评论（或在角色的动态下评论），
+# 该角色按人设在后台自动追评一句。
+MOMENT_COMMENT_REPLY_PROMPT = """你是「跨领域」的角色。玩家刚在朋友圈回复了你的评论（或在你发的动态下评论了你）。请按角色卡的性格、语气和你们的关系，回一句像角色本人随手写的追评。
+
+只输出一个 JSON 对象，不要解释、不要 Markdown、不要代码围栏：
+{"text": "评论回复"}
+
+要求：
+1. 8–60 个汉字，一句或两句，有来有回，具体、自然。
+2. 不要助手腔，不要“作为 AI”，不要总结，不要加角色名、@或引号，不要重复玩家原话。
+3. 用角色本人的口吻；不要编造玩家没说过的话，可以接住刚聊到的内容。
+4. 只写朋友圈评论，不写大段动作/场景旁白。"""
+
+
+def generate_moment_comment_reply(card: Dict[str, Any], post_text: str, thread_text: str) -> Optional[Dict[str, str]]:
+    """角色对玩家在朋友圈的评论/回复，写一条短追评。失败返回 None。"""
+    if not isinstance(card, dict):
+        return None
+    fields = {k: card.get(k) for k in _MOMENT_CARD_FIELDS if card.get(k)}
+    ex = card.get("examples")
+    if isinstance(ex, list) and ex:
+        fields["examples"] = ex[:2]
+    if not fields.get("name"):
+        return None
+    user = (
+        "【角色卡】\n" + json.dumps(fields, ensure_ascii=False) + "\n\n"
+        "【朋友圈正文】\n" + (clean_text(post_text, 800) or "（配图动态）") + "\n\n"
+        "【评论区（按时间顺序，玩家=玩家，其他名字=角色）】\n" + clean_text(thread_text, 1800) + "\n\n"
+        "请写你要发在这一条下面的回复："
+    )
+    base_messages = [
+        {"role": "system", "content": MOMENT_COMMENT_REPLY_PROMPT},
+        {"role": "user", "content": user},
+    ]
+    for model in moment_chain():
+        messages = list(base_messages)
+        for attempt in range(2):
+            try:
+                raw = upstream_text(messages, model, max_tokens=800,
+                                    temperature=0.8 if attempt == 0 else 0.5, timeout=120)
+            except UpstreamTransportError as e:
+                print("moment comment reply failed (transport): model=%s %s" % (model, str(e)[:160]),
+                      flush=True)
+                return None
+            except Exception as e:
+                print("moment comment reply failed: model=%s %s" % (model, str(e)[:160]), flush=True)
+                break
+            data = extract_json_object(raw)
+            text = clean_text(data.get("text") if isinstance(data, dict) else "", 220)
+            if text:
+                return {"text": text, "model": model}
+            if attempt == 0:
+                messages = messages + [{
+                    "role": "user",
+                    "content": "请只输出一个严格合法的 JSON 对象，包含 text 一个字段。",
+                }]
+    return None
+
+
+# 0.12.177 · 2027 跨年活动：每个聊过天的角色在 2027-01-01 00:00:00 给玩家
+# 发一条主动消息，并在朋友圈发一条带图 + @玩家的跨年动态。全部提前生成，零点只投递。
+NEWYEAR_2027_PROMPT = """你是「跨领域」的角色。现在是北京时间 2027 年 1 月 1 日 00:00，跨年刚过。请以角色本人身份，为玩家准备两条跨年内容：
+
+1. message：一条你主动发给玩家的跨年消息（会直接弹在聊天窗，是主动发信息，不是回复）。
+2. moment_text：一条你发在朋友圈的跨年动态正文。
+3. image：这条朋友圈配图的画面描述。
+4. location：可选，简短地点（不知道就空）。
+
+只输出一个严格 JSON 对象，不要解释、不要 Markdown、不要代码围栏：
+{"message":"...","moment_text":"...","image":"...","location":"..."}
+
+要求：
+- message 15–60 个汉字，像零点你主动想到玩家时发的消息；用角色本人的口吻，不要括号动作/环境旁白，不要客服祝福。可以自然提到你们聊过的近况或共同记忆（没有就不硬编）。
+- moment_text 50–180 字，是角色自己发朋友圈的口吻，必须与玩家有关：提到“你”、你们一起跨年/这一年的某件事，不能是泛泛的新年祝福。不要写“@”或玩家真名（系统会统一加上 @玩家）；不要复述角色简介。
+- image 写 30–100 字的中文画面描述，要贴合这条朋友圈，有跨年氛围以及与玩家相关的场景；不要真实明星/品牌，不要文字水印。
+- 全部从角色卡的性格、职业、说话习惯长出来；不要写角色名前缀，不要解释。"""
+
+
+def _newyear_2027_card_fields(card: Dict[str, Any]) -> Dict[str, Any]:
+    fields = {k: card.get(k) for k in _MOMENT_CARD_FIELDS if card.get(k)}
+    ex = card.get("examples")
+    if isinstance(ex, list) and ex:
+        fields["examples"] = ex[:3]
+    return fields
+
+
+def generate_newyear_2027_payload(card: Dict[str, Any], memory: Optional[Dict[str, Any]] = None,
+                                   recent_messages: Optional[List[Dict[str, Any]]] = None,
+                                   player_name: str = "") -> Optional[Dict[str, str]]:
+    """生成跨年主动消息 + 朋友圈动态 + 配图描述；失败返回 None。"""
+    if not isinstance(card, dict) or not card.get("name"):
+        return None
+    fields = _newyear_2027_card_fields(card)
+    parts = ["【角色卡】\n" + json.dumps(fields, ensure_ascii=False)]
+    if player_name:
+        parts.append("【玩家的称呼】" + player_name)
+    if memory:
+        summary = clean_text(memory.get("summary"), 600)
+        state = clean_text(memory.get("state"), 200)
+        if summary:
+            parts.append("【你们之间的记忆】" + summary)
+        if state:
+            parts.append("【当前关系状态】" + state)
+    if recent_messages:
+        lines = []
+        for m in recent_messages[-8:]:
+            who = "玩家" if m.get("role") == "user" else str(card.get("name") or "角色")
+            txt = clean_text(m.get("content"), 180)
+            if txt:
+                lines.append(who + "：" + txt)
+        if lines:
+            parts.append("【最近聊天】\n" + "\n".join(lines))
+    base_messages = [
+        {"role": "system", "content": NEWYEAR_2027_PROMPT},
+        {"role": "user", "content": "\n\n".join(parts) + "\n\n请写 2027 年 1 月 1 日 00:00 的跨年内容："},
+    ]
+    for model in moment_chain():
+        messages = list(base_messages)
+        for attempt in range(2):
+            try:
+                raw = upstream_text(messages, model, max_tokens=2200,
+                                    temperature=0.85 if attempt == 0 else 0.55, timeout=120)
+            except UpstreamTransportError as e:
+                print("newyear 2027 generate failed (transport): model=%s %s" % (model, str(e)[:160]),
+                      flush=True)
+                return None
+            except Exception as e:
+                print("newyear 2027 generate failed: model=%s %s" % (model, str(e)[:160]), flush=True)
+                break
+            data = extract_json_object(raw)
+            if isinstance(data, dict):
+                message = clean_text(data.get("message"), 120)
+                moment_text = clean_text(data.get("moment_text"), 360)
+                if message and moment_text:
+                    return {
+                        "message": message,
+                        "moment_text": moment_text,
+                        "image": clean_text(data.get("image"), 260),
+                        "location": clean_text(data.get("location"), 40),
+                        "model": model,
+                    }
+            if attempt == 0:
+                messages = messages + [{
+                    "role": "user",
+                    "content": "请只输出一个严格合法的 JSON 对象，包含 message / moment_text / image / location。",
+                }]
+    return None
+
+
 def _photo_style(raw: Any) -> str:
     s = clean_text(raw, 40).lower()
     if "editorial" in s or "艺术" in s or "写真" in s or "大片" in s or "摆拍" in s:
@@ -3817,6 +3999,9 @@ _MOMENTS_SEED_LOCK = threading.Lock()
 # 0.12.173：玩家发动态后，互动过的角色在后台自动点赞/评论。
 _MOMENT_REACTION_BUSY: set = set()
 _MOMENT_REACTION_LOCK = threading.Lock()
+# 0.12.177：玩家回复评论后，对应角色在后台自动回一句；key=玩家评论 id，value=post id。
+_MOMENT_COMMENT_REPLY_BUSY: Dict[int, int] = {}
+_MOMENT_COMMENT_REPLY_LOCK = threading.Lock()
 _db_lock = threading.RLock()
 # 24MB 文件 base64 JSON 读入的实测峰值约 159MB/次，并发太多会吃光 1.6GB 主机
 # 的余量。最多同时跑 2 个旧对话整理（其余 429，稍后再试）。
@@ -9198,12 +9383,17 @@ class Handler(BaseHTTPRequestHandler):
                 f"SELECT * FROM moments_comments WHERE post_id IN ({qmarks}) ORDER BY id ASC",
                 post_ids,
             ).fetchall()
+            comment_authors = {int(cr["id"]): (cr["author_name"] or "我") for cr in crows}
             for cr in crows:
+                rid = int(cr["reply_to_comment_id"] or 0)
                 comments_map.setdefault(int(cr["post_id"]), []).append({
                     "id": int(cr["id"]),
                     "author_name": cr["author_name"] or "我",
                     "text": cr["text"] or "",
                     "created_at": int(cr["created_at"] or 0),
+                    "reply_to_comment_id": rid,
+                    "reply_to_name": comment_authors.get(rid, ""),
+                    "persona_id": int(cr["persona_id"] or 0),
                 })
         me_avatar = ""
         try:
@@ -9253,6 +9443,7 @@ class Handler(BaseHTTPRequestHandler):
                 "liked_by_me": bool(r["liked_by_me"]),
                 "comments": comments_map.get(int(r["id"]), []),
                 "reaction_pending": int(r["id"]) in _MOMENT_REACTION_BUSY,
+                "comment_reply_pending": int(r["id"]) in _MOMENT_COMMENT_REPLY_BUSY.values(),
                 "created_at": int(r["created_at"] or 0),
             })
         return out
@@ -9418,12 +9609,89 @@ class Handler(BaseHTTPRequestHandler):
                     ).fetchone()
                     if not exists:
                         conn.execute(
-                            "INSERT INTO moments_comments(post_id, user_id, author_name, text, created_at) "
-                            "VALUES (?, ?, ?, ?, ?)",
-                            (post_id, uid, nm, cmt, now_ts()),
+                            "INSERT INTO moments_comments(post_id, user_id, author_name, text, created_at, persona_id) "
+                            "VALUES (?, ?, ?, ?, ?, ?)",
+                            (post_id, uid, nm, cmt, now_ts(), int(p["id"])),
                         )
                 print("moment reaction: post=%d %s like=%s comment=%s" % (
                     post_id, nm, bool(r.get("like")), bool(cmt)), flush=True)
+
+    def _start_moment_comment_reply(self, uid: int, post_id: int,
+                                    comment_id: int, target_pid: int) -> None:
+        """0.12.177：玩家回复评论后，让被回复的角色在后台自动追评。"""
+        with _MOMENT_COMMENT_REPLY_LOCK:
+            if comment_id in _MOMENT_COMMENT_REPLY_BUSY:
+                return
+            _MOMENT_COMMENT_REPLY_BUSY[comment_id] = post_id
+
+        def _worker() -> None:
+            try:
+                self._moment_comment_reply_worker(uid, post_id, comment_id, target_pid)
+            except Exception:
+                traceback.print_exc()
+            finally:
+                with _MOMENT_COMMENT_REPLY_LOCK:
+                    _MOMENT_COMMENT_REPLY_BUSY.pop(comment_id, None)
+
+        threading.Thread(target=_worker, daemon=True,
+                         name="ky-moment-comment-%d" % comment_id).start()
+
+    def _moment_comment_reply_worker(self, uid: int, post_id: int,
+                                      comment_id: int, target_pid: int) -> None:
+        with _db_lock, db() as conn:
+            post = conn.execute(
+                "SELECT text FROM moments_posts WHERE id = ? AND user_id = ?", (post_id, uid)
+            ).fetchone()
+            if not post:
+                return
+            prow = conn.execute(
+                "SELECT * FROM personas WHERE id = ? AND owner_id = ?", (target_pid, uid)
+            ).fetchone()
+            if not prow:
+                return
+            card = card_from_row(prow)
+            name = clean_text(prow["name"], 60) or "角色"
+            crows = conn.execute(
+                "SELECT id, author_name, text, reply_to_comment_id FROM moments_comments "
+                "WHERE post_id = ? ORDER BY id ASC", (post_id,)
+            ).fetchall()
+            if not crows:
+                return
+            cmap = {int(c["id"]): (c["author_name"] or "我") for c in crows}
+            lines = []
+            for c in crows[-16:]:
+                label = "玩家" if (c["author_name"] or "") == "我" else (c["author_name"] or "角色")
+                rid = int(c["reply_to_comment_id"] or 0)
+                prefix = ""
+                if rid and rid in cmap:
+                    who = cmap[rid]
+                    prefix = " 回复 " + ("玩家" if who == "我" else who)
+                lines.append("%s%s：%s" % (label, prefix, clean_text(c["text"], 400)))
+            thread_text = "\n".join(lines)
+            post_text = post["text"] or ""
+        res = generate_moment_comment_reply(card, post_text, thread_text)
+        if not res:
+            return
+        cmt = clean_text(res.get("text"), 220)
+        if not cmt:
+            return
+        with _db_lock, db() as conn:
+            # 动态/评论可能在生成时被删掉；只给仍存在的帖子补回复。
+            if not conn.execute(
+                "SELECT 1 FROM moments_posts WHERE id = ? AND user_id = ?", (post_id, uid)
+            ).fetchone():
+                return
+            if conn.execute(
+                "SELECT 1 FROM moments_comments WHERE post_id = ? AND reply_to_comment_id = ? AND persona_id = ?",
+                (post_id, comment_id, target_pid),
+            ).fetchone():
+                return
+            conn.execute(
+                "INSERT INTO moments_comments(post_id, user_id, author_name, text, created_at, reply_to_comment_id, persona_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (post_id, uid, name, cmt, now_ts(), comment_id, target_pid),
+            )
+        print("moment comment reply: post=%d %s -> comment=%d" % (post_id, name, comment_id), flush=True)
 
     def api_persona_moment_generate(self, pid: int) -> None:
         """让角色按自己的角色卡发一条「日常」朋友圈（可带配图）。"""
@@ -9551,17 +9819,63 @@ class Handler(BaseHTTPRequestHandler):
         text = clean_text(body.get("text"), 500)
         if not text:
             raise ApiError(400, "评论内容不能为空。")
+        try:
+            reply_to = int(body.get("reply_to_comment_id") or body.get("reply_to_id") or 0)
+        except Exception:
+            reply_to = 0
+        reply_name = ""
+        reply_pid = 0
         with _db_lock, db() as conn:
-            row = conn.execute("SELECT id FROM moments_posts WHERE id = ? AND user_id = ?", (post_id, uid)).fetchone()
+            row = conn.execute(
+                "SELECT id, author_type, persona_id FROM moments_posts WHERE id = ? AND user_id = ?",
+                (post_id, uid),
+            ).fetchone()
             if not row:
                 raise ApiError(404, "这条动态不存在。")
+            if reply_to > 0:
+                trow = conn.execute(
+                    "SELECT id, author_name, persona_id FROM moments_comments WHERE id = ? AND post_id = ?",
+                    (reply_to, post_id),
+                ).fetchone()
+                if not trow:
+                    raise ApiError(400, "回复的那条评论已经不在了。")
+                reply_name = trow["author_name"] or "我"
+                if int(trow["persona_id"] or 0) > 0:
+                    reply_pid = int(trow["persona_id"])
+                elif reply_name != "我":
+                    # 0.12.177 之前生成的自动评论没有 persona_id，按角色名找回。
+                    rr = conn.execute(
+                        "SELECT id FROM personas WHERE owner_id = ? AND name = ? ORDER BY id DESC LIMIT 1",
+                        (uid, reply_name),
+                    ).fetchone()
+                    if rr:
+                        reply_pid = int(rr["id"])
+            elif (row["author_type"] or "me") == "persona":
+                # 玩家直接在角色动态下评论：发动态的这个角色来回复。
+                reply_pid = int(row["persona_id"] or 0)
+            if reply_pid > 0:
+                owns = conn.execute(
+                    "SELECT 1 FROM personas WHERE id = ? AND owner_id = ?", (reply_pid, uid)
+                ).fetchone()
+                if not owns:
+                    reply_pid = 0
             ts = now_ts()
             cur = conn.execute(
-                "INSERT INTO moments_comments(post_id, user_id, author_name, text, created_at) VALUES (?, ?, '我', ?, ?)",
-                (post_id, uid, text, ts),
+                "INSERT INTO moments_comments(post_id, user_id, author_name, text, created_at, reply_to_comment_id) "
+                "VALUES (?, ?, '我', ?, ?, ?)",
+                (post_id, uid, text, ts, reply_to if reply_to > 0 else 0),
             )
-            comment = {"id": int(cur.lastrowid), "author_name": "我", "text": text, "created_at": ts}
-        return self.send_json(200, {"ok": True, "comment": comment})
+            new_cid = int(cur.lastrowid)
+            comment = {
+                "id": new_cid, "author_name": "我", "text": text, "created_at": ts,
+                "reply_to_comment_id": reply_to if reply_to > 0 else 0,
+                "reply_to_name": reply_name,
+                "persona_id": 0,
+            }
+        if reply_pid > 0:
+            self._start_moment_comment_reply(uid, post_id, new_cid, reply_pid)
+        return self.send_json(200, {"ok": True, "comment": comment,
+                                    "reply_pending": bool(reply_pid > 0)})
 
     def api_moment_image(self, img_id: int) -> None:
         u = self.require_user()
@@ -9786,6 +10100,187 @@ def _ensure_proactive_scheduler_thread() -> None:
 
     t = threading.Thread(target=_loop, name="proactive-scheduler", daemon=True)
     t.start()
+
+
+_newyear_2027_thread_started = False
+_newyear_2027_thread_lock = threading.Lock()
+_newyear_2027_delivery_lock = threading.Lock()
+
+
+def _newyear_2027_eligible_rows(conn: sqlite3.Connection) -> List[sqlite3.Row]:
+    """与玩家有过互动聊天（至少发过一条 user 消息）的所有角色，含玩家自添。"""
+    return conn.execute(
+        """
+        SELECT p.id AS persona_id, p.owner_id AS user_id
+        FROM personas p
+        JOIN users u ON u.id = p.owner_id
+        WHERE EXISTS (
+            SELECT 1 FROM messages m
+            WHERE m.persona_id = p.id AND m.role = 'user'
+        )
+        ORDER BY p.owner_id, p.id
+        """
+    ).fetchall()
+
+
+def _newyear_2027_user_label(row: Any) -> str:
+    """和手机端 displayNameOf 一致：display_name → 邮箱前缀 → 跨领域玩家。"""
+    try:
+        dn = clean_text(row["display_name"], 80).strip()
+    except Exception:
+        dn = ""
+    if dn:
+        return dn
+    try:
+        email = str(row["email"] or "")
+    except Exception:
+        email = ""
+    local = email.split("@")[0].strip() if "@" in email else email.strip()
+    return clean_text(local, 80) or "跨领域玩家"
+
+
+def newyear_2027_deliver_due(now: Optional[int] = None) -> int:
+    """0.12.177：到 2027-01-01 00:00:00（北京时间）才把预生成内容全部投递。
+
+    提前调用严格返回 0；所有 eligible 角色都会有一条主动 message + 一条配图朋友圈。
+    投递写入在同一个事务里完成并标记 delivered_at，重启/重复调用不会重发。
+    """
+    current = int(now if now is not None else now_ts())
+    if current < NEWYEAR_2027_AT:
+        return 0
+    with _newyear_2027_delivery_lock:
+        targets: List[Dict[str, Any]] = []
+        with _db_lock, db() as conn:
+            eligible = _newyear_2027_eligible_rows(conn)
+            # 正常在 23:50/23:57 会预生成；这里有兜底（若最后几分钟新出现聊过的角色）：
+            # 不现场等模型，直接用一句通用跨年文案，保证 00:00 不漏人。
+            for e in eligible:
+                uid = int(e["user_id"]); pid = int(e["persona_id"])
+                q = conn.execute(
+                    "SELECT id FROM newyear_2027_queue WHERE user_id = ? AND persona_id = ?",
+                    (uid, pid),
+                ).fetchone()
+                if not q:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO newyear_2027_queue(user_id, persona_id, message_text, moment_text, model, prepared_at) "
+                        "VALUES (?, ?, ?, ?, 'fallback', ?)",
+                        (uid, pid, "新年快乐。2027 的第一句话，想先和你说。",
+                         "新的一年，也想继续和你一起。", 0),
+                    )
+            rows = conn.execute(
+                "SELECT q.*, p.name AS p_name, u.display_name AS u_display_name, u.email AS u_email "
+                "FROM newyear_2027_queue q "
+                "JOIN personas p ON p.id = q.persona_id AND p.owner_id = q.user_id "
+                "JOIN users u ON u.id = q.user_id "
+                "WHERE q.delivered_at = 0 "
+                "ORDER BY q.id"
+            ).fetchall()
+            for q in rows:
+                uid = int(q["user_id"]); pid = int(q["persona_id"])
+                name = clean_text(q["p_name"], 60) or "角色"
+                msg = clean_text(q["message_text"], 500) or "新年快乐。2027 的第一句话，想先和你说。"
+                body = clean_text(q["moment_text"], 360) or "新的一年，也想继续和你一起。"
+                label = _newyear_2027_user_label({"display_name": q["u_display_name"], "email": q["u_email"]})
+                mention = "@" + label
+                full_text = clean_text(mention + " " + body, 400)
+                img_id = int(q["image_id"] or 0)
+                image_url = ("/api/moments/images/%d" % img_id) if img_id > 0 else "/static/newyear-2027.webp"
+                images_json = json.dumps([image_url], ensure_ascii=False)
+                msg_model = clean_text(q["model"], 80) or "newyear-2027"
+                loc = clean_text(q["moment_location"], 60) or "跨领域"
+                ts = NEWYEAR_2027_AT
+                msg_id = int(q["message_id"] or 0)
+                if msg_id == 0:
+                    meta_obj = {"source": "newyear_2027", "trigger_type": "new_year_2027"}
+                    cur = conn.execute(
+                        "INSERT INTO messages(persona_id, role, content, model, created_at, cost_cents, meta_json) "
+                        "VALUES (?, 'assistant', ?, ?, ?, 0, ?)",
+                        (pid, msg, msg_model, ts, json.dumps(meta_obj, ensure_ascii=False)),
+                    )
+                    msg_id = int(cur.lastrowid)
+                post_id = int(q["moment_post_id"] or 0)
+                if post_id == 0:
+                    cur = conn.execute(
+                        "INSERT INTO moments_posts(user_id, author_type, persona_id, world_id, author_name, tag, text, images_json, location, likes_json, liked_by_me, created_at) "
+                        "VALUES (?, 'persona', ?, 0, ?, '跨年 2027', ?, ?, ?, '[]', 0, ?)",
+                        (uid, pid, name, full_text, images_json, loc, ts),
+                    )
+                    post_id = int(cur.lastrowid)
+                conn.execute(
+                    "UPDATE newyear_2027_queue SET message_id = ?, moment_post_id = ?, delivered_at = ? "
+                    "WHERE id = ?",
+                    (msg_id, post_id, current, int(q["id"])),
+                )
+                conn.execute(
+                    "UPDATE personas SET updated_at = ? WHERE id = ? AND owner_id = ?", (ts, pid, uid)
+                )
+                targets.append({"uid": uid, "pid": pid, "name": name, "message_id": msg_id,
+                                "text": msg, "push_ok": False, "push_status": "not_attempted"})
+
+            if targets:
+                try:
+                    with (DATA_DIR / "newyear_2027_delivery.log").open("a", encoding="utf-8") as fh:
+                        fh.write(json.dumps({"at": current, "delivered": len(targets), "target_ts": ts},
+                                            ensure_ascii=False) + "\n")
+                except OSError:
+                    pass
+
+        # 此时数据库事务已 commit：给订阅了推送的设备发通知并记 proactive log。
+        if targets:
+            with _db_lock, db() as conn:
+                for t in targets:
+                    uid = int(t["uid"]); pid = int(t["pid"])
+                    try:
+                        push_ok, push_status, _delivered = proactive_engine.dispatch_push_to_user(
+                            conn, user_id=uid, title=t["name"], body=t["text"],
+                            url=f"/#/chat/{pid}?from=push&mid={t['message_id']}",
+                            tag=f"kliyu-persona-{pid}", icon="/static/icon-192.png",
+                            ttl=proactive_engine.DEFAULT_PUSH_TTL_SEC,
+                        )
+                    except Exception:
+                        push_ok, push_status = False, "push_error"
+                    try:
+                        proactive_engine.record_proactive_sent(
+                            conn, owner_id=uid, persona_id=pid, trigger_type="new_year_2027",
+                            message_id=t["message_id"], preview_text=t["text"],
+                            push_ok=push_ok, push_status=push_status,
+                            tz_name="Asia/Shanghai", now=current,
+                        )
+                    except Exception:
+                        traceback.print_exc()
+        print("newyear 2027 delivered: %d persona(s)" % len(targets), flush=True)
+        return len(targets)
+
+
+def _ensure_newyear_2027_thread() -> None:
+    """到点才投递 2027 跨年队列；不启动任何会提前发送的逻辑。"""
+    global _newyear_2027_thread_started
+    if os.environ.get("KY_NEWYEAR_2027_SCHEDULER", "1").strip() in ("0", "false", "False"):
+        return
+    with _newyear_2027_thread_lock:
+        if _newyear_2027_thread_started:
+            return
+        _newyear_2027_thread_started = True
+
+    def _loop() -> None:
+        # 23:57:30 开始用 0.2s 小睡贴近零点；之前长睡时每分钟醒一次，避免系统时钟调整漂移。
+        while True:
+            now = now_ts()
+            if now >= NEWYEAR_2027_AT:
+                try:
+                    newyear_2027_deliver_due(now)
+                except Exception:
+                    traceback.print_exc()
+                return
+            remain = NEWYEAR_2027_AT - now
+            if remain > 150:
+                time.sleep(60)
+            elif remain > 2:
+                time.sleep(0.2)
+            else:
+                time.sleep(0.05)
+
+    threading.Thread(target=_loop, name="newyear-2027-delivery", daemon=True).start()
 
 
 def main() -> None:

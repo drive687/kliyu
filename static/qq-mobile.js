@@ -72,6 +72,8 @@
     lastMainTab: "messages",
     activeQuote: null,
     activeCommentPostId: 0,
+    activeReplyCommentId: 0,
+    activeReplyName: "",
     emojiCat: "common",
     drawerOpen: false,
     emojiOpen: false,
@@ -1639,10 +1641,18 @@
     var social = (likes.length || cms.length) ?
       '<div class="qqm-moment-social">' +
         (likes.length ? '<div class="qqm-moment-likes' + (cms.length ? "" : " only") + '">♥ ' + esc(likes.join("、")) + '</div>' : "") +
-        cms.map(function (c) { return '<div class="qqm-moment-comment"><strong>' + esc(c.author_name || "我") + '：</strong>' + esc(c.text) + '</div>'; }).join("") +
+        cms.map(function (c) {
+          var rp = c.reply_to_name ? '<span class="qqm-moment-reply-to">回复 ' + esc(c.reply_to_name) + '：</span>' : "";
+          return '<div class="qqm-moment-comment"><div class="qqm-moment-comment-main"><strong>' +
+            esc(c.author_name || "我") + '：</strong>' + rp + esc(c.text) + '</div>' +
+            '<button type="button" class="qqm-moment-comment-reply" data-qqm-mcreply="' + c.id +
+            '" data-qqm-mcpost="' + p.id + '" data-qqm-mcreplyname="' + esc(c.author_name || "我") + '">回复</button></div>';
+        }).join("") +
       '</div>' : "";
+    var replyName = (ms.activeCommentPostId === Number(p.id) && ms.activeReplyCommentId) ? ms.activeReplyName : "";
     var cmRow = ms.activeCommentPostId === Number(p.id) ?
-      '<div class="qqm-moment-cm-row"><input class="qqm-moment-cm-input" id="qqm-cm-input" type="text" placeholder="评论 ' + esc(p.author_name) + '...">' +
+      '<div class="qqm-moment-cm-row"><input class="qqm-moment-cm-input" id="qqm-cm-input" type="text" placeholder="' +
+      (replyName ? "回复 " + esc(replyName) + "…" : "评论 " + esc(p.author_name) + "...") + '">' +
       '<button type="button" class="qqm-btn-sm" id="qqm-cm-send" style="border-radius:calc(8 * var(--qqm-k));padding:0 calc(12 * var(--qqm-k))">发送</button></div>' : "";
     var isMe = p.author_type === "me";
     var avStyle = isMe ? "background:linear-gradient(135deg,#0099ff,#38bdf8)" : "background:" + gradFor(p.author_name);
@@ -1685,6 +1695,16 @@
       b.addEventListener("click", function () {
         var id = Number(b.getAttribute("data-qqm-mcm"));
         ms.activeCommentPostId = ms.activeCommentPostId === id ? 0 : id;
+        ms.activeReplyCommentId = 0;
+        ms.activeReplyName = "";
+        reloadFn(true);
+      });
+    });
+    Array.prototype.forEach.call(box.querySelectorAll("[data-qqm-mcreply]"), function (b) {
+      b.addEventListener("click", function () {
+        ms.activeCommentPostId = Number(b.getAttribute("data-qqm-mcpost"));
+        ms.activeReplyCommentId = Number(b.getAttribute("data-qqm-mcreply"));
+        ms.activeReplyName = b.getAttribute("data-qqm-mcreplyname") || "";
         reloadFn(true);
       });
     });
@@ -1703,12 +1723,16 @@
       var txt = (inp && inp.value || "").trim();
       if (!txt) return;
       var pid = ms.activeCommentPostId;
+      var payload = { text: txt };
+      if (ms.activeReplyCommentId) payload.reply_to_comment_id = ms.activeReplyCommentId;
       h.api("/api/moments/" + pid + "/comments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: txt })
+        body: JSON.stringify(payload)
       }).then(function () {
         ms.activeCommentPostId = 0;
+        ms.activeReplyCommentId = 0;
+        ms.activeReplyName = "";
         toast("评论已发出");
         reloadFn();
       }).catch(function () {});
@@ -1783,7 +1807,7 @@
         ms.momentsSeeding = !!(d && d.seeding);
         paint(ms.moments);
         if (ms.momentsSeeding) scheduleMomentsReload(load, "qqm-feed-scroll");
-        else if ((ms.moments || []).some(function (x) { return x && x.reaction_pending; })) scheduleMomentsReload(load, "qqm-feed-scroll");
+        else if ((ms.moments || []).some(function (x) { return x && (x.reaction_pending || x.comment_reply_pending); })) scheduleMomentsReload(load, "qqm-feed-scroll");
       }).catch(function () { paint(ms.moments); });
     };
     document.getElementById("qqm-btn-feed-post").addEventListener("click", function () {
@@ -1852,7 +1876,7 @@
         ms.momentsSeeding = !!(d && d.seeding);
         paint(ms.moments);
         if (ms.momentsSeeding) scheduleMomentsReload(load, "qqm-pm-scroll");
-        else if ((ms.moments || []).some(function (x) { return x && x.reaction_pending; })) scheduleMomentsReload(load, "qqm-pm-scroll");
+        else if ((ms.moments || []).some(function (x) { return x && (x.reaction_pending || x.comment_reply_pending); })) scheduleMomentsReload(load, "qqm-pm-scroll");
       }).catch(function () { paint([]); });
     };
     load();
@@ -1900,7 +1924,7 @@
         ms.momentsSeeding = !!(d && d.seeding);
         paint(ms.moments);
         if (ms.momentsSeeding) scheduleMomentsReload(load, "qqm-mm-scroll");
-        else if ((ms.moments || []).some(function (x) { return x && x.reaction_pending; })) scheduleMomentsReload(load, "qqm-mm-scroll");
+        else if ((ms.moments || []).some(function (x) { return x && (x.reaction_pending || x.comment_reply_pending); })) scheduleMomentsReload(load, "qqm-mm-scroll");
       }).catch(function () { paint([]); });
     };
     load();
