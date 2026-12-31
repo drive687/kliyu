@@ -3311,8 +3311,8 @@ def generate_persona_moment(card: Dict[str, Any], when: Optional[int] = None) ->
         messages = list(base_messages)
         for attempt in range(2):
             try:
-                raw = upstream_text(messages, model, max_tokens=700,
-                                    temperature=0.9, timeout=120)
+                raw = upstream_text(messages, model, max_tokens=2000,
+                                    temperature=0.9 if attempt == 0 else 0.6, timeout=120)
             except UpstreamTransportError as e:
                 print("moment generate failed (transport): model=%s %s" % (model, str(e)[:160]),
                       flush=True)
