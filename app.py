@@ -9038,7 +9038,7 @@ class Handler(BaseHTTPRequestHandler):
         moments: List[Optional[Dict[str, str]]] = []
         try:
             from concurrent.futures import ThreadPoolExecutor
-            with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as ex:
+            with ThreadPoolExecutor(max_workers=min(6, len(jobs))) as ex:
                 moments = list(ex.map(lambda j: generate_persona_moment(j["card"]), jobs))
         except Exception:
             traceback.print_exc()
