@@ -9327,6 +9327,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         from concurrent.futures import ThreadPoolExecutor, as_completed
+        got = []
         with ThreadPoolExecutor(max_workers=min(3, len(cards))) as ex:
             futs = {ex.submit(generate_moment_reaction, c, post_text): p for p, c in cards}
             for fut in as_completed(futs):
@@ -9336,44 +9337,66 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:
                     traceback.print_exc()
                     continue
-                if not r:
+                if r:
+                    got.append((p, r))
+        # 如果每个角色都选了「点赞+评论」，同一条动态里做一点分工：
+        # 一位点赞+评论、一位只点赞、一位只评论。别再整屏都是长评。
+        if len(got) >= 2:
+            def _mode_of(r: Dict[str, Any]) -> str:
+                if r.get("like") and r.get("comment"):
+                    return "both"
+                if r.get("like"):
+                    return "like"
+                if r.get("comment"):
+                    return "comment"
+                return ""
+
+            if len(set(_mode_of(r) for _, r in got)) == 1 and _mode_of(got[0][1]) == "both":
+                got.sort(key=lambda pr: int(pr[0].get("id") or 0))
+                got[0] = (got[0][0], dict(got[0][1]))
+                r1 = dict(got[1][1]); r1["comment"] = ""
+                got[1] = (got[1][0], r1)
+                if len(got) >= 3:
+                    r2 = dict(got[2][1]); r2["like"] = False
+                    got[2] = (got[2][0], r2)
+
+        for p, r in got:
+            nm = clean_text(p.get("name"), 60)
+            if not nm:
+                continue
+            with _db_lock, db() as conn:
+                prow = conn.execute(
+                    "SELECT likes_json FROM moments_posts WHERE id = ? AND user_id = ?",
+                    (post_id, uid),
+                ).fetchone()
+                if not prow:
                     continue
-                nm = clean_text(p.get("name"), 60)
-                if not nm:
-                    continue
-                with _db_lock, db() as conn:
-                    prow = conn.execute(
-                        "SELECT likes_json FROM moments_posts WHERE id = ? AND user_id = ?",
-                        (post_id, uid),
-                    ).fetchone()
-                    if not prow:
-                        continue
-                    try:
-                        likes = json.loads(prow["likes_json"] or "[]")
-                        if not isinstance(likes, list):
-                            likes = []
-                    except Exception:
+                try:
+                    likes = json.loads(prow["likes_json"] or "[]")
+                    if not isinstance(likes, list):
                         likes = []
-                    if r.get("like") and nm not in likes:
-                        likes.append(nm)
+                except Exception:
+                    likes = []
+                if r.get("like") and nm not in likes:
+                    likes.append(nm)
+                    conn.execute(
+                        "UPDATE moments_posts SET likes_json = ? WHERE id = ? AND user_id = ?",
+                        (json.dumps(likes, ensure_ascii=False), post_id, uid),
+                    )
+                cmt = clean_text(r.get("comment"), 160)
+                if cmt:
+                    exists = conn.execute(
+                        "SELECT 1 FROM moments_comments WHERE post_id = ? AND author_name = ? AND text = ?",
+                        (post_id, nm, cmt),
+                    ).fetchone()
+                    if not exists:
                         conn.execute(
-                            "UPDATE moments_posts SET likes_json = ? WHERE id = ? AND user_id = ?",
-                            (json.dumps(likes, ensure_ascii=False), post_id, uid),
+                            "INSERT INTO moments_comments(post_id, user_id, author_name, text, created_at) "
+                            "VALUES (?, ?, ?, ?, ?)",
+                            (post_id, uid, nm, cmt, now_ts()),
                         )
-                    cmt = clean_text(r.get("comment"), 160)
-                    if cmt:
-                        exists = conn.execute(
-                            "SELECT 1 FROM moments_comments WHERE post_id = ? AND author_name = ? AND text = ?",
-                            (post_id, nm, cmt),
-                        ).fetchone()
-                        if not exists:
-                            conn.execute(
-                                "INSERT INTO moments_comments(post_id, user_id, author_name, text, created_at) "
-                                "VALUES (?, ?, ?, ?, ?)",
-                                (post_id, uid, nm, cmt, now_ts()),
-                            )
-                    print("moment reaction: post=%d %s like=%s comment=%s" % (
-                        post_id, nm, bool(r.get("like")), bool(cmt)), flush=True)
+                print("moment reaction: post=%d %s like=%s comment=%s" % (
+                    post_id, nm, bool(r.get("like")), bool(cmt)), flush=True)
 
     def api_persona_moment_generate(self, pid: int) -> None:
         """让角色按自己的角色卡发一条「日常」朋友圈（可带配图）。"""
