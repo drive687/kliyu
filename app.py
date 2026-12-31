@@ -77,8 +77,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.170：合并 staging（0.12.168/0.12.169）与正式 0.12.160/0.12.161，统一上线正式。
-BUILD = "0.12.170-2026-12-31"
+# 0.12.171：动态页首屏不再等模型生成（后台种动态）；修封面上传白屏（URL 引号）；自定义昵称/账号显示。
+BUILD = "0.12.171-2026-12-31"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -881,6 +881,7 @@ def user_payload(row: sqlite3.Row) -> Dict[str, Any]:
     return {
         "id": row["id"],
         "email": row["email"],
+        "display_name": row["display_name"] or "",
         "balance_cents": int(row["balance_cents"] or 0),
         "is_admin": bool(row["is_admin"]),
         "verified": bool(row["verified"]),
@@ -995,6 +996,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     email TEXT UNIQUE NOT NULL,
+    display_name TEXT NOT NULL DEFAULT '',
     pwhash TEXT NOT NULL,
     salt TEXT NOT NULL,
     balance_cents INTEGER NOT NULL DEFAULT 0,
@@ -1287,6 +1289,7 @@ def init_db() -> None:
         ucols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
         was_unverified = "verified" not in ucols
         for col, ddl in (
+            ("display_name", "ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT ''"),
             ("verified", "ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0"),
             ("verify_token", "ALTER TABLE users ADD COLUMN verify_token TEXT NOT NULL DEFAULT ''"),
             ("verify_expires", "ALTER TABLE users ADD COLUMN verify_expires INTEGER NOT NULL DEFAULT 0"),
@@ -3735,6 +3738,9 @@ MIME_TYPES = {
 
 _chat_locks: Dict[int, threading.Lock] = {}
 _chat_locks_guard = threading.Lock()
+# 0.12.171：首次进「动态」的角色日常生成改到后台线程；请求立刻返回，不再等 6 次模型调用。
+_MOMENTS_SEED_INFLIGHT: set = set()
+_MOMENTS_SEED_LOCK = threading.Lock()
 _db_lock = threading.RLock()
 # 24MB 文件 base64 JSON 读入的实测峰值约 159MB/次，并发太多会吃光 1.6GB 主机
 # 的余量。最多同时跑 2 个旧对话整理（其余 429，稍后再试）。
@@ -6105,6 +6111,11 @@ class Handler(BaseHTTPRequestHandler):
             if "language_conversion_disabled" in body:
                 sets.append("language_conversion_disabled = ?")
                 vals.append(1 if body.get("language_conversion_disabled") else 0)
+            if "display_name" in body:
+                # 玩家自定义显示名：去换行/多空格，最多 24 字；留空则前端退回邮箱前缀。
+                dname = re.sub(r"\s+", " ", clean_text(body.get("display_name"), 200)).strip()[:24].strip()
+                sets.append("display_name = ?")
+                vals.append(dname)
             if sets:
                 conn.execute("UPDATE users SET " + ", ".join(sets) + " WHERE id = ?", vals + [uid])
             row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
@@ -9156,10 +9167,35 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             pid = 0
         mine_only = (qs.get("mine") or ["0"])[0] in ("1", "true", "yes")
-        self._seed_moments_if_needed(uid)
+        with _db_lock, db() as conn:
+            has_posts = bool(conn.execute(
+                "SELECT 1 FROM moments_posts WHERE user_id = ? LIMIT 1", (uid,),
+            ).fetchone())
+        seeding = False
+        if not has_posts:
+            seeding = self._start_moments_seed(uid)
         with _db_lock, db() as conn:
             items = self._serialize_moments(conn, uid, persona_id=pid, mine_only=mine_only)
-        return self.send_json(200, {"items": items})
+        return self.send_json(200, {"items": items, "seeding": seeding})
+
+    def _start_moments_seed(self, uid: int) -> bool:
+        """后台生成首次的角色日常（不再阻塞 /api/moments 请求）。"""
+        with _MOMENTS_SEED_LOCK:
+            if uid in _MOMENTS_SEED_INFLIGHT:
+                return True
+            _MOMENTS_SEED_INFLIGHT.add(uid)
+
+        def _worker() -> None:
+            try:
+                self._seed_moments_if_needed(uid)
+            except Exception:
+                traceback.print_exc()
+            finally:
+                with _MOMENTS_SEED_LOCK:
+                    _MOMENTS_SEED_INFLIGHT.discard(uid)
+
+        threading.Thread(target=_worker, daemon=True, name="ky-moments-seed-%d" % uid).start()
+        return True
 
     def api_persona_moment_generate(self, pid: int) -> None:
         """让角色按自己的角色卡发一条「日常」朋友圈（可带配图）。"""

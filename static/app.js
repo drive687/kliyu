@@ -5588,6 +5588,14 @@
         "<h1>你的样子，也由你。</h1>" +
         '<p class="lede">玩家头像全站共用一张；角色头像、气泡和背景在各自角色的「外观」里改。</p>' +
         '<section class="settings-block">' +
+          "<h2>我的名字</h2>" +
+          '<div class="settings-name-row">' +
+            '<input type="text" id="settings-display-name" maxlength="24" placeholder="给自己起个名字" value="' + esc(u.display_name || "") + '" autocomplete="nickname">' +
+            '<button type="button" class="btn btn-ink" id="settings-display-name-save">保存</button>' +
+          "</div>" +
+          '<p class="muted small">显示在动态、侧边栏；留空就用邮箱前缀。最多 24 字。</p>' +
+        "</section>" +
+        '<section class="settings-block">' +
           "<h2>我的头像</h2>" +
           '<div class="settings-avatar-row">' +
             avatarHTML("我", u.avatar, "settings-avatar") +
@@ -5659,6 +5667,25 @@
         showToast("已恢复默认头像。");
       }).catch(function (err) { showToast(err.message || "没改成功。"); });
     });
+    var nameSave = $("#settings-display-name-save");
+    var nameInput = $("#settings-display-name");
+    if (nameSave && nameInput) {
+      nameSave.addEventListener("click", function () {
+        nameSave.disabled = true;
+        api("/api/me/settings", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ display_name: String(nameInput.value || "").trim() })
+        }).then(function (d) {
+          state.user = d.user;
+          showToast(String(nameInput.value || "").trim() ? "名字改好了。" : "已恢复邮箱前缀。");
+          renderSettings();
+        }).catch(function (err) {
+          nameSave.disabled = false;
+          showToast((err && err.message) || "名字没改成。");
+        });
+      });
+    }
     function bindToggle(id, key) {
       var cb = $(id);
       if (!cb) return;
@@ -6587,6 +6614,7 @@
     window.KYQQHost = {
       api: api,
       esc: esc,
+      compressImageFile: compressImageFile,
       money: money,
       showToast: showToast,
       topNoticeText: TOP_NOTICE_TEXT,

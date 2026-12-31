@@ -158,6 +158,19 @@
   })();
 
   function host() { return window.KYQQHost || null; }
+  function displayNameOf(u) {
+    u = u || {};
+    var n = String(u.display_name || "").trim();
+    if (n) return n;
+    return u.email ? String(u.email).split("@")[0] : "跨领域玩家";
+  }
+
+  function meDisplayName() {
+    var h = host();
+    var u = (h && h.getUser ? h.getUser() : null) || {};
+    return displayNameOf(u);
+  }
+
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
@@ -466,7 +479,7 @@
     var h = host();
     var u = (h && h.getUser ? h.getUser() : null) || {};
     var isDark = document.documentElement.classList.contains("ky-dark");
-    var nick = u.email ? String(u.email).split("@")[0] : "跨领域玩家";
+    var nick = displayNameOf(u);
     var bubbleLabel = (ms.prefs.bubble_name || "QQ 经典蓝") + (ms.prefs.custom_theme_img ? " · 自定义" : "");
     dr.innerHTML =
       '<div class="qqm-me-scroll">' +
@@ -475,7 +488,7 @@
             '<span class="qqm-avatar-online"><span class="qqm-avatar qqm-avatar-lg">' + avatarInner("我", u.avatar, "我") + '</span></span>' +
             '<div style="min-width:0;flex:1">' +
               '<div class="qqm-me-name">' + esc(nick) + '</div>' +
-              '<div class="qqm-me-id">ID: ' + esc(String(u.id || 0)) + ' · ' + (isDark ? "夜间主题" : "蓝白主题") + '</div>' +
+              '<div class="qqm-me-id">账号：' + esc(String(u.email || ("ID " + (u.id || 0)))) + ' · ' + (isDark ? "夜间主题" : "蓝白主题") + '</div>' +
             '</div>' +
           '</div>' +
           '<div class="qqm-balance-row">' +
@@ -1429,7 +1442,10 @@
   // -------------------- 5. 动态广场 / TA 的动态 / 我的动态 --------------------
   function coverStyleCSS() {
     if (ms.prefs.feed_cover_type === "image" && ms.prefs.feed_cover_img) {
-      return 'background-image:url("' + ms.prefs.feed_cover_img + '");background-size:cover;background-position:center';
+      // 0.12.171：原来 url("...") 的双引号把 HTML 的 style="..." 属性提前截断，
+      // 上传后封面一直是白的；改用单引号（data URL 里不含引号）。
+      var coverImg = String(ms.prefs.feed_cover_img).replace(/'/g, "%27");
+      return "background-image:url('" + coverImg + "');background-size:cover;background-position:center";
     }
     var found = FEED_COVER_PRESETS.filter(function (x) { return x.id === ms.prefs.feed_cover_id; })[0] || FEED_COVER_PRESETS[0];
     return "background:" + found.style;
@@ -1454,13 +1470,22 @@
       var f = fileInp.files && fileInp.files[0];
       fileInp.value = "";
       if (!f) return;
-      var reader = new FileReader();
-      reader.onload = function () {
-        patchPrefs({ feed_cover_type: "image", feed_cover_id: "custom", feed_cover_img: String(reader.result || "") });
+      var applyCover = function (dataUrl) {
+        patchPrefs({ feed_cover_type: "image", feed_cover_id: "custom", feed_cover_img: String(dataUrl || "") });
         closeSheet();
         if (onChange) onChange();
         toast("已更换动态封面");
       };
+      var hs = host();
+      if (hs && hs.compressImageFile) {
+        // 手机原图常 >4MB：先压到 1600px webp 再传（api 的 body 上限 5.5MB）。
+        hs.compressImageFile(f, 1600, false, 0.82).then(applyCover).catch(function (err) {
+          toast((err && err.message) || "这张图没处理成功，换一张试试。", 4200);
+        });
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function () { applyCover(reader.result || ""); };
       reader.readAsDataURL(f);
     });
     Array.prototype.forEach.call(document.querySelectorAll("[data-qqm-cpreset]"), function (b) {
@@ -1567,7 +1592,7 @@
     return '<article class="qqm-moment-post">' +
       '<div class="qqm-moment-avatar" style="' + avStyle + '" ' + authorAttr + '>' + avatarInner(p.author_name, p.avatar, isMe ? "我" : p.author_name.slice(0, 1)) + '</div>' +
       '<div class="qqm-moment-body">' +
-        '<div class="qqm-moment-head"><span class="qqm-moment-author" ' + authorAttr + '>' + esc(isMe ? "跨领域玩家" : p.author_name) + '</span>' +
+        '<div class="qqm-moment-head"><span class="qqm-moment-author" ' + authorAttr + '>' + esc(isMe ? meDisplayName() : p.author_name) + '</span>' +
           (p.tag ? '<span class="qqm-tag-pill">' + esc(p.tag) + '</span>' : "") + '</div>' +
         (p.text ? '<div class="qqm-moment-text">' + esc(p.text) + '</div>' : "") +
         photoHtml +
@@ -1632,13 +1657,21 @@
     });
   }
 
+  function scheduleMomentsReload(loadFn, boxId) {
+    if (ms._momentsSeedTimer) clearTimeout(ms._momentsSeedTimer);
+    ms._momentsSeedTimer = setTimeout(function () {
+      ms._momentsSeedTimer = 0;
+      if (document.getElementById(boxId)) loadFn();
+    }, 900);
+  }
+
   function renderFeed(container) {
     ensureGlobalOverlays();
     setShellClasses(true, true);
     ms.lastMainTab = "feed";
     var h = host();
     var u = (h && h.getUser ? h.getUser() : null) || {};
-    var nick = u.email ? String(u.email).split("@")[0] : "跨领域玩家";
+    var nick = displayNameOf(u);
 
     container.innerHTML =
       '<div class="qqm-root"><section class="qqm-screen">' +
@@ -1684,7 +1717,9 @@
       if (noFetch) { paint(ms.moments); return; }
       h.api("/api/moments").then(function (d) {
         ms.moments = (d && d.items) || [];
+        ms.momentsSeeding = !!(d && d.seeding);
         paint(ms.moments);
+        if (ms.momentsSeeding) scheduleMomentsReload(load, "qqm-feed-scroll");
       }).catch(function () { paint(ms.moments); });
     };
     document.getElementById("qqm-btn-feed-post").addEventListener("click", function () {
@@ -1719,7 +1754,7 @@
             '<button type="button" class="qqm-btn-sec" id="qqm-pm-ai">让 TA 发一条</button>' +
             '<label class="qqm-moment-ai-chk"><input type="checkbox" id="qqm-pm-ai-img"><span>配图</span></label>' +
           '</div>' +
-          '<div>' + (items.length ? items.map(function (it) { return momentPostHTML(it, false); }).join("") : '<div class="qqm-empty"><p class="qqm-empty-desc">暂时还没有动态，点右上角相机发一条吧</p></div>') + '</div>';
+          '<div>' + (items.length ? items.map(function (it) { return momentPostHTML(it, false); }).join("") : '<div class="qqm-empty"><p class="qqm-empty-desc">' + (ms.momentsSeeding ? "TA 正在发动态… 稍等一下" : "暂时还没有动态，点右上角相机发一条吧") + '</p></div>') + '</div>';
         document.getElementById("qqm-pm-back").addEventListener("click", function () { location.hash = "#/profile/" + pid; });
         document.getElementById("qqm-pm-post").addEventListener("click", function () {
           openPublishMomentSheet("发布后将出现在「" + p.name + "的动态」中，TA 与关联角色都能看到并互动。", pid, function () { load(); });
@@ -1750,7 +1785,9 @@
       if (noFetch) { paint(ms.moments); return; }
       h.api("/api/moments?persona_id=" + pid).then(function (d) {
         ms.moments = (d && d.items) || [];
+        ms.momentsSeeding = !!(d && d.seeding);
         paint(ms.moments);
+        if (ms.momentsSeeding) scheduleMomentsReload(load, "qqm-pm-scroll");
       }).catch(function () { paint([]); });
     };
     load();
@@ -1795,7 +1832,9 @@
       if (noFetch) { paint(ms.moments); return; }
       h.api("/api/moments?mine=1").then(function (d) {
         ms.moments = (d && d.items) || [];
+        ms.momentsSeeding = !!(d && d.seeding);
         paint(ms.moments);
+        if (ms.momentsSeeding) scheduleMomentsReload(load, "qqm-mm-scroll");
       }).catch(function () { paint([]); });
     };
     load();
