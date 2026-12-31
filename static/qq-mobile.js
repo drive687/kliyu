@@ -427,6 +427,8 @@
     sheet.innerHTML =
       '<div class="qqm-sheet-head"><span class="qqm-sheet-title">' + esc(title) + '</span>' +
       '<button type="button" class="qqm-sheet-close" id="qqm-sheet-close" aria-label="关闭">✕</button></div>' + html;
+    var sheetEl = document.getElementById("qqm-sheet-content");
+    if (sheetEl) sheetEl.scrollTop = 0;
     document.getElementById("qqm-sheet-backdrop").classList.add("open");
     document.getElementById("qqm-sheet-close").addEventListener("click", closeSheet);
   }
@@ -652,11 +654,14 @@
     var dot = document.getElementById("qqm-notice-dot");
     if (dot) dot.style.display = "none";
     var topText = (h && h.topNoticeText) ? h.topNoticeText : "本站仅限成年人参与。所有角色均须明确设定为已满 18 周岁的成年人。";
+    var updateText = (h && h.updateNoticeText) ? h.updateNoticeText : "";
     openSheet("站内公告",
       '<div class="qqm-sheet-card"><strong>置顶公告</strong>' + esc(topText) + '</div>' +
-      '<div class="qqm-sheet-card"><strong>更新公告</strong>手机端已升级 QQ9 风格三栏导航（消息 / 联系人 / 动态），支持左滑会话操作、角色资料卡、图文动态与表情库/快捷抽屉。</div>' +
+      '<div class="qqm-sheet-card"><strong>更新公告</strong>' + esc(updateText).replace(/\n/g, "<br>") + '</div>' +
       '<div class="qqm-sheet-card"><strong>活动公告</strong>欢迎到「意见收集箱」或售后 QQ 群 467086608 反馈体验建议。</div>'
     );
+    var qsheet = document.getElementById("qqm-sheet-content");
+    if (qsheet) qsheet.scrollTop = 0;
   }
 
   function openAppearanceSheet(onDone) {

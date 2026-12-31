@@ -2271,8 +2271,12 @@
     background: var(--qqm-surface);
     border-radius: calc(18 * var(--qqm-k)) calc(18 * var(--qqm-k)) 0 0;
     padding: calc(14 * var(--qqm-k)) calc(16 * var(--qqm-k)) calc(calc(20 * var(--qqm-k)) + env(safe-area-inset-bottom, 0px));
+    max-height: 78vh;
     max-height: 78dvh;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
     color: var(--qqm-ink);
   }
 

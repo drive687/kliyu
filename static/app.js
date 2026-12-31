@@ -18,7 +18,18 @@
   var THEME_KEY = "ky_theme";
   var ANNOUNCEMENT_SEEN_KEY = "ky_announcement_seen_v1";
   var ACTIVITY_NOTICE_ID = "2026-12-29-v141-gemini-feedback";
-  var UPDATE_NOTICE_ID = "2026-12-31-qq9-moments-memory-2";
+  var UPDATE_NOTICE_ID = "2026-12-31-qq9-moments-memory-4";
+  var UPDATE_NOTICE_TEXT = [
+    "本次更新：① 手机端升级 QQ9 风格三栏（消息 / 联系人 / 动态），新增左侧「我」边栏、角色资料卡、我的收藏、表情库、快捷抽屉、左滑引用与长按菜单；角色列表按分组折叠并标注性别符号；",
+    "② 「动态」全新上线：角色会按自己的角色卡发日常朋友圈，点「让 TA 发一条」还能勾选配图；动态封面可上传自己的图片，动态首屏加载也不再卡顿；",
+    "③ 修复长期记忆一直不整理：记忆整理遇到模型不可用会自动换模型，聊天记录会继续自动整理进记忆卡；",
+    "④ 修复偶发的回复整段重复",
+    "⑤ 新增自定义名称（头像与账号设置 →「我的名字」）；侧边栏 ID 改为显示账号邮箱；",
+    "⑥ 重新实测全部模型：下架 2 个已失效的模型，当前 22 个模型都能正常使用",
+    "⑦ 修复上游写超时导致的偶发 502、站点巡检重复告警；",
+    "⑧ 玩家发动态后，互动过的角色会按各自设定自动点赞、评论或两者都来；动态头像会同步玩家和角色的自定义头像；点侧边栏或动态封面的名字可直接改名。",
+    "⑨ 默认模型仍为 Claude Sonnet 5.5，可在角色里随时切换。"
+  ].join("\n");
   var ANNOUNCEMENT_IDS = [ACTIVITY_NOTICE_ID, UPDATE_NOTICE_ID];
 
   var state = {
@@ -594,15 +605,7 @@
     "</section>" +
     '<section class="site-notice update-notice" role="note" aria-label="更新公告">' +
       '<span class="notice-tag">更新公告' + (updateUnread ? announcementDotHTML(UPDATE_NOTICE_ID) : "") + "</span>" +
-      "<p>本次更新：① 手机端升级 QQ9 风格三栏（消息 / 联系人 / 动态），新增左侧「我」边栏、角色资料卡、我的收藏、表情库、快捷抽屉、左滑引用与长按菜单；角色列表按分组折叠并标注性别符号；" +
-        "② 「动态」全新上线：角色会按自己的角色卡发日常朋友圈，点「让 TA 发一条」还能勾选配图；动态封面可上传自己的图片，动态首屏加载也不再卡顿；" +
-        "③ 修复长期记忆一直不整理：记忆整理遇到模型不可用会自动换模型，聊天记录会继续自动整理进记忆卡；" +
-        "④ 修复偶发的回复整段重复；修复手机输入框聚焦时自动放大、不恢复的问题；" +
-        "⑤ 新增自定义名称（头像与账号设置 →「我的名字」）；侧边栏 ID 改为显示账号邮箱；" +
-        "⑥ 重新实测全部模型：下架 2 个已失效的模型，当前 22 个模型都能正常使用；整理 / 记忆 / 识图 / 动态都补上了备用模型链，减少上游偶发失败；" +
-        "⑦ 修复上游写超时导致的偶发 502、站点巡检重复告警；" +
-        "⑧ 玩家发动态后，互动过的角色会按各自设定自动点赞、评论或两者都来；动态头像会同步玩家和角色的自定义头像；点侧边栏或动态封面的名字可直接改名。" +
-        "⑨ 默认模型仍为 Claude Sonnet 5.5，可在角色里随时切换。" +
+      "<p>" + esc(UPDATE_NOTICE_TEXT).replace(/\n/g, "<br>") + " " +
         (updateUnread
           ? ' <button type="button" class="notice-read-btn" data-announcement-read="' + UPDATE_NOTICE_ID + '">已阅，取消提醒</button>'
           : "") +
@@ -6621,6 +6624,7 @@
       money: money,
       showToast: showToast,
       topNoticeText: TOP_NOTICE_TEXT,
+      updateNoticeText: UPDATE_NOTICE_TEXT,
       getUser: function () { return state.user; },
       setUser: function (u) { if (u && typeof u === "object") state.user = u; },
       getPersonas: function () { return state.personas || []; },
