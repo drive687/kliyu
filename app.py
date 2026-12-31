@@ -77,8 +77,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.159：默认模型切回 claude-sonnet-5-5（保留玩家手动选过的模型），并在更新公告追加提示。
-BUILD = "0.12.160-2026-12-31"
+# 0.12.168：下架失效的 GLM 5.3 Flash 系列；修复记忆整理（模型链 + 回退）与手机输入框自动放大。
+BUILD = "0.12.168-2026-12-31"
 # 用户看到的「刚才那条没回上，再发一次」：服务端现在保留失败/被打断的
 # 用户消息，最后一次是同一句且还没人回过时，直接复用这一行，不再插一条。
 # 只比较紧挨着的未回复用户消息，正常聊完（后面已有 assistant）不受影响。
@@ -134,12 +134,13 @@ DOMAIN_MODEL_ALIASES = {"deepseek-flash": "deepseek-v4.1-flash-1017"}
 # 任何主模型打不开 / 空回复时，按主模型 → DeepSeek 的顺序自动兜底。
 # 「创意」这一版指：只补角色卡里空着的一句话、开场白、当前场景、示例对话。
 BACKUP_MODEL = os.environ.get("KY_BACKUP_MODEL") or "deepseek-flash"
-# 0.12.105：deepseek-flash 的思考 token 会把 PARSE_MAX_TOKENS 吃光，JSON 被截断；
-# 整理/创意改用和记忆整理同一只 GLM 5.3 FlashX（价格几乎一样，输出更便宜）。
-PARSE_MODEL = os.environ.get("KY_PARSE_MODEL") or "glm-5.3-flashx"
-CREATIVE_MODEL = os.environ.get("KY_CREATIVE_MODEL") or "glm-5.3-flashx"
-PARSE_FALLBACK_MODEL = os.environ.get("KY_PARSE_FALLBACK_MODEL") or "gpt-6.2-sol"
-CREATIVE_FALLBACK_MODEL = os.environ.get("KY_CREATIVE_FALLBACK_MODEL") or "gpt-6.2-sol"
+# 0.12.168：领域上游把 GLM 5.3 Flash 系列撤了（glm-5.3-flashx 还在目录里但真实调用
+# 503「模型不存在或暂未上架」）。整理/创意改用原来就验证过的 gpt-6.2-sol 打头，
+# gemini-3.8-flash 作第一备选，最后仍可回退 DeepSeek Flash。
+PARSE_MODEL = os.environ.get("KY_PARSE_MODEL") or "gpt-6.2-sol"
+CREATIVE_MODEL = os.environ.get("KY_CREATIVE_MODEL") or "gpt-6.2-sol"
+PARSE_FALLBACK_MODEL = os.environ.get("KY_PARSE_FALLBACK_MODEL") or "gemini-3.8-flash"
+CREATIVE_FALLBACK_MODEL = os.environ.get("KY_CREATIVE_FALLBACK_MODEL") or "gemini-3.8-flash"
 CHAT_MODEL = (
     os.environ.get("KY_CHAT_MODEL")
     or os.environ.get("KY_MODEL")
@@ -152,7 +153,12 @@ CHAT_MODEL = (
 # 2026-12-26: kimi-k3.1-pro-uncensored 上游下架（503 / 无商家），同 Opus 走 disabled，
 # 旧角色下次 effective_chat_model() 回默认聊天模型。
 # 2026-12-29: 用户要求下掉不鸣的 qwen3.7-plus（不鸣 key 也删除），旧角色回新默认。
-DISABLED_CHAT_MODELS = {"claude-opus-5-5", "kimi-k3.1-pro-uncensored", "qwen3.7-plus"}
+# 2026-12-31: 上游撤下 GLM 5.3 Flash 系列：glm-5.3-flash 已不在 /api/pricing，
+# glm-5.3-flashx 目录/service-status 还挂着 healthy，真实调用却 503。两个都下架。
+DISABLED_CHAT_MODELS = {
+    "claude-opus-5-5", "kimi-k3.1-pro-uncensored", "qwen3.7-plus",
+    "glm-5.3-flash", "glm-5.3-flashx",
+}
 
 
 def chain_for(primary: str) -> List[str]:
@@ -177,6 +183,8 @@ def model_roles() -> Dict[str, Any]:
         "chat": chain_for(CHAT_MODEL),
         "parse": pipeline_chain_for(PARSE_MODEL, PARSE_FALLBACK_MODEL),
         "creative": pipeline_chain_for(CREATIVE_MODEL, CREATIVE_FALLBACK_MODEL),
+        "memory": memory_chain(),
+        "image_describe": image_describe_chain(),
         "backup": BACKUP_MODEL,
     }
 
@@ -346,18 +354,38 @@ IMAGE_GENERATE_TIMEOUT = 600
 UPSTREAM_TEXT_TIMEOUT = 300
 # 0.12.69：记忆整理不能再用会「长考」的 DeepSeek Flash。导入稍长（或稍复杂）
 # 的旧对话时，reasoning_tokens 会把 max_tokens 全部吃掉，正文被截断成空串，
-# 导入就报「记忆整理失败」。GLM 5.3 FlashX 同价位（¥0.17 / ¥0.63 每百万 token），
-# 实测 10 万字导入也能在 30 秒内稳定返回完整 JSON。
-MEMORY_MODEL = os.environ.get("KY_MEMORY_MODEL") or "glm-5.3-flashx"
+# 导入就报「记忆整理失败」。
+# 0.12.168：GLM 5.3 FlashX 已被上游撤下（真实调用 503），记忆整理改用实测可用的
+# gemini-3.8-flash → gpt-6.2-sol → deepseek-flash 链；单模型挂掉不再让记忆停摆。
+MEMORY_MODEL = os.environ.get("KY_MEMORY_MODEL") or "gemini-3.8-flash"
+MEMORY_FALLBACK_MODEL = os.environ.get("KY_MEMORY_FALLBACK_MODEL") or "gpt-6.2-sol"
 MEMORY_MAX_TOKENS = 2400
 MEMORY_TIMEOUT = 300
 MEMORY_UPDATE_EVERY = 8
+
+
+def memory_chain() -> List[str]:
+    """长期记忆整理：主模型 → 第一备选 → DeepSeek Flash。"""
+    return pipeline_chain_for(MEMORY_MODEL, MEMORY_FALLBACK_MODEL)
+
+
 IMAGE_MODEL = "gpt-image-2.5"
 IMAGE_PRICES_CENTS = {"1K": 43}
 IMAGE_SIZES = {"1K": "1024x1024", "PORTRAIT": "1024x1536", "LANDSCAPE": "1536x1024"}
-# 2026-12-26：不鸣AI 的 qwen3.7-plus 欠费，图片转述改用主上游 glm-5.3-flashx。
+# 2026-12-26：不鸣AI 的 qwen3.7-plus 欠费，图片转述改用主上游。
 # 2026-12-29：不鸣 key 与 qwen3.7-plus 已全下架，不再换回。
-IMAGE_DESCRIBE_MODEL = os.environ.get("KY_IMAGE_DESCRIBE_MODEL") or "glm-5.3-flashx"
+# 0.12.168：GLM 5.3 FlashX 已被上游撤下，识图改用实测能识图的 gemini-3.8-flash。
+IMAGE_DESCRIBE_MODEL = os.environ.get("KY_IMAGE_DESCRIBE_MODEL") or "gemini-3.8-flash"
+IMAGE_DESCRIBE_FALLBACK_MODEL = (
+    os.environ.get("KY_IMAGE_DESCRIBE_FALLBACK_MODEL") or "claude-sonnet-5-5"
+)
+
+
+def image_describe_chain() -> List[str]:
+    """识图：主模型 → 第一备选 → DeepSeek Flash。"""
+    return pipeline_chain_for(IMAGE_DESCRIBE_MODEL, IMAGE_DESCRIBE_FALLBACK_MODEL)
+
+
 MAX_CHAT_IMAGE_BYTES = 6 * 1024 * 1024
 MAX_CHAT_IMAGE_REQUEST_BYTES = 8_000_000
 MAX_IMPORT_FILE_BYTES = 24 * 1024 * 1024
@@ -2447,51 +2475,63 @@ def _summarize_memory(persona_name: str, old_memory: Optional[Dict[str, Any]], t
         "【旧记忆】\n" + _memory_old_text(old_memory) + "\n\n"
         + lead + "【要整理的对话】\n" + transcript
     )
-    messages = [
+    base_messages = [
         {"role": "system", "content": MEMORY_UPDATE_PROMPT},
         {"role": "user", "content": user},
     ]
-    for attempt in range(2):
-        meta: Dict[str, Any] = {}
-        try:
-            raw = upstream_text(
-                messages, MEMORY_MODEL, max_tokens=MEMORY_MAX_TOKENS,
-                temperature=0.2, usage={}, meta=meta, timeout=MEMORY_TIMEOUT,
+    chain = memory_chain()
+    for model in chain:
+        messages = [dict(m) for m in base_messages]
+        for attempt in range(2):
+            meta: Dict[str, Any] = {}
+            try:
+                raw = upstream_text(
+                    messages, model, max_tokens=MEMORY_MAX_TOKENS,
+                    temperature=0.2, usage={}, meta=meta, timeout=MEMORY_TIMEOUT,
+                )
+            except UpstreamTransportError as e:
+                # 超时/断线：上游可能已经计费，按 0.12.124 的约定不再重发，也不再换模型。
+                print("memory update failed (transport): model=%s %s" % (model, str(e)[:200]),
+                      flush=True)
+                return None
+            except Exception as e:
+                # 明确的 4xx/5xx（例如 503 模型不存在）：这个模型不行，换链上的下一个。
+                print("memory update failed: model=%s %s" % (model, str(e)[:200]), flush=True)
+                break
+            result = normalize_memory_result(extract_json_object(raw))
+            if result:
+                if model != (chain[0] if chain else ""):
+                    print("memory update fallback ok: model=%s" % model, flush=True)
+                return result
+            # 不记对话正文：只记长度、finish_reason、token 数，方便下次定位是截断还是空回。
+            try:
+                with (DATA_DIR / "memory_failures.log").open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({
+                        "at": now_ts(), "model": model, "attempt": attempt + 1,
+                        "imported": bool(imported), "transcript_chars": len(transcript),
+                        "content_chars": len(raw),
+                        "finish_reason": meta.get("finish_reason") or "",
+                        "completion_tokens": meta.get("completion_tokens") or 0,
+                        "reasoning_tokens": meta.get("reasoning_tokens") or 0,
+                        "reasoning_chars": meta.get("reasoning_chars") or 0,
+                    }, ensure_ascii=False) + "\n")
+            except OSError:
+                pass
+            print(
+                "memory update unparseable: model=%s chars=%d finish=%s reasoning_chars=%s completion=%s" % (
+                    model, len(raw), meta.get("finish_reason") or "",
+                    meta.get("reasoning_chars") or 0, meta.get("completion_tokens") or 0),
+                flush=True,
             )
-        except Exception as e:
-            print("memory update failed:", str(e)[:200], flush=True)
-            return None
-        result = normalize_memory_result(extract_json_object(raw))
-        if result:
-            return result
-        # 不记对话正文：只记长度、finish_reason、token 数，方便下次定位是截断还是空回。
-        try:
-            with (DATA_DIR / "memory_failures.log").open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps({
-                    "at": now_ts(), "model": MEMORY_MODEL, "attempt": attempt + 1,
-                    "imported": bool(imported), "transcript_chars": len(transcript),
-                    "content_chars": len(raw),
-                    "finish_reason": meta.get("finish_reason") or "",
-                    "completion_tokens": meta.get("completion_tokens") or 0,
-                    "reasoning_tokens": meta.get("reasoning_tokens") or 0,
-                    "reasoning_chars": meta.get("reasoning_chars") or 0,
-                }, ensure_ascii=False) + "\n")
-        except OSError:
-            pass
-        print(
-            "memory update unparseable: chars=%d finish=%s reasoning_chars=%s completion=%s" % (
-                len(raw), meta.get("finish_reason") or "",
-                meta.get("reasoning_chars") or 0, meta.get("completion_tokens") or 0),
-            flush=True,
-        )
-        if attempt == 0:
-            # 空回 / 被截断 / 只说了几句解释时，明确再要一次 JSON；和角色卡整理的重试同款。
-            messages = messages + [{
-                "role": "user",
-                "content": "你上一次没有给出可解析的记忆 JSON（可能是被截断、输出为空，或没有按格式输出）。"
-                           "请重新回答：只输出一个严格合法的 JSON 对象，包含 summary / state / facts 三个字段；"
-                           "不要解释，不要 Markdown，不要代码围栏。",
-            }]
+            if attempt == 0:
+                # 空回 / 被截断 / 只说了几句解释时，明确再要一次 JSON；和角色卡整理的重试同款。
+                messages = messages + [{
+                    "role": "user",
+                    "content": "你上一次没有给出可解析的记忆 JSON（可能是被截断、输出为空，或没有按格式输出）。"
+                               "请重新回答：只输出一个严格合法的 JSON 对象，包含 summary / state / facts 三个字段；"
+                               "不要解释，不要 Markdown，不要代码围栏。",
+                }]
+        # 这个模型两次都不行 → 试链上的下一个模型
     return None
 
 
@@ -3043,15 +3083,27 @@ def describe_user_image(raw: bytes, mime: str, caption: str = "") -> Tuple[str, 
             {"type": "image_url", "image_url": {"url": data_url}},
         ],
     }]
-    usage: Dict[str, int] = {}
-    text = upstream_text(
-        messages, IMAGE_DESCRIBE_MODEL,
-        max_tokens=400, temperature=0.1, usage=usage,
-    )
-    desc = clean_text(text, 1200)
-    if not desc:
-        raise UpstreamError("识图模型没有返回描述。")
-    return desc, usage
+    errors: List[str] = []
+    for model in image_describe_chain():
+        usage: Dict[str, Any] = {}
+        try:
+            text = upstream_text(
+                messages, model,
+                max_tokens=400, temperature=0.1, usage=usage,
+            )
+        except UpstreamTransportError:
+            # 结果未知不重发（同 0.12.124 的约定）。
+            raise
+        except Exception as e:
+            errors.append("%s：%s" % (model, str(e)[:120]))
+            continue
+        desc = clean_text(text, 1200)
+        if not desc:
+            errors.append("%s：没有返回描述" % model)
+            continue
+        usage["model"] = model
+        return desc, usage
+    raise UpstreamError("识图模型没有返回描述。%s" % ("；".join(errors)[:200] if errors else ""))
 
 
 def _image_mime(raw: bytes) -> str:
@@ -4520,6 +4572,10 @@ class Handler(BaseHTTPRequestHandler):
                     "model": CHAT_MODEL,
                     "parse_model": PARSE_MODEL,
                     "creative_model": CREATIVE_MODEL,
+                    "memory_model": MEMORY_MODEL,
+                    "image_describe_model": IMAGE_DESCRIBE_MODEL,
+                    "memory_chain": memory_chain(),
+                    "image_describe_chain": image_describe_chain(),
                     "backup_model": BACKUP_MODEL,
                     "roles": model_roles(),
                     "upstream_configured": bool(UPSTREAM_KEY),
@@ -6536,11 +6592,11 @@ class Handler(BaseHTTPRequestHandler):
                             bytes(image_row["image"]), str(image_row["mime"] or ""), text
                         )
                     except Exception as e:
-                        log_upstream_502("describe_image", [IMAGE_DESCRIBE_MODEL], str(e),
+                        log_upstream_502("describe_image", image_describe_chain(), str(e),
                                          {"user_id": uid, "persona_id": pid})
                         raise ApiError(502, "图片识别失败：%s" % str(e)[:160])
                     vision_cost = token_cost_cents(
-                        IMAGE_DESCRIBE_MODEL,
+                        str(vusage.get("model") or IMAGE_DESCRIBE_MODEL),
                         int(vusage.get("prompt_tokens") or 0),
                         int(vusage.get("completion_tokens") or 0),
                         int(vusage.get("cached_tokens") or 0),

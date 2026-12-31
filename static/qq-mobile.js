@@ -95,8 +95,16 @@
         document.documentElement.style.removeProperty("--qqm-k");
         return;
       }
+      var vv = window.visualViewport;
+      // 0.12.168：用户双指放大时不要重算（否则会把放大后的视口当成新基准）。
+      if (vv && vv.scale > 1.01) return;
       var w = window.innerWidth || document.documentElement.clientWidth || 390;
-      var h = (window.screen && window.screen.height) || window.innerHeight || 844;
+      // 0.12.168：用真正的可见高度（扣掉 Safari 地址栏 / 工具栏），不再用
+      // screen.height —— 那个永远是整块手机屏幕，地址栏占掉的部分看不到，
+      // 「矮屏再缩一点」在浏览器里就永远不生效。键盘弹出时 window.innerHeight
+      // 在 iOS 不变，所以不会因为打字把整页缩小。
+      var h = window.innerHeight || document.documentElement.clientHeight || 0;
+      if (!h) h = (window.screen && window.screen.height) || 844;
       // 设计基准 390 宽：窄屏略缩、大屏略放；屏幕特别矮时再缩一点。
       var s = Math.min(w / 390, h / 820 + 0.05);
       s = Math.max(0.82, Math.min(1.14, s));
@@ -116,6 +124,37 @@
     if (window.visualViewport && window.visualViewport.addEventListener) {
       window.visualViewport.addEventListener("resize", onResize);
     }
+  })();
+
+  // ---------- iOS Safari 输入框聚焦自动放大 / 失焦不还原（0.12.168） ----------
+  // iOS 只对 font-size < 16px 的可输入控件做自动放大；qq-mobile.css 已把手机端
+  // 可输入控件的字号下限提到 16px，正常不会再放大。这里再给旧缓存 / 旧系统一道
+  // 兜底：失焦后如果页面还停在放大状态，就临时把 viewport 锁成 maximum-scale=1
+  // 让 Safari 复位，120ms 后恢复原设置（不永久禁用用户的双指缩放）。
+  (function () {
+    var meta = document.querySelector('meta[name="viewport"]');
+    if (!meta) return;
+    var base = meta.getAttribute("content") || "";
+    var timer = 0;
+    function isTextField(el) {
+      if (!el) return false;
+      var tag = String(el.tagName || "").toLowerCase();
+      if (tag === "textarea" || tag === "select") return true;
+      if (el.isContentEditable) return true;
+      if (tag !== "input") return false;
+      return !/^(button|submit|reset|checkbox|radio|file|hidden|range|color|image)$/i.test(el.type || "");
+    }
+    function resetZoom() {
+      if (!window.visualViewport || window.visualViewport.scale <= 1.001) return;
+      meta.setAttribute("content", base + ", maximum-scale=1");
+      clearTimeout(timer);
+      timer = setTimeout(function () { meta.setAttribute("content", base); }, 120);
+      try { window.scrollTo(0, 0); } catch (e) {}
+    }
+    document.addEventListener("focusout", function (e) {
+      if (!isTextField(e.target)) return;
+      setTimeout(resetZoom, 80);
+    }, true);
   })();
 
   function host() { return window.KYQQHost || null; }

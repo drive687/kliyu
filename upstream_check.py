@@ -76,7 +76,10 @@ DEFAULT_IMAGE_THRESHOLD = 15.0
 DEFAULT_MANUAL_COSTS = {}
 
 _FALLBACK_CONSTANTS = {
-    "disabled": {"claude-opus-5-5", "kimi-k3.1-pro-uncensored", "qwen3.7-plus"},
+    "disabled": {
+        "claude-opus-5-5", "kimi-k3.1-pro-uncensored", "qwen3.7-plus",
+        "glm-5.3-flash", "glm-5.3-flashx",
+    },
     "aliases": {"deepseek-flash": "deepseek-v4.1-flash-1017"},
     "pojia": {
         "deepseek-v4.1-flash-abliterated",

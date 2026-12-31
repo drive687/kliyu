@@ -2640,4 +2640,16 @@
   body.qqm-active .install-chip {
     display: none !important;
   }
+
+  /* 0.12.168 iOS Safari 聚焦自动放大：
+     可输入控件 font-size < 16px 时，Safari 会把整页放大，且失焦后可能不还原。
+     手机端给可输入控件一个 16px 的字号下限（不改桌面端；不锁 maximum-scale /
+     user-scalable，保留双指缩放），搜索框 / 聊天输入 / 评论框一并覆盖。 */
+  input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="range"]):not([type="color"]):not([type="image"]),
+  textarea,
+  select,
+  [contenteditable="true"],
+  [contenteditable=""] {
+    font-size: 16px !important;
+  }
 }
