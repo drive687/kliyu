@@ -3135,6 +3135,10 @@ def upstream_open(
 ):
     upstream_model = model
     is_mojo = str(model).lower() in MOJO_CHAT_MODELS
+    # MOJO 的 kimi-k3-1-pro-261024 只接受 temperature=1；所有聊天/整理调用都统一
+    # 在出口纠偏，避免它被别的入口以 0.2 / 0.9 调成 400。
+    if str(model).lower() == "kimi-k3-1-pro-261024":
+        temperature = 1.0
     if is_mojo:
         # 0.12.184：MOJO 用 OpenAI 兼容的 /v1/chat/completions，Base URL 本身含 /v1。
         upstream_base, upstream_key = MOJO_API_BASE, MOJO_KEY
