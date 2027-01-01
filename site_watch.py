@@ -209,6 +209,37 @@ def _recovered_after_last_5xx(http5: list, stats: dict, now: float) -> bool:
     return last_ok > last5
 
 
+def _http5_status(event: str) -> str:
+    m = re.search(r" -> (\d{3})$", str(event))
+    return m.group(1) if m else "unknown"
+
+
+def _five_alert_map(state: dict) -> dict:
+    """按状态码分开记 5xx 冷却：500（幂等回放）和 502（上游故障）不是同一场事故。
+
+    0.12.180 曾用一个标量 five_alert_at，实测 21:53 的 500 会压住 22:09 的新 502；
+    0.12.182 改成 {status: ts}，旧的标量按 state 里出现过的状态码迁移。
+    """
+    raw = state.get("five_alerts")
+    out = {}
+    if isinstance(raw, dict):
+        for key, val in raw.items():
+            try:
+                out[str(key)] = float(val or 0)
+            except (TypeError, ValueError):
+                continue
+        return out
+    try:
+        old = float(state.get("five_alert_at") or 0)
+    except (TypeError, ValueError):
+        old = 0.0
+    if old:
+        for ev in state.get("http5") or []:
+            st = _http5_status(ev)
+            out[st] = max(out.get(st, 0.0), old)
+    return out
+
+
 def main() -> int:
     now = time.time()
     since_ts = max(SINCE, int(now - WINDOW_SEC))
@@ -227,13 +258,17 @@ def main() -> int:
     else:
         old5 = _events_from_old_state(state)   # 升级前旧格式
     new5 = [x for x in http5 if x not in old5]
-    five_alert_at = float(state.get("five_alert_at") or 0)
     five_recovered = _recovered_after_last_5xx(http5, stats, now) if new5 else False
-    five_throttled = (
-        bool(new5) and not five_recovered and bool(five_alert_at)
-        and now - five_alert_at < FIVE_ALERT_COOLDOWN_SEC
-    )
-    five_alert = bool(new5) and not five_recovered and not five_throttled
+    five_alerts = _five_alert_map(state)
+    alert5 = []
+    for ev in new5:
+        st = _http5_status(ev)
+        last = five_alerts.get(st, 0.0)
+        if not last or now - last >= FIVE_ALERT_COOLDOWN_SEC:
+            alert5.append(ev)
+    if five_recovered:
+        five_alerts = {}
+    five_alert = bool(alert5) and not five_recovered
 
     # 分类型判断：5xx 只看「新冒出来的具体事件」；窗口滚动掉出去的不算新问题。
     # 其它问题（例如连续相同用户消息）仍旧按 signature + 6 小时节流。
@@ -242,15 +277,14 @@ def main() -> int:
         and sent_at and now - sent_at < THROTTLE_SEC
     send_issues: list[str] = []
     if five_alert:
-        send_issues.append("业务 5xx：%s" % new5[:10])
+        send_issues.append("业务 5xx：%s" % alert5[:10])
     if db_issues and not db_throttled:
         send_issues.extend(db_issues)
 
     if not send_issues:
         # 没有新东西，只是 5xx 列表因窗口滚动变短：更新 seen，别再推一次。
-        if five_recovered:
-            # 已恢复：清掉本次事故的冷却，之后真的再有新 5xx 可以立即提醒。
-            state.pop("five_alert_at", None)
+        state.pop("five_alert_at", None)  # 旧标量迁移成 five_alerts
+        state["five_alerts"] = five_alerts
         state["http5"] = http5
         state["dup_sig"] = db_sig
         _save_state(state)
@@ -264,9 +298,9 @@ def main() -> int:
         new_state = {"signature": sig, "sent_at": now, "issues": send_issues[:10],
                      "http5": http5, "dup_sig": db_sig}
         if five_alert:
-            new_state["five_alert_at"] = now
-        elif not five_recovered and five_alert_at:
-            new_state["five_alert_at"] = five_alert_at
+            for ev in alert5:
+                five_alerts[_http5_status(ev)] = now
+        new_state["five_alerts"] = five_alerts
         _save_state(new_state)
         print(now_text(), "ALERT SENT_TO_WUXIAN", json.dumps(send_issues, ensure_ascii=False)[:500], flush=True)
     else:
