@@ -128,7 +128,7 @@
   原始设定按需加载）。**没改价格、模型清单、计费或数据库 schema。**
 - **上线**：`0.12.179-2027-01-01` / frontend `0.12.179` / 12 处 `?v=0.12.179` /
   SW `kliyu-v110-chat-paging-perf`；`567377f`（功能）+ `afda847`（探活 90s）。
-  staging、prod 均已拉取。14:37:48 prod 体检：`OK 23 个在售模型已核`；
+  staging、prod 均已拉取。14:37:48 手动、14:40:29 自动 prod 体检均为 `OK 23 个在售模型已核`；
   `upstream_check_state.json` 的 `alerts` 已清空为 `[]`，`last_result.issues` 为 `[]`。
   上游原始 `service-status` 的 6 小时窗口可能仍有残留，等窗口滑出会自然翻绿；站内体检已用直连实测防误报。
 
