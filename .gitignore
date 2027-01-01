@@ -4,6 +4,10 @@ app.env
 app.env.*
 *.env.bak*
 .kliyu_upstream_key
+# MOJO 渠道的本地密钥与图片下载（不要提交）
+mojo.env
+mojo-images/
+.pycache_work/
 
 # 数据（对话、状态、体检状态）
 data/
