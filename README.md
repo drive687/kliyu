@@ -86,6 +86,52 @@
 - **角色卡**：聊天里点顶部名字，看完整角色卡（性格、口吻、背景、原始设定……）
 - **删除角色**（连同对话）
 
+## 0.12.179 上游 403→502 查因；体检防状态残留；聊天 / 信息页首屏提速
+
+- **502 根因（2027-01-01）**：10:20–11:09 的 `POST /api/personas/*/chat` 与 `/api/worlds/*/chat`
+  大量 502；`data/upstream_502.log` 里每条模型链的每次尝试都是
+  **`上游 403：余额或额度不足，请充值后重试。未扣费。`**（同一模型还会重试两次）。
+  不是站点挂了：13:48 上游 `/v1/balance` 已恢复到 `available: 104.66 CNY, frozen: 0`；
+  当时 `upstream_check` 报的 9 个站内模型逐个直连均 200（最慢 gpt-6.2-sol 32.3s，
+  晚些 deepseek-v4.1-flash-abliterated 有一次 47.5s）。11:10 后 journal 无新 5xx。
+- **为什么充值后还报「很多模型不健康」**：`/api/service-status` 的
+  `basis: "recent_logs_6h"` 是「近 6 小时日志失败占多数」，有 6 小时统计滞后。
+  11:40 / 13:10 的告警就从这 9 个残留来。`upstream_check.py` 现在对这类
+  `recent_logs_6h` 不健康项先逐个做一次最小直连探测（4 token，串行）；
+  200 且正常返回 choices 就记 `probe_recovered`、不再当故障；只有直连也失败才保留并附原因。
+  探活超时 45→90s（实测慢模型会到 47.5s）；同时新增 `/v1/balance` 监控，
+  余额低于 30 元提前预警（`--set-balance-threshold`，落 `margin_alert_config.json`）。
+- **聊天分页（默认只取最新 80 条）**：`messages_for` 支持 `limit` / `before_id` / `after_id`；
+  `GET /api/personas/<pid>` 支持 `message_limit`、`omit_source=1`、`light=1`；
+  `/messages` 返回 `message_total` / `has_more_messages`。旧调用不传 limit 仍返回全部（向后兼容）。
+  前端首屏请求 `?message_limit=80&omit_source=1`，顶部出现「加载更早的消息」按钮，
+  每次 80 条并保持滚动位置；忙时轮询用 `?after_id=<最后 id>` 只取新增，
+  不再每 1.3 秒重传整段历史；后台预热也只拉 80 条。未读/计数统一使用 `message_total`，
+  流式 done/interrupted/replay 事件与编辑/删除/截断响应都带总数。
+- **原始设定按需取**：聊天首屏不再带可能几十万字的 `source_text`；点开角色卡的「原始设定」时才
+  `GET /api/personas/<pid>/source`。资料卡 / 编辑 / 外观 / QQ 资料页改 `?light=1`（只回 persona，
+  不带 messages/source_text）。
+- **信息页**：手机总览 `build_phone_overview` 增加 `last_me_message`，手机「信息」App 的
+  「我」一行直接用它做预览，**不再为了这一行拉整段 `/messages`**；点「我」才按需拉。
+  `list_personas` 的 SELECT 不再读 source_text 大列。
+- **首屏预取**：HTML 一到先并发 `models / personas / worlds`（手机再加 `ui-prefs / favorites`），
+  并按路由预热 `message_limit=80&omit_source=1` / `light=1` / phone contacts；与 app.js 下载并行。
+- **实测（2027-01-01，5162 共 1462 条消息，同一时刻全量 vs 新接口，gzip）**：
+  聊天页 241,313 → **14,441 B（-94.0%）**；`/messages` 195,086 → **9,089 B（-95.3%）**；
+  `?light=1` **5,625 B（-97.7%）**。服务端请求计时：聊天详情 103→24ms，messages 75→22ms。
+  Mac Chrome 冷加载：重会话 7.8→5.2s、手机首页 8.2→5.8s、手机资料页 8.3→5.5s；
+  跨境链路本身有波动（桌面首页那次的 TTFB 从 3.6s 抖到 10.8s，14.8→14.6s 不能说明代码没提速）。
+- **回归**：`_test/test_20270101_upstream_recovery.py` 13 PASS；
+  `_test/test_20270101_perf_payload.py` 36 PASS；
+  `_test/browser/check-20270101-perf-ui.mjs` 29 PASS（首屏 80 条、翻页到 300、read marker
+  300→302、busy 轮询 after_id、资料页 light=1、信息页不拉 /messages / 点「我」才拉、
+  原始设定按需加载）。**没改价格、模型清单、计费或数据库 schema。**
+- **上线**：`0.12.179-2027-01-01` / frontend `0.12.179` / 12 处 `?v=0.12.179` /
+  SW `kliyu-v110-chat-paging-perf`；`567377f`（功能）+ `afda847`（探活 90s）。
+  staging、prod 均已拉取。14:37:48 prod 体检：`OK 23 个在售模型已核`；
+  `upstream_check_state.json` 的 `alerts` 已清空为 `[]`，`last_result.issues` 为 `[]`。
+  上游原始 `service-status` 的 6 小时窗口可能仍有残留，等窗口滑出会自然翻绿；站内体检已用直连实测防误报。
+
 ## 人设整理提速（0.10.1）
 
 - 默认 `PARSE_MODEL` / `CREATIVE_MODEL` 从 Claude Sonnet / Gemini Carbon 换成 `deepseek-flash`（0.12.65 起走领域上游）；`pipeline_chain_for` 一次给整理/创意各自排出「主 → 备用 → 全局备选」。默认链：`deepseek-flash → gpt-6.2-sol`。
