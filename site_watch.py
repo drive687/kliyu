@@ -234,7 +234,10 @@ def _five_alert_map(state: dict) -> dict:
     except (TypeError, ValueError):
         old = 0.0
     if old:
-        for ev in state.get("http5") or []:
+        # 只在真正发过提醒的 issues 事件里认状态；http5 可能是后来被节流进来的
+        # 另一种状态码（22:10 的 502 曾这样被塞进 state），不能也继承旧冷却。
+        migrated = _events_from_old_state(state) or set(state.get("http5") or [])
+        for ev in migrated:
             st = _http5_status(ev)
             out[st] = max(out.get(st, 0.0), old)
     return out
