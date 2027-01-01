@@ -92,7 +92,8 @@
   （上游直接回 `403 余额或额度不足`，/v1/balance 当时仍有 ¥67.19，service-status 也说健康；
   22:12 起直连 200、22:12:33 起玩家请求 200，约 2 分钟后自行恢复）。0.12.180 用一个标量
   `five_alert_at`，21:53 的 500 冷却把 22:09 的新 502 压住了（22:10 只记 `ALERT THROTTLED`）。
-  改成 `five_alerts={status: ts}`（500/502 互不压制），旧 state 标量按 `http5` 的状态码迁移。
+  改成 `five_alerts={status: ts}`（500/502 互不压制），旧 state 标量按 `state.issues` 里
+  真正提醒过的状态码迁移（不拿后来被节流塞进 `http5` 的其他状态码当旧账）。
 
 - **0.12.181 修 0.12.179 的幂等回放回归**：`_send_chat_replay` 新增
   `message_total` 查询时用了 `rep["persona_id"]`，但 `find_chat_send` 与重新生成
