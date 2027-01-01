@@ -14,9 +14,27 @@
       "reference_mode": "",
       "reference_help": "不支持参考图。",
       "variants": [
-        {"key": "1K", "label": "1K", "price_cents": 23, "resolution": "1k", "description": "1024 级方图，最常用"},
-        {"key": "2K", "label": "2K", "price_cents": 27, "resolution": "2k", "description": "更清晰的 2K 方图"},
-        {"key": "4K", "label": "4K", "price_cents": 36, "resolution": "4k", "description": "高频细节的 4K 方图"}
+        {
+          "key": "1K",
+          "label": "1K",
+          "price_cents": 23,
+          "resolution": "1k",
+          "description": "1024 级方图，最常用"
+        },
+        {
+          "key": "2K",
+          "label": "2K",
+          "price_cents": 27,
+          "resolution": "2k",
+          "description": "更清晰的 2K 方图"
+        },
+        {
+          "key": "4K",
+          "label": "4K",
+          "price_cents": 36,
+          "resolution": "4k",
+          "description": "高频细节的 4K 方图"
+        }
       ]
     },
     {
@@ -30,9 +48,27 @@
       "reference_mode": "images",
       "reference_help": "最多 14 张公网 https 参考图直链；提示词里可用 @图1 点名。",
       "variants": [
-        {"key": "1K", "label": "1K", "price_cents": 36, "resolution": "1k", "description": "1K 方图"},
-        {"key": "2K", "label": "2K", "price_cents": 40, "resolution": "2k", "description": "2K 方图"},
-        {"key": "4K", "label": "4K", "price_cents": 45, "resolution": "4k", "description": "4K 方图"}
+        {
+          "key": "1K",
+          "label": "1K",
+          "price_cents": 36,
+          "resolution": "1k",
+          "description": "1K 方图"
+        },
+        {
+          "key": "2K",
+          "label": "2K",
+          "price_cents": 40,
+          "resolution": "2k",
+          "description": "2K 方图"
+        },
+        {
+          "key": "4K",
+          "label": "4K",
+          "price_cents": 45,
+          "resolution": "4k",
+          "description": "4K 方图"
+        }
       ]
     },
     {
@@ -46,8 +82,20 @@
       "reference_mode": "images",
       "reference_help": "最多 10 张公网 https 参考图直链；提示词里可用 @图1 点名。",
       "variants": [
-        {"key": "1K", "label": "1K", "price_cents": 45, "resolution": "1k", "description": "1K 方图，适合海报/插画"},
-        {"key": "2K", "label": "2K", "price_cents": 80, "resolution": "2k", "description": "2K 方图；MOJO 说明：2K 只支持 1:1"}
+        {
+          "key": "1K",
+          "label": "1K",
+          "price_cents": 45,
+          "resolution": "1k",
+          "description": "1K 方图，适合海报/插画"
+        },
+        {
+          "key": "2K",
+          "label": "2K",
+          "price_cents": 80,
+          "resolution": "2k",
+          "description": "2K 方图；MOJO 说明：2K 只支持 1:1"
+        }
       ]
     },
     {
@@ -61,7 +109,12 @@
       "reference_mode": "images",
       "reference_help": "最多 10 张公网 https 参考图直链；提示词里可用 @图1 点名。",
       "variants": [
-        {"key": "2K", "label": "约 2K", "price_cents": 8, "description": "固定约 2K 输出"}
+        {
+          "key": "2K",
+          "label": "约 2K",
+          "price_cents": 8,
+          "description": "固定约 2K 输出"
+        }
       ]
     },
     {
@@ -75,7 +128,12 @@
       "reference_mode": "images",
       "reference_help": "最多 4 张公网 https 参考图直链；提示词里可用 @图1 点名。",
       "variants": [
-        {"key": "4", "label": "四张 / 次", "price_cents": 100, "description": "每次请求生成四张，按一次收费"}
+        {
+          "key": "4",
+          "label": "四张 / 次",
+          "price_cents": 100,
+          "description": "每次请求生成四张，按一次收费"
+        }
       ]
     },
     {
@@ -89,10 +147,38 @@
       "reference_mode": "images",
       "reference_help": "最多 4 张公网 https 参考图直链；提示词里可用 @图1 点名。",
       "variants": [
-        {"key": "1K", "label": "1K 普通", "price_cents": 145, "resolution": "1k", "description": "1K 四张/次"},
-        {"key": "2K", "label": "2K 普通", "price_cents": 245, "resolution": "2k", "description": "2K 四张/次"},
-        {"key": "1K_fast", "label": "1K 快速", "price_cents": 212, "resolution": "1k", "mode": "fast", "description": "1K 四张/次，快速档"},
-        {"key": "2K_fast", "label": "2K 快速", "price_cents": 378, "resolution": "2k", "mode": "fast", "description": "2K 四张/次，快速档"}
+        {
+          "key": "1K",
+          "label": "1K 普通",
+          "price_cents": 145,
+          "resolution": "1k",
+          "description": "1K 四张/次",
+          "mode": "relax"
+        },
+        {
+          "key": "2K",
+          "label": "2K 普通",
+          "price_cents": 245,
+          "resolution": "2k",
+          "description": "2K 四张/次",
+          "mode": "relax"
+        },
+        {
+          "key": "1K_fast",
+          "label": "1K 快速",
+          "price_cents": 212,
+          "resolution": "1k",
+          "mode": "fast",
+          "description": "1K 四张/次，快速档"
+        },
+        {
+          "key": "2K_fast",
+          "label": "2K 快速",
+          "price_cents": 378,
+          "resolution": "2k",
+          "mode": "fast",
+          "description": "2K 四张/次，快速档"
+        }
       ]
     },
     {
@@ -106,8 +192,20 @@
       "reference_mode": "image_url",
       "reference_help": "优先自动使用你最近一张本站 MJ V9 图；也可填写该图的公网 https 原图链接。",
       "variants": [
-        {"key": "normal", "label": "普通放大", "price_cents": 300, "description": "原图是普通档"},
-        {"key": "fast", "label": "快速档放大", "price_cents": 467, "mode": "fast", "description": "原图是快速档时选这个"}
+        {
+          "key": "normal",
+          "label": "普通放大",
+          "price_cents": 300,
+          "description": "原图是普通档",
+          "mode": "relax"
+        },
+        {
+          "key": "fast",
+          "label": "快速档放大",
+          "price_cents": 467,
+          "mode": "fast",
+          "description": "原图是快速档时选这个"
+        }
       ]
     }
   ]
