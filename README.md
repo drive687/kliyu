@@ -86,7 +86,14 @@
 - **角色卡**：聊天里点顶部名字，看完整角色卡（性格、口吻、背景、原始设定……）
 - **删除角色**（连同对话）
 
-## 0.12.180 傍晚 502 / 上游体检网络超时：告警去重、恢复后不补报
+## 0.12.180–0.12.181 傍晚 502 / 上游体检网络超时：告警去重、恢复后不补报
+
+- **0.12.181 修 0.12.179 的幂等回放回归**：`_send_chat_replay` 新增
+  `message_total` 查询时用了 `rep["persona_id"]`，但 `find_chat_send` 与重新生成
+  回放用的 SELECT 没带 `persona_id`，导致同一 `client_msg_id` 的重复 POST
+  在回放阶段 500（`IndexError: No item with that key`；21:53:39 一条实测）。
+  给这两处 SELECT 补上 `persona_id`，回放恢复 200；`_test/test_012123_chat_idempotency.py`
+  原先 9 项 FAIL 全部转 PASS，新增 `message_total == 数据库消息数` 断言。
 
 - **17:36–17:55 的 502 是上游 TLS 握手超时**：`data/upstream_502.log` 的 18 条 502 日志、
   journal 的 23 条 5xx 都是 `Read timed out. (read timeout=30)`；这里的 30 秒是 requests

@@ -78,7 +78,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
 )
 
 # 0.12.178：跨年只给玩家自添且聊过的角色；文案用最便宜 DeepSeek Flash；不再生成新图。
-BUILD = "0.12.180-2027-01-01"
+BUILD = "0.12.181-2027-01-01"
 # 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
 NEWYEAR_2027_AT = 1798732800
 # 0.12.178：跨年文案改用最便宜的 DeepSeek Flash（比 Gemini 3.8 Flash 便宜），
@@ -4621,7 +4621,7 @@ def find_chat_send(conn: sqlite3.Connection, uid: int, pid: int,
     if not reply_id:
         return um, None
     rep = conn.execute(
-        "SELECT id, role, content, model, cost_cents, image_id, translated_content "
+        "SELECT id, persona_id, role, content, model, cost_cents, image_id, translated_content "
         "FROM messages WHERE id = ? AND persona_id = ? AND role = 'assistant'",
         (reply_id, pid),
     ).fetchone()
@@ -7076,7 +7076,7 @@ class Handler(BaseHTTPRequestHandler):
                 regen_mid = int(prior_regen.get("message_id") or 0)
                 with db() as conn:
                     regen_rep = conn.execute(
-                        "SELECT id, content, model, cost_cents, image_id, translated_content "
+                        "SELECT id, persona_id, content, model, cost_cents, image_id, translated_content "
                         "FROM messages WHERE id = ? AND persona_id = ? AND role = 'assistant'",
                         (regen_mid, pid),
                     ).fetchone()
