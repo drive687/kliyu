@@ -86,6 +86,28 @@
 - **角色卡**：聊天里点顶部名字，看完整角色卡（性格、口吻、背景、原始设定……）
 - **删除角色**（连同对话）
 
+## 0.12.180 傍晚 502 / 上游体检网络超时：告警去重、恢复后不补报
+
+- **17:36–17:55 的 502 是上游 TLS 握手超时**：`data/upstream_502.log` 的 18 条 502 日志、
+  journal 的 23 条 5xx 都是 `Read timed out. (read timeout=30)`；这里的 30 秒是 requests
+  的 **connect timeout**（`UPSTREAM_CONNECT_TIMEOUT`），卡在 TLS 握手，不是模型读超时。
+  17:40 的 `upstream_check` 同时报 `/v1/balance`、`/api/pricing`、`/api/service-status`、
+  ZL / POJIA 的 `/v1/models` 五个都是 `The handshake operation timed out`，是同一场
+  上游连接故障。站点本身/数据库/health_check（每 5 分钟）当时都 OK。
+  17:32:42 的首个用户消息经过 8 个模型 × 30 秒，17:36:43 才 502；最后一条 5xx 17:55:15，
+  17:55:22 起数据库已有新的 assistant 回复，18:10 `upstream_check` 恢复 OK。
+  **不是余额不足，不是 key 失效，也没有改坏计费。**
+- **site_watch 不再每 10 分钟重复报同一场 5xx**：同一场事故 30 分钟内只提醒一次
+  （state `five_alert_at`，可用 `KY_SITE_WATCH_5XX_COOLDOWN` 调），新事件仍记入 `http5` 不丢。
+  最后一条 5xx 后安静 ≥2 分钟（`KY_SITE_WATCH_RECOVERY_QUIET`）且数据库已经出现新的
+  assistant 回复，就认定已恢复，不再把 60 分钟窗口里的旧 5xx 当“还在异常”补报
+  （17:55 已恢复，18:00 那条迟到的告警不会再发）；窗口清空后 state 照旧归零。
+- **upstream_check 把「全接口网络失败」合成 1 条**：五个接口全是 TLS/连接层失败时，
+  只发 `upstream_network_down`（不再拆成 balance/models/pricing/status 5 项），并说明
+  “不是余额不足或 key 失效”。告警前会等 2 秒（`KY_UPSTREAM_CHECK_RETRY_SEC`）完整重拉
+  一遍确认，仍失败才发。HTTP 401/403、单接口异常仍走原来的细分告警，没有放宽真实故障。
+- **没动**：聊天/计费/模型清单/数据库 schema 未改；未改上游服务商。
+
 ## 0.12.179 上游 403→502 查因；体检防状态残留；聊天 / 信息页首屏提速
 
 - **502 根因（2027-01-01）**：10:20–11:09 的 `POST /api/personas/*/chat` 与 `/api/worlds/*/chat`

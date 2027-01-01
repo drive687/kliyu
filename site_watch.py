@@ -38,6 +38,12 @@ SINCE = int(dt.datetime(2026, 12, 27, 2, 40, 58).timestamp())  # 0.12.112 prod r
 SINCE_TEXT = "2026-12-27 02:40:58"
 THROTTLE_SEC = 6 * 3600
 WINDOW_SEC = int(os.environ.get("KY_SITE_WATCH_WINDOW") or "3600")  # 最近 60 分钟
+# 2027-01-01：同一次 5xx 事故每 10 分钟就换一组「新事件」再推一次（17:40/17:50/18:00
+# 连推 3 条）；而且 17:55 已经恢复，18:00 还把 17:50–17:55 的旧 5xx 当「异常」再报。
+# 5xx 类问题改成：同一场事故 30 分钟内只提醒一次；最后一条 5xx 后安静 2 分钟且
+# 数据库里已经有新的 assistant 回复，就认定已恢复，不再补发迟到的告警。
+FIVE_ALERT_COOLDOWN_SEC = int(os.environ.get("KY_SITE_WATCH_5XX_COOLDOWN") or "1800")
+RECOVERY_QUIET_SEC = int(os.environ.get("KY_SITE_WATCH_RECOVERY_QUIET") or "120")
 
 
 def now_text() -> str:
@@ -67,6 +73,10 @@ def _db_checks(since_ts: int | None = None) -> tuple[list[str], dict]:
         prev = r
     last = c.execute("SELECT id, created_at FROM messages ORDER BY id DESC LIMIT 1").fetchone()
     c.close()
+    last_assistant_ts = max(
+        (int(r["created_at"] or 0) for r in rows if r["role"] == "assistant"),
+        default=0,
+    )
     issues = []
     if dups:
         issues.append("连续相同用户消息 %d 对：%s" % (len(dups), dups[:3]))
@@ -75,6 +85,7 @@ def _db_checks(since_ts: int | None = None) -> tuple[list[str], dict]:
         "assistants": sum(1 for r in rows if r["role"] == "assistant"),
         "duplicates": len(dups),
         "last_message_at": dt.datetime.fromtimestamp(last["created_at"]).strftime("%H:%M:%S") if last else "",
+        "last_assistant_ts": last_assistant_ts,
     }
     return issues, stats
 
@@ -173,6 +184,31 @@ def _events_from_old_state(state: dict) -> set:
     return out
 
 
+def _hms_epoch(text: str, now: float) -> int:
+    """把 journal 5xx 行的 HH:MM:SS 补成今天的 Unix 时间（跨零点时减一天）。"""
+    m = re.match(r"(\d{2}):(\d{2}):(\d{2}) ", str(text))
+    if not m:
+        return 0
+    h, mi, se = (int(x) for x in m.groups())
+    lt = time.localtime(now)
+    ts = int(time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, h, mi, se, 0, 0, -1)))
+    return ts - 86400 if ts > now + 60 else ts
+
+
+def _recovered_after_last_5xx(http5: list, stats: dict, now: float) -> bool:
+    """最后一次 5xx 之后已经安静 2 分钟，且数据库里已经有新的 assistant 回复。"""
+    if not http5:
+        return False
+    last5 = max((_hms_epoch(x, now) for x in http5), default=0)
+    if not last5 or now - last5 < RECOVERY_QUIET_SEC:
+        return False
+    try:
+        last_ok = float(stats.get("last_assistant_ts") or 0)
+    except (TypeError, ValueError):
+        last_ok = 0.0
+    return last_ok > last5
+
+
 def main() -> int:
     now = time.time()
     since_ts = max(SINCE, int(now - WINDOW_SEC))
@@ -191,6 +227,13 @@ def main() -> int:
     else:
         old5 = _events_from_old_state(state)   # 升级前旧格式
     new5 = [x for x in http5 if x not in old5]
+    five_alert_at = float(state.get("five_alert_at") or 0)
+    five_recovered = _recovered_after_last_5xx(http5, stats, now) if new5 else False
+    five_throttled = (
+        bool(new5) and not five_recovered and bool(five_alert_at)
+        and now - five_alert_at < FIVE_ALERT_COOLDOWN_SEC
+    )
+    five_alert = bool(new5) and not five_recovered and not five_throttled
 
     # 分类型判断：5xx 只看「新冒出来的具体事件」；窗口滚动掉出去的不算新问题。
     # 其它问题（例如连续相同用户消息）仍旧按 signature + 6 小时节流。
@@ -198,13 +241,16 @@ def main() -> int:
     db_throttled = bool(db_issues) and state.get("dup_sig") == db_sig \
         and sent_at and now - sent_at < THROTTLE_SEC
     send_issues: list[str] = []
-    if new5:
+    if five_alert:
         send_issues.append("业务 5xx：%s" % new5[:10])
     if db_issues and not db_throttled:
         send_issues.extend(db_issues)
 
     if not send_issues:
         # 没有新东西，只是 5xx 列表因窗口滚动变短：更新 seen，别再推一次。
+        if five_recovered:
+            # 已恢复：清掉本次事故的冷却，之后真的再有新 5xx 可以立即提醒。
+            state.pop("five_alert_at", None)
         state["http5"] = http5
         state["dup_sig"] = db_sig
         _save_state(state)
@@ -215,8 +261,13 @@ def main() -> int:
     sig = _signature(send_issues)
     ok = _notify(_message(send_issues, stats))
     if ok:
-        _save_state({"signature": sig, "sent_at": now, "issues": send_issues[:10],
-                     "http5": http5, "dup_sig": db_sig})
+        new_state = {"signature": sig, "sent_at": now, "issues": send_issues[:10],
+                     "http5": http5, "dup_sig": db_sig}
+        if five_alert:
+            new_state["five_alert_at"] = now
+        elif not five_recovered and five_alert_at:
+            new_state["five_alert_at"] = five_alert_at
+        _save_state(new_state)
         print(now_text(), "ALERT SENT_TO_WUXIAN", json.dumps(send_issues, ensure_ascii=False)[:500], flush=True)
     else:
         print(now_text(), "ALERT NOTIFY_FAILED", json.dumps(send_issues, ensure_ascii=False)[:500], flush=True)

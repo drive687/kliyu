@@ -311,6 +311,33 @@ def _short(exc: BaseException) -> str:
     return text[:140] or exc.__class__.__name__
 
 
+_ENDPOINT_ERROR_KEYS = ("balance", "pricing", "status", "models:zl", "models:pojia")
+
+
+def _is_transport_error(msg: Any) -> bool:
+    """URL 打不开（TLS 握手/连接/解析超时）与 HTTP 401/403 这类业务报错分开看。"""
+    s = str(msg or "").lower()
+    return any(x in s for x in (
+        "handshake", "timed out", "timeout", "name or service not known",
+        "temporary failure in name resolution", "connection refused",
+        "connection reset", "connection aborted", "remote end closed",
+        "urlopen error", "ssl",
+    ))
+
+
+def _all_endpoints_transport_failed(errors: Any) -> bool:
+    """5 个上游接口是否全都卡在网络/TLS 层。
+
+    2027-01-01 17:42 的 5 items 就是同一场 TLS 握手超时：/v1/balance、pricing、
+    service-status 和两把 key 的 /v1/models 全部 urlopen timeout。不是 5 个故障，
+    也不代表余额不足或 key 失效；合成 1 条上游网络告警，避免把人叫去查错方向。
+    """
+    e = errors if isinstance(errors, dict) else {}
+    if not all(k in e for k in _ENDPOINT_ERROR_KEYS):
+        return False
+    return all(_is_transport_error(e[k]) for k in _ENDPOINT_ERROR_KEYS)
+
+
 def _probe_error_text(e: Exception) -> str:
     """最小探活失败时，带出上游返回的「余额或额度不足」这类短原因。"""
     if isinstance(e, urllib.error.HTTPError):
@@ -471,6 +498,19 @@ def fetch_live(env: Dict[str, str]) -> Dict[str, Any]:
     return ctx
 
 
+def fetch_live_with_retry(env: Dict[str, str]) -> Dict[str, Any]:
+    """全接口网络失败时等 2 秒再完整拉一次；仍失败才交给 analyze 报 1 条网络告警。
+
+    一次 TLS 握手超时可能只是瞬时抖动。这里只重试「5 个接口都是连接层失败」这种
+    场景；HTTP 401/403、单接口错误不重试，马上按原来的细分告警走。
+    """
+    ctx = fetch_live(env)
+    if _all_endpoints_transport_failed(ctx.get("errors") or {}):
+        time.sleep(float(os.environ.get("KY_UPSTREAM_CHECK_RETRY_SEC") or "2"))
+        ctx = fetch_live(env)
+    return ctx
+
+
 # --------------------------------------------------------------------------
 # 计费表达式解析
 # --------------------------------------------------------------------------
@@ -618,6 +658,16 @@ def analyze(
         issues.append({"key": key, "kind": kind, "msg": msg})
 
     errors = ctx.get("errors") or {}
+    network_down = _all_endpoints_transport_failed(errors)
+    if network_down:
+        detail = "；".join(
+            dict.fromkeys(str(errors[k])[:120] for k in _ENDPOINT_ERROR_KEYS)
+        )[:260]
+        add("upstream_network_down", "upstream",
+            "领域上游 5 个接口全部连不上（/v1/balance、/api/pricing、"
+            "/api/service-status、ZL /v1/models、POJIA /v1/models）：%s"
+            "。这是上游网络 / TLS 握手的连接异常，不是余额不足，也不是 key 失效；"
+            "下一轮（30 分钟后）会自动复检。" % detail)
 
     # ---- 0. 上游账户余额 ----
     balance = ctx.get("balance")
@@ -637,7 +687,7 @@ def analyze(
                     "领域上游账户余额偏低（¥%.2f，低于 ¥%.2f 预警线）。"
                     "余额耗尽会让所有模型 403、业务 502，请尽快充值。"
                     % (available, balance_threshold))
-    elif "balance" in errors:
+    elif "balance" in errors and not network_down:
         add("upstream_balance_down", "upstream",
             "领域 /v1/balance 拉取失败：%s（无法确认上游余额）" % errors["balance"])
 
@@ -645,8 +695,9 @@ def analyze(
     pricing = ctx.get("pricing")
     pricing_usable = False
     if "pricing" in errors:
-        add("upstream_pricing_down", "upstream",
-            "领域 /api/pricing 拉取失败：%s（拿不到上游价目，利润暂无法核算）" % errors["pricing"])
+        if not network_down:
+            add("upstream_pricing_down", "upstream",
+                "领域 /api/pricing 拉取失败：%s（拿不到上游价目，利润暂无法核算）" % errors["pricing"])
     elif not isinstance(pricing, dict):
         add("upstream_pricing_bad", "upstream", "领域 /api/pricing 返回的不是 JSON 对象")
     else:
@@ -680,8 +731,9 @@ def analyze(
     status_models: Dict[str, Any] = {}
     status_ok = False
     if "status" in errors:
-        add("upstream_status_down", "upstream",
-            "领域 /api/service-status 拉取失败：%s" % errors["status"])
+        if not network_down:
+            add("upstream_status_down", "upstream",
+                "领域 /api/service-status 拉取失败：%s" % errors["status"])
     elif not isinstance(status, dict):
         add("upstream_status_bad", "upstream", "领域 /api/service-status 返回的不是 JSON 对象")
     else:
@@ -722,6 +774,8 @@ def analyze(
     # ---- 3. /v1/models 权限 ----
     for group in ("zl", "pojia"):
         if "models:" + group in errors:
+            if network_down:
+                continue
             add("upstream_models_down_" + group, "upstream",
                 "%s key 的 /v1/models 拉取失败：%s" % (group.upper(), errors["models:" + group]))
             continue
@@ -969,6 +1023,7 @@ def analyze(
             "image": float(cfg.get("image_threshold_pct", DEFAULT_IMAGE_THRESHOLD)),
             "balance_cny": float(cfg.get("balance_alert_cny", DEFAULT_BALANCE_ALERT_CNY)),
         },
+        "network_down": network_down,
         "expr_bad": expr_bad,
     }
 
@@ -1133,13 +1188,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     state = _load_state()
     prev_costs = state.get("costs") if isinstance(state.get("costs"), dict) else None
 
-    ctx = fetch_live(env)
+    ctx = fetch_live_with_retry(env)
     report = analyze(ctx, prices, cfg, constants, prev_costs=prev_costs)
 
     if as_json:
         out = {k: report[k] for k in ("checked_at", "balance", "probes",
                                        "probe_recovered", "issues", "margins",
                                        "price_changes", "n_active", "n_priced",
+                                       "network_down",
                                        "thresholds")}
         print(json.dumps(out, ensure_ascii=False, indent=2, default=str))
         return 1 if report["issues"] else 0
