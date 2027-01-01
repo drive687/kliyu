@@ -24,11 +24,13 @@ import secrets
 import smtplib
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import traceback
 import urllib.error
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 from contextlib import contextmanager
@@ -56,6 +58,8 @@ if VENDOR_DIR.is_dir() and str(VENDOR_DIR) not in sys.path:
 import phone_engine  # noqa: E402
 import proactive_engine  # noqa: E402
 import world_engine  # noqa: E402
+import mojo_channel  # noqa: E402
+import image_models  # noqa: E402
 STATIC_DIR = HERE / "static"
 import proactive_engine  # noqa: E402
 DATA_DIR = HERE / "data"
@@ -72,19 +76,32 @@ AUTO_ZH_EXTRA_TOKENS = 1500
 # 0.12.107：Gemini 4 Argon / Gemini 3.8 Flash 的思考 token 也计在
 # completion_tokens 里，max_tokens 太小会把预算全花在思考上、正文为空但上游
 # 仍然扣费。上游建议 4096 起，这里给这两只模型兜底到 4096（其它模型不动）。
-MODEL_MAX_TOKENS_FLOOR = {"gemini-4-argon": 4096, "gemini-3.8-flash": 4096}
+MODEL_MAX_TOKENS_FLOOR = {
+    "gemini-4-argon": 4096,
+    "gemini-3-flash-preview-per-call": 4096,
+    "gemini-3.1-flash-lite-per-call": 4096,
+    "gemini-3.1-pro-preview-per-call": 4096,
+    "gemini-3.5-flash-lite-per-call": 4096,
+    "gemini-3.6-flash-per-call": 4096,
+    "gemini-3.8-flash-per-call": 4096,
+    "gemini-4-hydrogen-per-call": 4096,
+    "gemini-4-neon-per-call": 4096,
+    "gemini-flash-latest-per-call": 4096,
+    "gemini-flash-lite-latest-per-call": 4096,
+    "gemini-robotics-er-2-preview-per-call": 4096,
+}
 _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
 # 0.12.178：跨年只给玩家自添且聊过的角色；文案用最便宜 DeepSeek Flash；不再生成新图。
-BUILD = "0.12.182-2027-01-01"
+BUILD = "0.12.184-2027-01-02"
 # 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
 NEWYEAR_2027_AT = 1798732800
 # 0.12.178：跨年文案改用最便宜的 DeepSeek Flash（比 Gemini 3.8 Flash 便宜），
 # 只在玩家自添且有过 user 消息的角色里发；不再生成新配图，用已有的 2027 跨年图兜底。
-NEWYEAR_2027_TEXT_MODEL = os.environ.get("KY_NEWYEAR_2027_TEXT_MODEL") or "deepseek-flash"
-NEWYEAR_2027_TEXT_FALLBACK = os.environ.get("KY_NEWYEAR_2027_TEXT_FALLBACK") or "qwen3.8-flash"
+NEWYEAR_2027_TEXT_MODEL = os.environ.get("KY_NEWYEAR_2027_TEXT_MODEL") or "gpt-6-sol"
+NEWYEAR_2027_TEXT_FALLBACK = os.environ.get("KY_NEWYEAR_2027_TEXT_FALLBACK") or "gpt-6.2-sol"
 
 NEWYEAR_2027_SCHEMA = """
 CREATE TABLE IF NOT EXISTS newyear_2027_queue (
@@ -154,6 +171,15 @@ UPSTREAM_KEY = os.environ.get("KY_ZL_KEY") or os.environ.get("ZL_KEY") or ""
 # 目录仍从领域 /api/pricing 来（旧 key 也能看到这 4 行的粉丝价）。
 POJIA_BASE = (os.environ.get("KY_POJIA_BASE") or UPSTREAM_BASE).rstrip("/")
 POJIA_KEY = os.environ.get("KY_POJIA_KEY") or ""
+MOJO_API_BASE = (
+    os.environ.get("KY_MOJO_BASE")
+    or os.environ.get("MOJO_API_BASE")
+    or mojo_channel.DEFAULT_API_BASE
+).rstrip("/")
+if not MOJO_API_BASE.endswith("/v1"):
+    MOJO_API_BASE += "/v1"
+MOJO_KEY = os.environ.get("KY_MOJO_KEY") or os.environ.get("MOJO_API_KEY") or ""
+MOJO_CHAT_MODELS = set(mojo_channel.CHAT_MODEL_IDS)
 POJIA_CHAT_MODELS = {
     "deepseek-v4.1-flash-abliterated",
     "deepseek-v4.1-flash-1214-abliterated",
@@ -162,22 +188,22 @@ POJIA_CHAT_MODELS = {
 }
 # 跨领域 token 没被放行 deepseek-flash；领域同价的 V4.1 Flash 快照
 # deepseek-v4.1-flash-1017 已放行并实测可用。站内 ID、展示和计费不变。
-DOMAIN_MODEL_ALIASES = {"deepseek-flash": "deepseek-v4.1-flash-1017"}
+DOMAIN_MODEL_ALIASES = {}
 # 角色分工：Claude 整理 · Gemini 创意补全 · GPT 聊天 · DeepSeek 备选
 # 任何主模型打不开 / 空回复时，按主模型 → DeepSeek 的顺序自动兜底。
 # 「创意」这一版指：只补角色卡里空着的一句话、开场白、当前场景、示例对话。
-BACKUP_MODEL = os.environ.get("KY_BACKUP_MODEL") or "deepseek-flash"
+BACKUP_MODEL = os.environ.get("KY_BACKUP_MODEL") or "gpt-6-sol"
 # 0.12.168：领域上游把 GLM 5.3 Flash 系列撤了（glm-5.3-flashx 还在目录里但真实调用
 # 503「模型不存在或暂未上架」）。整理/创意改用原来就验证过的 gpt-6.2-sol 打头，
 # gemini-3.8-flash 作第一备选，最后仍可回退 DeepSeek Flash。
 PARSE_MODEL = os.environ.get("KY_PARSE_MODEL") or "gpt-6.2-sol"
 CREATIVE_MODEL = os.environ.get("KY_CREATIVE_MODEL") or "gpt-6.2-sol"
-PARSE_FALLBACK_MODEL = os.environ.get("KY_PARSE_FALLBACK_MODEL") or "gemini-3.8-flash"
-CREATIVE_FALLBACK_MODEL = os.environ.get("KY_CREATIVE_FALLBACK_MODEL") or "gemini-3.8-flash"
+PARSE_FALLBACK_MODEL = os.environ.get("KY_PARSE_FALLBACK_MODEL") or "gpt-6-sol"
+CREATIVE_FALLBACK_MODEL = os.environ.get("KY_CREATIVE_FALLBACK_MODEL") or "gpt-6-sol"
 CHAT_MODEL = (
     os.environ.get("KY_CHAT_MODEL")
     or os.environ.get("KY_MODEL")
-    or "claude-sonnet-5-5"
+    or "gpt-6.2-sol"
 )
 
 # 2026-12-20: Claude Opus 5.5 的上游 usage 把 prompt cache 读/写放大成 30 万+ prompt_tokens，
@@ -188,10 +214,22 @@ CHAT_MODEL = (
 # 2026-12-29: 用户要求下掉不鸣的 qwen3.7-plus（不鸣 key 也删除），旧角色回新默认。
 # 2026-12-31: 上游撤下 GLM 5.3 Flash 系列：glm-5.3-flash 已不在 /api/pricing，
 # glm-5.3-flashx 目录/service-status 还挂着 healthy，真实调用却 503。两个都下架。
+REMOVED_CHAT_MODELS = {
+    "gemini-3.8-flash", "gemini-4-neon", "gpt-6-astra", "claude-sonnet-5-5",
+    "gemini-4-hydrogen", "mimo-v2.6-pro", "gpt-6.3-astra", "kimi-k3.1-pro",
+    "glm-5.3", "deepseek-flash", "deepseek-v4-pro",
+}
 DISABLED_CHAT_MODELS = {
     "claude-opus-5-5", "kimi-k3.1-pro-uncensored", "qwen3.7-plus",
     "glm-5.3-flash", "glm-5.3-flashx",
+    "deepseek-v4.1-flash-1017",
+    "gemini-3.8-flash", "gemini-4-neon", "gpt-6-astra", "claude-sonnet-5-5",
+    "gemini-4-hydrogen", "mimo-v2.6-pro", "gpt-6.3-astra", "kimi-k3.1-pro",
+    "glm-5.3", "deepseek-flash", "deepseek-v4-pro",
 }
+if CHAT_MODEL in DISABLED_CHAT_MODELS:
+    # 旧 app.env 可能还写着已经下架的 claude-sonnet-5-5；不能让它变成“默认不可用”。
+    CHAT_MODEL = "gpt-6.2-sol"
 
 
 # 0.12.176：聊天备选不只 DeepSeek 一条。主模型挂了（401/503/空回/首包前超时）
@@ -200,7 +238,7 @@ DISABLED_CHAT_MODELS = {
 CHAT_FALLBACK_MODELS = [
     m.strip()
     for m in (os.environ.get("KY_CHAT_FALLBACK_MODELS") or
-              "deepseek-flash,gemini-3.8-flash,gpt-6.2-sol,qwen3.8-flash,gemini-4-argon,grok-4.7,glm-5.3").split(",")
+              "gpt-6.2-sol,gpt-6-sol,claude-sonnet-5-6,gemini-3.8-flash-per-call,qwen3.8-flash,gemini-4-argon,grok-4.7,glm-5.4").split(",")
     if m.strip() and m.strip() not in DISABLED_CHAT_MODELS
 ]
 
@@ -323,49 +361,22 @@ def _domain_pricing_chat_items(data: Dict[str, Any]) -> List[Dict[str, str]]:
 def get_chat_models(force: bool = False) -> Dict[str, Any]:
     """用户可选的聊天模型清单。
 
-    直接取领域 /api/pricing 的文本模型（仍兼容旧的无限 catalog 结构）；拿不到就用快照。
-    缓存 5 分钟，避免每个请求都去问领域。
+    0.12.184 起以本地 model_catalog_fallback.json 为准：45 个在售模型都带
+    人工写好的介绍；只展示在 chat_prices.json 里已定价、且未下架的模型。
+    价格表依然可被上游自动调价直接改写，约算每次按当前价格重算。
+    缓存 5 分钟；上游调价后可最多 5 分钟内生效（新页面/下一轮模型请求）。
     """
     now = time.time()
     with _model_catalog_lock:
         cached = _model_catalog_cache
-        if not force and cached["items"] and now - cached["at"] < 300:
-            return {"items": cached["items"], "default": CHAT_MODEL, "source": cached["source"]}
-        try:
-            headers = {"User-Agent": "kuayulingyu/0.2", "Accept": "application/json"}
-            catalog_key = ""
-            if MODEL_CATALOG_URL.startswith(UPSTREAM_BASE + "/") and UPSTREAM_KEY:
-                catalog_key = UPSTREAM_KEY
-            elif MODEL_CATALOG_URL.startswith(POJIA_BASE + "/") and POJIA_KEY:
-                catalog_key = POJIA_KEY
-            if catalog_key:
-                headers["Authorization"] = "Bearer " + catalog_key
-            req = urllib.request.Request(MODEL_CATALOG_URL, headers=headers)
-            with urllib.request.urlopen(req, timeout=6) as r:
-                data = json.loads(r.read().decode("utf-8", "replace"))
-            if isinstance(data, dict) and isinstance(data.get("data"), list):
-                items = _domain_pricing_chat_items(data)
-            else:
-                catalog = data.get("catalog") if isinstance(data, dict) else None
-                kinds = (data.get("kinds") or {}).get("chat") if isinstance(data, dict) else None
-                allowed = set(kinds) if isinstance(kinds, list) and kinds else None
-                raw_items = catalog.get("chat") if isinstance(catalog, dict) else None
-                items = _clean_model_items(raw_items, allowed)
-            items = _attach_price_changes(_attach_round_estimates(items))
-            if items:
-                cached.update({"at": now, "items": items, "source": "live"})
-                return {"items": items, "default": CHAT_MODEL, "source": "live"}
-        except Exception:
-            pass
-        if cached["items"]:
-            # 领域暂时连不上：继续用上一份，不反复等超时
-            cached["at"] = now
-            return {"items": cached["items"], "default": CHAT_MODEL, "source": "cache"}
-        items = _attach_price_changes(
-            _attach_round_estimates(_fallback_chat_models())
-        )
-        cached.update({"at": now, "items": items, "source": "fallback"})
-        return {"items": items, "default": CHAT_MODEL, "source": "fallback"}
+        priced = set(load_chat_prices())
+        items = [
+            m for m in _fallback_chat_models()
+            if m["id"] in priced and m["id"] not in DISABLED_CHAT_MODELS
+        ]
+        items = _attach_price_changes(_attach_round_estimates(items))
+        cached.update({"at": now, "items": items, "source": "catalog"})
+        return {"items": items, "default": CHAT_MODEL, "source": "catalog"}
 
 
 def is_known_chat_model(model: str) -> bool:
@@ -408,8 +419,8 @@ UPSTREAM_CONNECT_TIMEOUT = 30
 # 导入就报「记忆整理失败」。
 # 0.12.168：GLM 5.3 FlashX 已被上游撤下（真实调用 503），记忆整理改用实测可用的
 # gemini-3.8-flash → gpt-6.2-sol → deepseek-flash 链；单模型挂掉不再让记忆停摆。
-MEMORY_MODEL = os.environ.get("KY_MEMORY_MODEL") or "gemini-3.8-flash"
-MEMORY_FALLBACK_MODEL = os.environ.get("KY_MEMORY_FALLBACK_MODEL") or "gpt-6.2-sol"
+MEMORY_MODEL = os.environ.get("KY_MEMORY_MODEL") or "gpt-6.2-sol"
+MEMORY_FALLBACK_MODEL = os.environ.get("KY_MEMORY_FALLBACK_MODEL") or "gpt-6-sol"
 MEMORY_MAX_TOKENS = 2400
 MEMORY_TIMEOUT = 300
 MEMORY_UPDATE_EVERY = 8
@@ -420,15 +431,15 @@ def memory_chain() -> List[str]:
     return pipeline_chain_for(MEMORY_MODEL, MEMORY_FALLBACK_MODEL)
 
 
-IMAGE_MODEL = "gpt-image-2.5"
-IMAGE_PRICES_CENTS = {"1K": 43}
+IMAGE_MODEL = "gpt-image-2.6"
+IMAGE_PRICES_CENTS = {"1K": 23}
 IMAGE_SIZES = {"1K": "1024x1024", "PORTRAIT": "1024x1536", "LANDSCAPE": "1536x1024"}
 # 2026-12-26：不鸣AI 的 qwen3.7-plus 欠费，图片转述改用主上游。
 # 2026-12-29：不鸣 key 与 qwen3.7-plus 已全下架，不再换回。
 # 0.12.168：GLM 5.3 FlashX 已被上游撤下，识图改用实测能识图的 gemini-3.8-flash。
-IMAGE_DESCRIBE_MODEL = os.environ.get("KY_IMAGE_DESCRIBE_MODEL") or "gemini-3.8-flash"
+IMAGE_DESCRIBE_MODEL = os.environ.get("KY_IMAGE_DESCRIBE_MODEL") or "gemini-3.8-flash-per-call"
 IMAGE_DESCRIBE_FALLBACK_MODEL = (
-    os.environ.get("KY_IMAGE_DESCRIBE_FALLBACK_MODEL") or "claude-sonnet-5-5"
+    os.environ.get("KY_IMAGE_DESCRIBE_FALLBACK_MODEL") or "gpt-6.2-sol"
 )
 
 
@@ -616,8 +627,30 @@ def chat_price_changes() -> Dict[str, Dict[str, Any]]:
                 "direction": "billing",
                 "mode_from": old_mode,
                 "mode_to": new_mode,
-                "from": {"in": before["in"], "out": before["out"]},
+                "from": (
+                    {"per_call": before.get("per_call"), "per_call_long": before.get("per_call_long")}
+                    if old_mode == "per_call"
+                    else {"in": before.get("in"), "out": before.get("out")}
+                ),
                 "to": dict(now_p),
+                "since": since,
+            }
+            continue
+        if old_mode == "per_call":
+            old_short, old_long = float(before.get("per_call") or 0), float(before.get("per_call_long") or 0)
+            new_short, new_long = float(now_p.get("per_call") or 0), float(now_p.get("per_call_long") or 0)
+            if old_short == new_short and old_long == new_long:
+                continue
+            if new_short >= old_short and new_long >= old_long:
+                direction = "up"
+            elif new_short <= old_short and new_long <= old_long:
+                direction = "down"
+            else:
+                direction = "mixed"
+            out[mid] = {
+                "direction": direction,
+                "from": {"per_call": old_short, "per_call_long": old_long},
+                "to": {"per_call": new_short, "per_call_long": new_long},
                 "since": since,
             }
             continue
@@ -1139,11 +1172,12 @@ CREATE TABLE IF NOT EXISTS generated_images (
     owner_id INTEGER NOT NULL,
     persona_id INTEGER NOT NULL REFERENCES personas(id) ON DELETE CASCADE,
     prompt TEXT NOT NULL DEFAULT '',
-    model TEXT NOT NULL DEFAULT 'gpt-image-2.5',
+    model TEXT NOT NULL DEFAULT 'gpt-image-2.6',
     size TEXT NOT NULL DEFAULT '1K',
     cost_cents INTEGER NOT NULL DEFAULT 0,
     mime TEXT NOT NULL DEFAULT 'image/png',
     image BLOB NOT NULL,
+    upstream_url TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_generated_images_persona ON generated_images(persona_id, id DESC);
@@ -1331,6 +1365,11 @@ def init_db() -> None:
         if "is_sample" not in cols:
             conn.execute("ALTER TABLE personas ADD COLUMN is_sample INTEGER NOT NULL DEFAULT 0")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_personas_owner ON personas(owner_id, updated_at DESC)")
+        gcols = {r[1] for r in conn.execute("PRAGMA table_info(generated_images)").fetchall()}
+        if "upstream_url" not in gcols:
+            conn.execute(
+                "ALTER TABLE generated_images ADD COLUMN upstream_url TEXT NOT NULL DEFAULT ''"
+            )
         ocols = {r[1] for r in conn.execute("PRAGMA table_info(orders)").fetchall()}
         if "pay_ref" not in ocols:
             conn.execute("ALTER TABLE orders ADD COLUMN pay_ref TEXT NOT NULL DEFAULT ''")
@@ -1407,7 +1446,22 @@ def init_db() -> None:
         ):
             if _col not in nycols:
                 conn.execute(_ddl)
+        # 0.12.184：下架 / 失效模型上的角色，统一迁到当前可用的默认聊天模型。
+        # 历史消息和 generated_images 的 model 列不动（保留旧记录）。
+        _dead = tuple(sorted(DISABLED_CHAT_MODELS))
+        if _dead:
+            _qmarks = ",".join("?" for _ in _dead)
+            for _table in ("personas", "multi_worlds"):
+                try:
+                    conn.execute(
+                        "UPDATE %s SET chat_model = ? WHERE chat_model IN (%s)"
+                        % (_table, _qmarks),
+                        (CHAT_MODEL,) + _dead,
+                    )
+                except sqlite3.OperationalError:
+                    pass
         seed_admin(conn)
+        conn.commit()
         conn.execute("PRAGMA journal_mode = WAL")
     _ensure_phone_reaper_thread()
     _ensure_proactive_scheduler_thread()
@@ -2161,7 +2215,7 @@ CHAT_SLIDING_NOTE_TAG = (
 
 
 def is_gemini_model(model: Optional[str]) -> bool:
-    return str(model or "").lower().startswith("gemini-")
+    return str(model or "").lower().startswith(("gemini-", "gemma-"))
 
 
 def chat_model_pool(model: Optional[str]) -> str:
@@ -2172,7 +2226,7 @@ def chat_model_pool(model: Optional[str]) -> str:
     m = str(model or "").strip().lower()
     if is_claude_model(m) or is_gemini_model(m):
         return "C"
-    if m.startswith(("deepseek", "kimi-", "mimo-", "minimax-")):
+    if m.startswith(("deepseek", "kimi-", "mimo-", "minimax-", "doubao-")):
         return "B"
     return "A"
 
@@ -3080,7 +3134,13 @@ def upstream_open(
     timeout: int = UPSTREAM_TEXT_TIMEOUT,
 ):
     upstream_model = model
-    if str(model).lower() in POJIA_CHAT_MODELS:
+    is_mojo = str(model).lower() in MOJO_CHAT_MODELS
+    if is_mojo:
+        # 0.12.184：MOJO 用 OpenAI 兼容的 /v1/chat/completions，Base URL 本身含 /v1。
+        upstream_base, upstream_key = MOJO_API_BASE, MOJO_KEY
+        if not upstream_key:
+            raise UpstreamError("未配置 MOJO key（KY_MOJO_KEY）。")
+    elif str(model).lower() in POJIA_CHAT_MODELS:
         # 破甲组是上游单独的一组模型，走单独一把 key；不能拿普通组 key 去调。
         upstream_base, upstream_key = POJIA_BASE, POJIA_KEY
         if not upstream_key:
@@ -3105,7 +3165,7 @@ def upstream_open(
     if stream:
         payload["stream"] = True
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    url = upstream_base + "/v1/chat/completions"
+    url = upstream_base + ("/chat/completions" if is_mojo else "/v1/chat/completions")
     headers = {
         "Authorization": "Bearer " + upstream_key,
         "Content-Type": "application/json",
@@ -3261,75 +3321,25 @@ def _image_mime(raw: bytes) -> str:
     return "image/png"
 
 
-def generate_image(prompt: str, size: str) -> Tuple[bytes, str]:
-    """调用无限上游的图像模型，返回 (图片字节, MIME)。"""
-    if size not in IMAGE_SIZES:
-        raise UpstreamError("没有这个出图尺寸。")
-    payload = {
-        "model": IMAGE_MODEL, "prompt": prompt, "n": 1,
-        "size": IMAGE_SIZES[size], "response_format": "url",
-    }
-    url = UPSTREAM_BASE + "/v1/images/generations"
-    headers = {"Authorization": "Bearer " + UPSTREAM_KEY, "Content-Type": "application/json"}
-    try:
-        if requests is not None:
-            r = requests.post(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                              headers=headers,
-                              timeout=(UPSTREAM_CONNECT_TIMEOUT, IMAGE_GENERATE_TIMEOUT))
-            if r.status_code >= 400:
-                raise UpstreamError("生图上游 %s：%s" % (
-                    r.status_code, _upstream_message_from_text(r.text[:800])))
-            data = r.json()
-        else:
-            req = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                                         headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=IMAGE_GENERATE_TIMEOUT) as r:
-                data = json.loads(r.read().decode("utf-8", "replace"))
-    except UpstreamError:
-        raise
-    except Exception as e:
-        raise UpstreamError("生图上连接失败：%s" % str(e)[:180])
-    items = data.get("data") if isinstance(data, dict) else None
-    if not isinstance(items, list) or not items:
-        raise UpstreamError("上游没有返回图片。")
-    first = items[0] if isinstance(items[0], dict) else {}
-    image_url = first.get("url") or ""
-    b64 = first.get("b64_json") or ""
-    try:
-        if image_url:
-            if image_url.startswith("data:"):
-                # Nano Banana 3 会把图片以 data:image/...;base64 放在 url 字段里。
-                head, _, payload = image_url.partition(",")
-                if not head.startswith("data:image/") or not payload:
-                    raise UpstreamError("上游返回的图片数据格式不对。")
-                raw = base64.b64decode(payload)
-                mime = head[5:].split(";")[0]
-            elif requests is not None:
-                rr = requests.get(image_url, timeout=IMAGE_GENERATE_TIMEOUT)
-                if rr.status_code >= 400:
-                    raise UpstreamError("图片下载失败（%s）。" % rr.status_code)
-                raw = rr.content
-                mime = (rr.headers.get("Content-Type") or "").split(";")[0].strip()
-            else:
-                with urllib.request.urlopen(image_url, timeout=IMAGE_GENERATE_TIMEOUT) as rr:
-                    raw = rr.read()
-                    mime = (rr.headers.get("Content-Type") or "").split(";")[0].strip()
-        elif b64:
-            raw = base64.b64decode(b64)
-            mime = ""
-        else:
-            raise UpstreamError("上游没有返回图片地址。")
-    except UpstreamError:
-        raise
-    except Exception as e:
-        raise UpstreamError("图片下载失败：%s" % str(e)[:160])
+def _mojo_image_client():
+    if not MOJO_KEY:
+        raise UpstreamError("服务器还没有配置 MOJO 生图 key（KY_MOJO_KEY）。")
+    cfg = mojo_channel.MojoConfig(
+        api_key=MOJO_KEY,
+        base_url=MOJO_API_BASE,
+        image_timeout=IMAGE_GENERATE_TIMEOUT,
+    )
+    return mojo_channel.MojoClient(cfg)
+
+
+def _compress_generated_image(raw: bytes, mime: str) -> Tuple[bytes, str]:
+    """手机展示不要用几 MB 的原 PNG；压成 1600px WebP，原图不另存。"""
     if not raw:
         raise UpstreamError("图片是空的。")
     if len(raw) > 30_000_000:
         raise UpstreamError("生成的图片太大了，先不存。")
     if not mime.startswith("image/"):
         mime = _image_mime(raw)
-    # 手机展示不要用几 MB 的原 PNG；压成 1600px WebP，原图不另存。
     try:
         from PIL import Image
         im = Image.open(io.BytesIO(raw))
@@ -3344,6 +3354,126 @@ def generate_image(prompt: str, size: str) -> Tuple[bytes, str]:
     except Exception:
         pass
     return raw, mime
+
+
+def _mojo_download_image_bytes(client, image_url: str) -> Tuple[bytes, str]:
+    if image_url.startswith("data:"):
+        head, sep, payload = image_url.partition(",")
+        if not sep or ";base64" not in head:
+            raise UpstreamError("上游返回的图片数据格式不对。")
+        try:
+            raw = base64.b64decode(payload)
+        except Exception:
+            raise UpstreamError("上游返回的图片数据无法解码。") from None
+        return raw, (head[5:].split(";")[0] or "image/png")
+    tmp_name = ""
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=str(DATA_DIR), prefix="mojo-down-", suffix=".img", delete=False
+        ) as fh:
+            tmp_name = fh.name
+        client.download(image_url, Path(tmp_name))
+        raw = Path(tmp_name).read_bytes()
+        return raw, _image_mime(raw)
+    finally:
+        if tmp_name:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
+def generate_image_results(
+    prompt: str,
+    model_id: str,
+    variant_key: str,
+    *,
+    reference_urls: Optional[List[str]] = None,
+    image_url: str = "",
+    idempotency_key: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Call one MOJO image model + variant, return all returned images.
+
+    Each result: {"raw": processed bytes, "mime": str, "url": original URL/data}.
+    """
+    catalog = image_models.load()
+    model = image_models.get_model(model_id, catalog)
+    if not model:
+        raise UpstreamError("没有这个图片模型。")
+    variant = image_models.get_variant(model, variant_key)
+    if not variant:
+        raise UpstreamError("这个图片模型没有这个档位。")
+    refs = [str(x).strip() for x in (reference_urls or []) if str(x).strip()]
+    max_refs = int(model.get("max_reference_images") or 0)
+    if refs and (max_refs <= 0 or len(refs) > max_refs):
+        raise UpstreamError(
+            "这个图片模型最多支持 %s 张参考图，当前填了 %d 张。"
+            % (max_refs or 0, len(refs))
+        )
+    payload: Dict[str, Any] = {"model": model_id, "prompt": prompt}
+    if variant.get("resolution"):
+        payload["resolution"] = variant["resolution"]
+    if variant.get("mode"):
+        payload["mode"] = variant["mode"]
+    if refs:
+        payload["images"] = refs
+    if image_url:
+        payload["image_url"] = image_url
+    client = _mojo_image_client()
+    key = str(idempotency_key or uuid.uuid4())
+    urls = client.generate_image(payload, key)
+    result: List[Dict[str, Any]] = []
+    for original_url in urls:
+        raw, mime = _mojo_download_image_bytes(client, original_url)
+        raw, mime = _compress_generated_image(raw, mime)
+        result.append({"raw": raw, "mime": mime, "url": original_url})
+    return result
+
+
+def generate_image(prompt: str, size: str) -> Tuple[bytes, str]:
+    """Default automatic image path (GPT Image 2.6, 1K) -> one (bytes, MIME)."""
+    if size not in IMAGE_SIZES:
+        raise UpstreamError("没有这个出图尺寸。")
+    model_id, _default_variant = image_models.default_model_and_variant()
+    variant_key = "1K" if size == "1K" else size
+    results = generate_image_results(prompt, model_id, variant_key)
+    if not results:
+        raise UpstreamError("上游没有返回图片。")
+    return results[0]["raw"], results[0]["mime"]
+
+
+def latest_mjv9_source(conn: sqlite3.Connection, uid: int, pid: int) -> Optional[sqlite3.Row]:
+    """The latest site-generated MJ V9 image that can be used by mj-v9-4k."""
+    return conn.execute(
+        "SELECT id, size, upstream_url, created_at FROM generated_images "
+        "WHERE owner_id = ? AND persona_id = ? AND model = 'mj-v9' "
+        "AND upstream_url <> '' ORDER BY id DESC LIMIT 1",
+        (uid, pid),
+    ).fetchone()
+
+
+def validate_image_reference_urls(model: Dict[str, Any], raw_urls: Any) -> List[str]:
+    if raw_urls is None:
+        raw_urls = []
+    if isinstance(raw_urls, str):
+        raw_urls = [x.strip() for x in raw_urls.splitlines() if x.strip()]
+    if not isinstance(raw_urls, list):
+        raise ApiError(400, "参考图格式不对：请每行填一个 https 图片直链。")
+    urls: List[str] = []
+    for x in raw_urls:
+        if not isinstance(x, str) or not x.strip():
+            raise ApiError(400, "参考图链接不能为空。")
+        try:
+            urls.append(mojo_channel.validate_public_https_url(x, "参考图"))
+        except mojo_channel.MojoError as exc:
+            raise ApiError(400, str(exc))
+    max_refs = int(model.get("max_reference_images") or 0)
+    if urls and max_refs <= 0:
+        raise ApiError(400, "%s 不支持参考图。" % (model.get("name") or model.get("id")))
+    if len(urls) > max_refs:
+        raise ApiError(400, "%s 最多支持 %d 张参考图，当前填了 %d 张。" % (
+            model.get("name") or model.get("id"), max_refs, len(urls)))
+    return urls
 
 
 PHOTO_BLOCK_RE = re.compile(r"```[ \t]*photo[ \t]*\r?\n([\s\S]*?)```", re.I)
@@ -3379,8 +3509,8 @@ PHOTO_NEGATIVE_PROMPT = (
 
 # 0.12.169 · 「动态」里的角色朋友圈：不再把 tagline / 身份简介当动态，按角色卡生成
 # 角色自己会发的日常文案（可以带图）。
-MOMENT_MODEL = os.environ.get("KY_MOMENT_MODEL") or "gemini-3.8-flash"
-MOMENT_FALLBACK_MODEL = os.environ.get("KY_MOMENT_FALLBACK_MODEL") or "gpt-6.2-sol"
+MOMENT_MODEL = os.environ.get("KY_MOMENT_MODEL") or "gpt-6.2-sol"
+MOMENT_FALLBACK_MODEL = os.environ.get("KY_MOMENT_FALLBACK_MODEL") or "gpt-6-sol"
 MOMENT_PROMPT = """你是「跨领域」的角色朋友圈文案作者。请根据下面的角色卡，以这个角色本人的口吻，写一条 TA 自己今天发在朋友圈的动态。
 
 只输出一个 JSON 对象，不要解释、不要 Markdown、不要代码围栏：
@@ -3792,7 +3922,7 @@ def looks_like_image_request(text: str) -> bool:
 
 def auto_character_image(uid: int, pid: int, photo: Dict[str, str]) -> Dict[str, Any]:
     """聊天里模型请求的角色图：固定 1K，自动预扣，失败退回，成功先落 generated_images。"""
-    cost = int(IMAGE_PRICES_CENTS["1K"])
+    cost = image_models.default_image_price_cents("1K") or int(IMAGE_PRICES_CENTS["1K"])
     prompt = build_photo_prompt(photo)
     if image_prompt_is_explicitly_sexual(prompt):
         # 不预扣、不调上游；给聊天里的玩家一句明确的话。
@@ -5040,6 +5170,11 @@ class Handler(BaseHTTPRequestHandler):
                     "roles": model_roles(),
                     "upstream_configured": bool(UPSTREAM_KEY),
                     "pojia_configured": bool(POJIA_KEY),
+                    "mojo_configured": bool(MOJO_KEY),
+                    "mojo_api_base": MOJO_API_BASE,
+                    "mojo_chat_model_count": len(MOJO_CHAT_MODELS),
+                    "image_model_default": image_models.default_model_and_variant()[0],
+                    "image_model_count": len(image_models.load().get("models") or []),
                     "free_parse_enabled": bool(FREE_PARSE_ENABLED),
                 },
             )
@@ -5080,6 +5215,7 @@ class Handler(BaseHTTPRequestHandler):
                 "unit": "百万 token", "currency": "CNY",
                 "chat": shown_prices,
                 "price_changes": price_changes,
+                "images": image_models.public_payload(),
                 "note": "按模型用量计费。每次调用最低 1 分。",
             })
         if path == "/api/qr":
@@ -5118,6 +5254,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_world_get(int(m.group(1)))
         if path == "/api/models":
             return self.send_json(200, get_chat_models())
+        if path == "/api/image-models":
+            payload = image_models.public_payload()
+            payload["mjv9_source"] = None
+            try:
+                u = self.current_user()
+                uid = int(u["id"]) if u else 0
+                qs = parse_qs(urlparse(self.path).query)
+                pid = int((qs.get("persona_id") or ["0"])[0] or 0)
+            except Exception:
+                uid, pid = 0, 0
+            if uid and pid:
+                try:
+                    with db() as conn:
+                        get_persona(conn, pid, uid)
+                        src = latest_mjv9_source(conn, uid, pid)
+                    if src:
+                        payload["mjv9_source"] = {
+                            "image_id": int(src["id"]),
+                            "variant": str(src["size"] or ""),
+                            "created_at": int(src["created_at"] or 0),
+                        }
+                except Exception:
+                    payload["mjv9_source"] = None
+            return self.send_json(200, payload)
         if path == "/api/push/config":
             return self.api_push_config()
         m = re.fullmatch(r"/api/push/avatar/(\d+)", path)
@@ -6213,7 +6373,7 @@ class Handler(BaseHTTPRequestHandler):
         if approx_tokens(text) > MAX_SOURCE_TOKENS:
             raise ApiError(400, "设定文本太长了：约 %d 万 token，最多约 %d 万 token（模型上下文上限）。"
                            % (approx_tokens(text) // 10000, MAX_SOURCE_TOKENS // 10000))
-        if not (UPSTREAM_KEY or POJIA_KEY):
+        if not (UPSTREAM_KEY or POJIA_KEY or MOJO_KEY):
             raise ApiError(500, "服务器还没有配置上游 key。")
         uid = int(u["id"])
         request_id = request_id_from_body(body)
@@ -6676,17 +6836,67 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, {"ok": True, "image_id": iid, "mime": mime, "bytes": len(raw)})
 
     def api_generate_image(self, pid: int) -> None:
-        """GPT Image 2.5 生图：先按张预扣，失败退回；成功后作为一条对话消息落库。"""
+        """生成插画：7 个 MOJO 图片模型只在生成图片入口使用。
+
+        旧版 gpt-image-2.5 已下架；这里按 image_models.json 的型号/档位/价格
+        发起 MOJO images/generations。一次请求多张（MJ）会落多条图片消息；
+        扣一次整单费用，只有第一条消息带 cost_cents，避免重复显示。
+        """
         u = self.require_verified()
         uid = int(u["id"])
         body = self.read_json()
         prompt = clean_text(body.get("prompt"), 1200)
-        size = clean_text(body.get("size"), 4).upper() or "1K"
         if len(prompt) < 2:
             raise ApiError(400, "先写一下要画什么。")
-        if size not in IMAGE_PRICES_CENTS:
-            raise ApiError(400, "这个出图尺寸不对。")
         ensure_image_prompt_allowed(prompt)
+        try:
+            catalog = image_models.load()
+        except Exception:
+            raise ApiError(500, "图片模型目录读取失败，请稍后再试。")
+        default_model, default_variant = image_models.default_model_and_variant()
+        model_id = clean_text(body.get("model"), 80) or default_model
+        model = image_models.get_model(model_id, catalog)
+        if not model:
+            raise ApiError(400, "没有这个图片模型。")
+        raw_variant = clean_text(body.get("variant") or body.get("size"), 40)
+        variant_key = raw_variant or default_variant
+
+        # mj-v9-4k 只能放大本站 mj-v9 的图。优先用当前角色最近生成的一张；
+        # 也可以由调用方明确给 image_url（仍要求公网 https）。
+        src_url = ""
+        manual_image_url = clean_text(body.get("image_url"), 1000).strip()
+        if model_id == "mj-v9-4k":
+            if manual_image_url:
+                try:
+                    src_url = mojo_channel.validate_public_https_url(manual_image_url, "MJ V9 原图")
+                except mojo_channel.MojoError as exc:
+                    raise ApiError(400, str(exc))
+                if not raw_variant:
+                    variant_key = "normal"
+            else:
+                with db() as conn:
+                    get_persona(conn, pid, uid)
+                    src = latest_mjv9_source(conn, uid, pid)
+                if not src:
+                    raise ApiError(400, "还没有可放大的 MJ V9 原图：先用 Midjourney V9 生成一张，再来放大。")
+                src_url = str(src["upstream_url"] or "")
+                variant_key = "fast" if str(src["size"] or "").endswith("_fast") else "normal"
+        elif manual_image_url:
+            raise ApiError(400, "这个图片模型不接受 image_url。")
+
+        variant = image_models.get_variant(model, variant_key)
+        if not variant:
+            # 只对没指定档位的旧请求回退到该模型的第一档；明确写错的档位报错。
+            if not raw_variant:
+                variants = model.get("variants") or []
+                variant = variants[0] if variants else None
+                variant_key = str((variant or {}).get("key") or "")
+            if not variant:
+                raise ApiError(400, "这个图片模型没有这个档位。")
+        refs = validate_image_reference_urls(model, body.get("images"))
+        cost = int(variant.get("price_cents") or 0)
+        if cost <= 0:
+            raise ApiError(500, "这个图片模型还没有配置价格。")
         request_id = request_id_from_body(body)
         if request_id:
             with db() as conn:
@@ -6695,23 +6905,29 @@ class Handler(BaseHTTPRequestHandler):
                     "SELECT balance_cents FROM users WHERE id = ?", (uid,)
                 ).fetchone()[0])
             if prior is not None:
-                if prior.get("prompt") != prompt or prior.get("size") != size:
+                prior_model = prior.get("model") or default_model
+                prior_variant = prior.get("variant") or prior.get("size")
+                if (prior.get("prompt") != prompt or prior_model != model_id
+                        or prior_variant != variant_key
+                        or (prior.get("images") or []) != refs):
                     raise ApiError(400, "这个请求编号已经用过了，请刷新页面后再试。")
                 resp = dict(prior.get("response") or {})
                 if not resp:
                     raise ApiError(409, "这张插画还在生成，请稍等。")
                 resp["balance_cents"] = cur_bal
                 return self.send_json(200, resp)
-        cost = int(IMAGE_PRICES_CENTS[size])
         if int(u["balance_cents"] or 0) < cost:
-            raise ApiError(402, "余额不足：这张插画需要 ¥%.2f，当前余额 ¥%.2f。请先去充值。" % (
+            raise ApiError(402, "余额不足：这个图片模型需要 ¥%.2f，当前余额 ¥%.2f。请先去充值。" % (
                 cost / 100, int(u["balance_cents"] or 0) / 100))
-        if not UPSTREAM_KEY:
-            raise ApiError(500, "服务器还没有配置生图上游 key。")
+        if not MOJO_KEY:
+            raise ApiError(500, "服务器还没有配置 MOJO 生图 key。")
         lock = chat_lock(pid)
         if not lock.acquire(blocking=False):
             raise ApiError(409, "TA 还在说上一条，等一等。")
-        saved = False
+        display_name = str(model.get("name") or model_id)
+        variant_label = str(variant.get("label") or variant_key)
+        charge_detail = "插画 · %s · %s" % (display_name, variant_label)
+        idem_key = request_id or str(uuid.uuid4())
         try:
             with _db_lock, db() as conn:
                 get_persona(conn, pid, uid)
@@ -6722,68 +6938,92 @@ class Handler(BaseHTTPRequestHandler):
                 if cur.rowcount != 1:
                     raise ApiError(402, "余额不足，请先去充值。")
                 bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
-                add_ledger(conn, uid, "image", -cost, bal,
-                           "插画 · %s · %s" % (IMAGE_MODEL, size), "")
+                add_ledger(conn, uid, "image", -cost, bal, charge_detail, "")
             try:
-                raw, mime = generate_image(prompt, size)
+                results = generate_image_results(
+                    prompt, model_id, variant_key,
+                    reference_urls=refs, image_url=src_url,
+                    idempotency_key=idem_key,
+                )
             except Exception as e:
                 with _db_lock, db() as conn:
                     conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (cost, uid))
                     bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
                     add_ledger(conn, uid, "image_refund", cost, bal,
-                               "插画失败退回 · %s" % size, "")
-                err_text = str(e)
+                               "插画失败退回 · %s" % display_name, "")
+                err_text = getattr(e, "message", None) or str(e)
                 try:
                     with (DATA_DIR / "photo_generation_failures.log").open("a", encoding="utf-8") as fh:
                         fh.write(json.dumps({
                             "at": now_ts(), "user_id": uid, "persona_id": pid,
-                            "source": "manual", "size": size, "error": err_text[:500],
+                            "source": "manual", "size": variant_key, "model": model_id,
+                            "error": err_text[:500],
                         }, ensure_ascii=False) + "\n")
                 except OSError:
                     pass
-                # 上游内容安全拒绝是玩家提示词的问题，不是站点 5xx：退钱 + 422（不再触发告警）。
                 if image_error_is_content_policy(err_text):
                     raise ApiError(422, "这张插画被上游的内容安全规则拒绝了，%d 分已退回。"
                                         "换个说法或换段提示词再试。" % cost)
-                log_upstream_502("image", [IMAGE_MODEL], err_text,
-                                 {"user_id": uid, "persona_id": pid, "size": size})
+                log_upstream_502("image", [model_id], err_text,
+                                 {"user_id": uid, "persona_id": pid, "size": variant_key})
                 raise ApiError(502, "插画没画出来，费用已退回。%s" % err_text[:120])
-
+            if not results:
+                raise ApiError(502, "插画没画出来，费用已退回。上游没有返回图片。")
             now = now_ts()
+            image_ids: List[int] = []
+            message_ids: List[int] = []
             try:
                 with _db_lock, db() as conn:
-                    cur = conn.execute(
-                        "INSERT INTO generated_images(owner_id, persona_id, prompt, model, size, cost_cents, mime, image, created_at) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (uid, pid, prompt, IMAGE_MODEL, size, cost, mime, sqlite3.Binary(raw), now),
-                    )
-                    iid = int(cur.lastrowid)
-                    cur = conn.execute(
-                        "INSERT INTO messages (persona_id, role, content, model, created_at, cost_cents, image_id) "
-                        "VALUES (?, 'assistant', ?, ?, ?, ?, ?)",
-                        (pid, "（已生成一张插画）", IMAGE_MODEL, now, cost, iid),
-                    )
-                    mid = int(cur.lastrowid)
+                    for idx, item in enumerate(results):
+                        upstream = "" if str(item.get("url") or "").startswith("data:") else str(item.get("url") or "")
+                        cur = conn.execute(
+                            "INSERT INTO generated_images(owner_id, persona_id, prompt, model, size, "
+                            "cost_cents, mime, image, upstream_url, created_at) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (uid, pid, prompt, model_id, variant_key,
+                             cost if idx == 0 else 0, item["mime"],
+                             sqlite3.Binary(item["raw"]), upstream, now),
+                        )
+                        iid = int(cur.lastrowid)
+                        image_ids.append(iid)
+                        cur = conn.execute(
+                            "INSERT INTO messages (persona_id, role, content, model, created_at, cost_cents, image_id) "
+                            "VALUES (?, 'assistant', ?, ?, ?, ?, ?)",
+                            (pid, "（已生成一张插画）", model_id, now,
+                             cost if idx == 0 else 0, iid),
+                        )
+                        message_ids.append(int(cur.lastrowid))
                     conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now, pid))
                     bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
                     if request_id:
                         save_idempotent_result(conn, uid, "image", request_id, {
-                            "prompt": prompt, "size": size,
-                            "response": {"ok": True, "message_id": mid, "image_id": iid,
-                                         "cost": cost, "balance_cents": bal, "size": size},
+                            "prompt": prompt, "size": variant_key, "model": model_id,
+                            "variant": variant_key, "images": refs,
+                            "response": {
+                                "ok": True,
+                                "message_id": message_ids[0],
+                                "message_ids": message_ids,
+                                "image_id": image_ids[0],
+                                "image_ids": image_ids,
+                                "cost": cost, "balance_cents": bal,
+                                "size": variant_key, "model": model_id,
+                                "variant": variant_key,
+                            },
                         })
-                saved = True
             except Exception:
                 with _db_lock, db() as conn:
                     conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?", (cost, uid))
                     bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
                     add_ledger(conn, uid, "image_refund", cost, bal,
-                               "插画失败退回 · %s" % size, "")
+                               "插画失败退回 · %s" % display_name, "")
                 raise
             maybe_schedule_memory_update(pid)
             return self.send_json(200, {
-                "ok": True, "message_id": mid, "image_id": iid,
-                "cost": cost, "balance_cents": bal, "size": size,
+                "ok": True,
+                "message_id": message_ids[0], "message_ids": message_ids,
+                "image_id": image_ids[0], "image_ids": image_ids,
+                "cost": cost, "balance_cents": bal,
+                "size": variant_key, "model": model_id, "variant": variant_key,
             })
         finally:
             lock.release()
@@ -7082,7 +7322,7 @@ class Handler(BaseHTTPRequestHandler):
                     ).fetchone()
                 if regen_rep is not None:
                     return self._send_chat_replay(uid, 0, regen_rep)
-        if not (UPSTREAM_KEY or POJIA_KEY):
+        if not (UPSTREAM_KEY or POJIA_KEY or MOJO_KEY):
             raise ApiError(500, "服务器还没有配置上游 key。")
         if int(u["balance_cents"] or 0) < 1:
             raise ApiError(402, "余额不足，请先充值。")
@@ -7286,7 +7526,7 @@ class Handler(BaseHTTPRequestHandler):
             }] + history
             claude_payload_messages = [{
                 "role": "system",
-                "content": _chat_system_prompt(model="claude-sonnet-5-5"),
+                "content": _chat_system_prompt(model="claude-sonnet-5-6"),
             }] + history
             pojia_payload_messages = [{
                 "role": "system",
@@ -7550,7 +7790,7 @@ class Handler(BaseHTTPRequestHandler):
             # 只在玩家明确要图且主回复里没有 photo 块时，用已通过验证的廉价辅助模型补答。
             fallback_photo_model = ""
             if looks_like_image_request(request_text) and not PHOTO_BLOCK_RE.search(content or ""):
-                for fb_model in ("gpt-6.2-sol", "deepseek-flash"):
+                for fb_model in ("gpt-6.2-sol", "gpt-6-sol"):
                     try:
                         fb_usage: Dict[str, int] = {}
                         fb_text = upstream_text(
@@ -7744,7 +7984,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "缺少确认的价格上限。")
         if accept_max < 0:
             raise ApiError(400, "确认的价格上限不对。")
-        if not (UPSTREAM_KEY or POJIA_KEY):
+        if not (UPSTREAM_KEY or POJIA_KEY or MOJO_KEY):
             raise ApiError(500, "服务器还没有配置上游 key。")
 
         spawn_job_id: Optional[int] = None
@@ -8092,7 +8332,7 @@ class Handler(BaseHTTPRequestHandler):
                     ).fetchone()
 
                 can_use_live = False
-                if sess and int(sess["live_enabled"] or 0) == 1 and (UPSTREAM_KEY or POJIA_KEY):
+                if sess and int(sess["live_enabled"] or 0) == 1 and (UPSTREAM_KEY or POJIA_KEY or MOJO_KEY):
                     per_cap = int(sess["per_call_cap_cents"])
                     rem_cnt = int(sess["max_live_count"]) - int(sess["used_live_count"])
                     rem_bud = int(sess["max_budget_cents"]) - int(sess["spent_cents"])
@@ -8367,7 +8607,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
-        if not allow_llm or not (UPSTREAM_KEY or POJIA_KEY):
+        if not allow_llm or not (UPSTREAM_KEY or POJIA_KEY or MOJO_KEY):
             return fallback
 
         # 为玩家上传的新角色一次性定制通知栏软引导文案并缓存
@@ -8608,7 +8848,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, {
             "items": items,
             "balance_cents": bal,
-            "scene_image_cost_cents": world_engine.SCENE_IMAGE_COST_CENTS,
+            "scene_image_cost_cents": image_models.default_image_price_cents("1K"),
             "story_personas": story_personas,
             "samples": {
                 "main_book": world_engine.SECOND_SAMPLE_TEXT,
@@ -8636,7 +8876,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, {
             "world": detail,
             "balance_cents": bal,
-            "scene_image_cost_cents": world_engine.SCENE_IMAGE_COST_CENTS,
+            "scene_image_cost_cents": image_models.default_image_price_cents("1K"),
             "story_personas": story_personas,
         })
 
@@ -8764,7 +9004,7 @@ class Handler(BaseHTTPRequestHandler):
             with db() as conn:
                 bal = int(conn.execute("SELECT balance_cents FROM users WHERE id = ?", (uid,)).fetchone()[0])
         else:
-            if not (UPSTREAM_KEY or POJIA_KEY):
+            if not (UPSTREAM_KEY or POJIA_KEY or MOJO_KEY):
                 raise ApiError(500, "服务器还没有配置上游模型 key。")
             combined_parts = []
             for idx, b in enumerate(books):
@@ -8922,7 +9162,7 @@ class Handler(BaseHTTPRequestHandler):
                 scene_blob = json.dumps(targets, ensure_ascii=False) + " " + json.dumps(aesthetic, ensure_ascii=False)
                 ensure_image_prompt_allowed(scene_blob)
 
-            unit_cost = world_engine.SCENE_IMAGE_COST_CENTS
+            unit_cost = image_models.default_image_price_cents("1K") or int(IMAGE_PRICES_CENTS["1K"])
             total_hold = unit_cost * len(targets)
             with _db_lock, db() as conn:
                 cur = conn.execute(
@@ -8952,8 +9192,8 @@ class Handler(BaseHTTPRequestHandler):
                 sc_title = clean_text(sc.get("title"), 40) or "场景"
                 full_prompt = world_engine.build_aesthetic_scene_prompt(sc, aesthetic, aspect_ratio)
                 try:
-                    # 站内生图只有 1K（1024×1024，¥0.43/张）这一档；9:16 / 3:4 / 16:9
-                    # 是生成后再裁比例，同价，跟全站插画用同一个 IMAGE_MODEL + 价格。
+                    # 自动空景图用默认的 GPT Image 2.6 1K 价目；9:16 / 3:4 / 16:9
+                    # 是生成后再裁比例，同价，跟全站插画用同一个默认 IMAGE_MODEL + 价格。
                     raw_bytes, mime = generate_image(full_prompt, "1K")
                     raw_bytes, mime = world_engine.crop_image_to_ratio(raw_bytes, mime, aspect_ratio)
                     with _db_lock, db() as conn:
@@ -9034,7 +9274,7 @@ class Handler(BaseHTTPRequestHandler):
         text = clean_text(body.get("message"), MAX_MESSAGE_CHARS)
         if not text:
             raise ApiError(400, "先在舞台输入一句话吧。")
-        if not (UPSTREAM_KEY or POJIA_KEY):
+        if not (UPSTREAM_KEY or POJIA_KEY or MOJO_KEY):
             raise ApiError(500, "服务器还没有配置上游 key。")
         request_id = request_id_from_body(body)
         text_sha = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
@@ -10104,7 +10344,7 @@ def _trigger_proactive_message(
 
     content = fallback_text
     used_model = "proactive-fallback"
-    if UPSTREAM_KEY or POJIA_KEY:
+    if UPSTREAM_KEY or POJIA_KEY or MOJO_KEY:
         prompt_msgs = proactive_engine.build_proactive_generation_messages(
             card=card,
             memory=mem,

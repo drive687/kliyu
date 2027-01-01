@@ -1,18 +1,18 @@
 {
-  "date": "2026-12-26",
-  "source": "Previous price table: 2026-12-26 0.12.108 (22 models, before 2026-12-28 partner-price sync). Used as baseline for the 0.12.131 price-drop labels.",
+  "date": "2027-01-01",
+  "source": "上一轮价目（自动调价前，2027-01-01 16:40:05）",
   "chat": {
     "claude-sonnet-5-5": {
-      "in": 99,
-      "out": 495
+      "in": 97,
+      "out": 485
     },
     "deepseek-flash": {
-      "in": 49,
-      "out": 194
+      "in": 48,
+      "out": 190
     },
     "deepseek-v4-pro": {
-      "in": 2823,
-      "out": 8469
+      "in": 2763,
+      "out": 8287
     },
     "gemini-4-argon": {
       "mode": "per_call",
@@ -21,76 +21,88 @@
       "long_context_threshold": 100000
     },
     "gemini-3.8-flash": {
-      "in": 238,
-      "out": 1180
+      "in": 233,
+      "out": 1154
     },
     "gemini-4-carbon": {
-      "in": 1848,
-      "out": 9207
+      "in": 1809,
+      "out": 9010
     },
     "gemini-4-hydrogen": {
-      "in": 568,
-      "out": 2812
+      "in": 556,
+      "out": 2752
     },
     "gemini-4-neon": {
-      "in": 2258,
-      "out": 11273
+      "in": 2209,
+      "out": 11031
     },
     "glm-5.3-flash": {
-      "in": 891,
-      "out": 2376
+      "in": 872,
+      "out": 2326
     },
     "gpt-6-astra": {
-      "in": 396,
-      "out": 1980
+      "in": 388,
+      "out": 1938
     },
     "gpt-6.2-sol": {
-      "in": 212,
-      "out": 1037
+      "in": 207,
+      "out": 1014
     },
     "gpt-6.3-astra": {
-      "in": 317,
-      "out": 1584
+      "in": 311,
+      "out": 1551
     },
     "mimo-v2.6-pro": {
-      "in": 297,
-      "out": 594
+      "in": 291,
+      "out": 582
     },
     "minimax-m4": {
-      "in": 403,
-      "out": 1556
+      "in": 394,
+      "out": 1523
     },
     "glm-5.3": {
-      "in": 608,
-      "out": 1906
+      "in": 595,
+      "out": 1865
     },
     "glm-5.3-flashx": {
-      "in": 49,
-      "out": 181
+      "in": 48,
+      "out": 177
     },
     "kimi-k3.1-pro": {
-      "in": 410,
-      "out": 2137
+      "in": 401,
+      "out": 2091
     },
     "qwen3.7-plus": {
       "in": 445,
       "out": 1769
     },
     "deepseek-v4.1-flash-abliterated": {
-      "in": 552,
-      "out": 1880
+      "in": 564,
+      "out": 1918
     },
     "glm-5.3-abliterated": {
-      "in": 2464,
-      "out": 8360
+      "in": 2514,
+      "out": 8528
     },
     "glm-5.3-flash-uncensored": {
-      "in": 598,
-      "out": 2170
+      "in": 610,
+      "out": 2214
     },
     "deepseek-v4.1-flash-1214-abliterated": {
-      "in": 672,
-      "out": 2684
+      "in": 686,
+      "out": 2738
+    },
+    "grok-4.7": {
+      "in": 191,
+      "out": 573
+    },
+    "grok-4.6": {
+      "in": 327,
+      "out": 983
+    },
+    "qwen3.8-flash": {
+      "in": 99,
+      "out": 129
     }
   }
 }

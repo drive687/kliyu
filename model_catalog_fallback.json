@@ -3,168 +3,315 @@
     "id": "gemini-4-argon",
     "name": "Gemini 4 Argon",
     "group": "旗舰",
-    "note": "按次收费 · 支持带图与流式 · 响应较慢（约 20 秒）· 适合长文处理",
+    "note": "Google Gemini 4 Argon 旗舰模型：适合长文、复杂分析、带图理解和难题推理；按次收费，思考深入、输出稳，长上下文另价。",
     "badge": "按次"
-  },
-  {
-    "id": "gemini-3.8-flash",
-    "name": "Gemini 3.8 Flash",
-    "group": "推荐",
-    "note": "1M 上下文 · 推理 / 视觉 / 函数调用 · 响应快（约 4 秒）",
-    "badge": "新"
   },
   {
     "id": "grok-4.7",
     "name": "Grok 4.7",
     "group": "Grok",
-    "note": "xAI 文本模型 · 500K 上下文 · 推理型",
+    "note": "xAI Grok 4.7 主力通用模型：聊天、写作、编程都能胜任；表达鲜明、响应快，适合日常角色扮演。",
     "badge": "新"
   },
   {
     "id": "grok-4.6",
     "name": "Grok 4.6",
     "group": "Grok",
-    "note": "xAI 文本模型 · 500K 上下文",
+    "note": "xAI Grok 4.6 主力通用模型：日常对话、写作和编程均衡；回答直接、有个性。注：超 200K 长上下文按更高价计费。",
     "badge": "新"
   },
   {
     "id": "qwen3.8-flash",
     "name": "千问 3.8 Flash",
     "group": "千问",
-    "note": "千问轻量模型 · 1M 上下文",
-    "badge": "新"
-  },
-  {
-    "id": "gemini-4-neon",
-    "name": "Gemini 4 Neon",
-    "group": "旗舰",
-    "note": "谷歌旗舰，最强推理",
-    "badge": "高价"
-  },
-  {
-    "id": "gpt-6-astra",
-    "name": "GPT-6 Astra",
-    "group": "推荐",
-    "note": "旗舰文本模型，速度快价格低",
+    "note": "阿里千问 3.8 Flash 轻量模型：中文理解和表达自然，适合日常聊天、写作、摘要与批量问答；响应快、价格低。",
     "badge": "新"
   },
   {
     "id": "gpt-6.2-sol",
     "name": "GPT-6.2 Sol",
     "group": "推荐",
-    "note": "新一代旗舰，速度快价格低",
-    "badge": "新"
-  },
-  {
-    "id": "claude-sonnet-5-5",
-    "name": "Claude Sonnet 5.5",
-    "group": "推荐",
-    "note": "性价比最高，长文与代码，日常首选",
-    "badge": "推荐"
-  },
-  {
-    "id": "glm-5.3-flash",
-    "name": "GLM 5.3 Flash",
-    "group": "通用对话",
-    "note": "智谱轻量模型，中文表达自然",
-    "badge": ""
+    "note": "OpenAI GPT-6.2 Sol 主力通用模型：日常对话、写作、编程和总结都擅长；速度快、价格低，适合作为默认聊天模型。",
+    "badge": "默认"
   },
   {
     "id": "gemini-4-carbon",
     "name": "Gemini 4 Carbon",
     "group": "深度推理",
-    "note": "高精度推理，单价较高",
-    "badge": ""
-  },
-  {
-    "id": "gemini-4-hydrogen",
-    "name": "Gemini 4 Hydrogen",
-    "group": "通用对话",
-    "note": "谷歌新一代，长文与多语言",
-    "badge": ""
-  },
-  {
-    "id": "mimo-v2.6-pro",
-    "name": "MiMo V2.6 Pro",
-    "group": "其他",
-    "note": "MiMo V2.6 Pro：多模态文本模型，按 token 计费，输入 ¥1.35/百万、输出 ¥2.70/百万。缓存命",
-    "badge": ""
-  },
-  {
-    "id": "gpt-6.3-astra",
-    "name": "GPT-6.3 Astra",
-    "group": "GPT",
-    "note": "GPT-6.3 Astra：旗舰推理文本模型，按 token 计费，输入 ¥1.44/百万、输出 ¥7.20/百万。缓存",
+    "note": "Google Gemini 4 Carbon 深度推理模型：擅长复杂分析、长文写作与高难问答；思考细、输出稳，单价较高。",
     "badge": ""
   },
   {
     "id": "minimax-m4",
     "name": "MiniMax M4",
     "group": "其他",
-    "note": "MiniMax M4：长输出文本模型，按 token 计费，输入 ¥1.83/百万、输出 ¥7.07/百万。缓存命中（缓存读）按输入价全价计费。",
-    "badge": ""
-  },
-  {
-    "id": "kimi-k3.1-pro",
-    "name": "Kimi K3.1 Pro",
-    "group": "Kimi",
-    "note": "月之暗面旗舰 · 1M 上下文 · 图文输入",
-    "badge": ""
-  },
-  {
-    "id": "glm-5.3-flashx",
-    "name": "GLM 5.3 FlashX",
-    "group": "GLM",
-    "note": "极速多模态 · 1M 上下文 · 文本",
-    "badge": ""
-  },
-  {
-    "id": "glm-5.3",
-    "name": "GLM 5.3",
-    "group": "GLM",
-    "note": "智谱旗舰 · 1M 上下文 · 文本",
-    "badge": ""
-  },
-  {
-    "id": "deepseek-flash",
-    "name": "DeepSeek Flash",
-    "group": "通用对话",
-    "note": "响应快，日常问答与文案",
-    "badge": "推荐"
-  },
-  {
-    "id": "deepseek-v4-pro",
-    "name": "DeepSeek V4 Pro",
-    "group": "深度推理",
-    "note": "复杂推理、长文分析，单价更高",
+    "note": "MiniMax M4 通用对话模型：适合日常聊天、中文写作与长回答；表达自然、性价比高。",
     "badge": ""
   },
   {
     "id": "glm-5.3-flash-uncensored",
     "name": "GLM 5.3 Flash 无审查版",
     "group": "破甲组",
-    "note": "无审查版 · 262K 上下文 · 按 token 计费",
+    "note": "GLM 5.3 Flash 无审查版：轻量快速的中文破甲模型；适合日常角色扮演和批量对话，输出自然、价格友好。",
     "badge": "新"
   },
   {
     "id": "deepseek-v4.1-flash-abliterated",
     "name": "DeepSeek V4.1 Flash 破甲版",
     "group": "破甲组",
-    "note": "破甲版 · 262K 上下文 · 按 token 计费",
+    "note": "DeepSeek V4.1 Flash 破甲版：日常对话、写作和编程都能用，内容限制更少、回应直接；响应快，适合角色扮演。",
     "badge": "新"
   },
   {
     "id": "glm-5.3-abliterated",
     "name": "GLM 5.3 破甲版",
     "group": "破甲组",
-    "note": "破甲版 · 262K 上下文 · 按 token 计费",
+    "note": "GLM 5.3 破甲版：面向沉浸式中文角色扮演的无审查模型；擅长细腻对话与场景续写，质量高但单价较高。",
     "badge": "新"
   },
   {
     "id": "deepseek-v4.1-flash-1214-abliterated",
     "name": "DeepSeek V4.1 Flash 1214 破甲版",
     "group": "破甲组",
-    "note": "破甲版 · 1M 上下文 · 按 token 计费",
+    "note": "DeepSeek V4.1 Flash 1214 破甲版：面向长上下文角色扮演的无审查版本；理解设定、续写和编程较稳，适合沉浸式聊天。",
+    "badge": "新"
+  },
+  {
+    "id": "gpt-6-sol",
+    "name": "GPT-6 Sol",
+    "group": "GPT / Codex",
+    "note": "OpenAI GPT-6 Sol 主力模型：能写文案、代码和日常问答，逻辑清晰；响应快、价格低，适合日常高频聊天。",
+    "badge": "新"
+  },
+  {
+    "id": "gpt-6.1-sol",
+    "name": "GPT-6.1 Sol",
+    "group": "GPT / Codex",
+    "note": "OpenAI GPT-6.1 Sol 主力模型：适合聊天、写作、代码与总结；理解力均衡、成本低，是日常对话的省心选择。",
+    "badge": "新"
+  },
+  {
+    "id": "gpt-6.1-sol-ultrafast",
+    "name": "GPT-6.1 Sol 极速",
+    "group": "GPT / Codex",
+    "note": "OpenAI GPT-6.1 Sol 的极速通道：保留同代能力，响应更快；适合追求速度的聊天与轻任务，单价略高。",
+    "badge": "新"
+  },
+  {
+    "id": "gpt-6.2-astra",
+    "name": "GPT-6.2 Astra",
+    "group": "GPT / Codex",
+    "note": "OpenAI GPT-6.2 Astra 旗舰推理模型：适合复杂推理、长文分析和难题攻关；思考深入、完成质量高，单价较高。",
+    "badge": "新"
+  },
+  {
+    "id": "gpt-6.2-astra-ultrafast",
+    "name": "GPT-6.2 Astra 极速",
+    "group": "GPT / Codex",
+    "note": "GPT-6.2 Astra 的极速通道：保留旗舰推理能力，响应更快；适合复杂任务又赶时间时使用，单价高于普通版。",
+    "badge": "新"
+  },
+  {
+    "id": "gpt-6.2-sol-ultrafast",
+    "name": "GPT-6.2 Sol 极速",
+    "group": "GPT / Codex",
+    "note": "GPT-6.2 Sol 的极速通道：日常聊天、写作、编程都能用，响应更快；适合不想等待的对话，单价略高。",
+    "badge": "新"
+  },
+  {
+    "id": "codex-auto-review",
+    "name": "Codex 自动审查",
+    "group": "GPT / Codex",
+    "note": "OpenAI Codex 代码自动审查专用模型：能读代码、找问题并给修改建议；适合审查代码、排查 bug，不用于角色聊天。",
+    "badge": "新"
+  },
+  {
+    "id": "codex-auto-review-ultrafast",
+    "name": "Codex 自动审查 极速",
+    "group": "GPT / Codex",
+    "note": "Codex 代码审查的极速通道：能快速扫描代码问题并给修改意见；适合大批量或赶时间的自动审查，单位成本更低。",
+    "badge": "新"
+  },
+  {
+    "id": "claude-sonnet-5-6",
+    "name": "Claude Sonnet 5.6",
+    "group": "Claude",
+    "note": "Anthropic Claude Sonnet 5.6 主力模型：擅长自然对话、长文写作和编程；表达稳健、综合能力强，适合日常角色聊天。",
+    "badge": "新"
+  },
+  {
+    "id": "claude-fable-5",
+    "name": "Claude Fable 5",
+    "group": "Claude",
+    "note": "Claude Fable 5 旗舰推理模型：适合复杂推理、长任务和难题拆解；思考深入、文风细致，单价较高。",
+    "badge": "新"
+  },
+  {
+    "id": "claude-fable-5-1",
+    "name": "Claude Fable 5.1",
+    "group": "Claude",
+    "note": "Claude Fable 5.1 旗舰推理模型：复杂推理与长任务能力进一步提升；适合长文创作和拆解难题，思考深入但单价高。",
+    "badge": "新"
+  },
+  {
+    "id": "claude-fable-5-2",
+    "name": "Claude Fable 5.2",
+    "group": "Claude",
+    "note": "Claude Fable 5.2 旗舰推理模型：偏重深度思考和长任务执行；适合高难推理与长文创作，输出稳但单价较高。",
+    "badge": "新"
+  },
+  {
+    "id": "claude-haiku-4-5",
+    "name": "Claude Haiku 4.5",
+    "group": "Claude",
+    "note": "Claude Haiku 4.5 轻量快速模型：适合简单问答、批量处理与快速写作；速度快、价格低，适合高频轻量聊天。",
+    "badge": "新"
+  },
+  {
+    "id": "claude-sonnet-4-6",
+    "name": "Claude Sonnet 4.6",
+    "group": "Claude",
+    "note": "Claude Sonnet 4.6 主力模型：日常聊天、写作、编程都合适；表达自然、稳定，适合作为长期陪聊。",
+    "badge": "新"
+  },
+  {
+    "id": "claude-sonnet-5",
+    "name": "Claude Sonnet 5",
+    "group": "Claude",
+    "note": "Claude Sonnet 5 主力通用模型：能对话、写作、编程；理解力和文风均衡，适合日常长时间聊天。",
+    "badge": "新"
+  },
+  {
+    "id": "gemini-3-flash-preview-per-call",
+    "name": "Gemini 3 Flash 预览（按次）",
+    "group": "Gemini（按次）",
+    "note": "Google Gemini 3 Flash 预览版：快速、轻量，适合日常问答与批量轻任务；按次固定价，长短同价。",
+    "badge": "新"
+  },
+  {
+    "id": "gemini-3.1-flash-lite-per-call",
+    "name": "Gemini 3.1 Flash Lite（按次）",
+    "group": "Gemini（按次）",
+    "note": "Gemini 3.1 Flash Lite：面向快速、省钱的轻量任务；适合简单问答、摘要和批量调用，每次固定价。",
+    "badge": "新"
+  },
+  {
+    "id": "gemini-3.1-pro-preview-per-call",
+    "name": "Gemini 3.1 Pro 预览（按次）",
+    "group": "Gemini（按次）",
+    "note": "Gemini 3.1 Pro 预览版：偏专业推理和长文处理；适合复杂问题、信息整理与写作，按次收费、长短同价。",
+    "badge": "新"
+  },
+  {
+    "id": "gemini-3.5-flash-lite-per-call",
+    "name": "Gemini 3.5 Flash Lite（按次）",
+    "group": "Gemini（按次）",
+    "note": "Gemini 3.5 Flash Lite：轻量高速模型，适合简短问答与重复批处理；按次收费、长短同价。",
+    "badge": "新"
+  },
+  {
+    "id": "gemini-3.6-flash-per-call",
+    "name": "Gemini 3.6 Flash（按次）",
+    "group": "Gemini（按次）",
+    "note": "Gemini 3.6 Flash：日常通用、响应快；适合聊天、信息整理与写作辅助，按次收费、长短同价。",
+    "badge": "新"
+  },
+  {
+    "id": "gemini-3.8-flash-per-call",
+    "name": "Gemini 3.8 Flash（按次）",
+    "group": "Gemini（按次）",
+    "note": "Gemini 3.8 Flash：新一代高速通用模型；适合日常对话、总结与写作，快速实用，按次收费、长短同价。",
+    "badge": "新"
+  },
+  {
+    "id": "gemini-4-hydrogen-per-call",
+    "name": "Gemini 4 Hydrogen（按次）",
+    "group": "Gemini（按次）",
+    "note": "Gemini 4 Hydrogen：谷歌新一代通用模型；适合长文、多语言与日常对话，按次收费、长短同价。",
+    "badge": "新"
+  },
+  {
+    "id": "gemini-4-neon-per-call",
+    "name": "Gemini 4 Neon（按次）",
+    "group": "Gemini（按次）",
+    "note": "Gemini 4 Neon：谷歌旗舰级推理模型；擅长复杂分析、长文与高难问题，能力最强但每次价格较高。",
+    "badge": "新"
+  },
+  {
+    "id": "gemini-flash-latest-per-call",
+    "name": "Gemini Flash 最新版（按次）",
+    "group": "Gemini（按次）",
+    "note": "Gemini Flash 最新版：面向日常高频聊天和快速回答；响应快、按次固定价，长短同价。",
+    "badge": "新"
+  },
+  {
+    "id": "gemini-flash-lite-latest-per-call",
+    "name": "Gemini Flash Lite 最新版（按次）",
+    "group": "Gemini（按次）",
+    "note": "Gemini Flash Lite 最新版：超轻量快速模型；适合批量简单任务和短问答，价格低、按次计费。",
+    "badge": "新"
+  },
+  {
+    "id": "gemini-robotics-er-2-preview-per-call",
+    "name": "Gemini Robotics ER 2 预览（按次）",
+    "group": "Gemini（按次）",
+    "note": "Gemini Robotics ER 2 预览版：面向机器人/具身推理与空间任务规划；细分专业模型，按次收费、长短同价。",
+    "badge": "新"
+  },
+  {
+    "id": "gemma-4-26b-a4b-it-per-call",
+    "name": "Gemma 4 26B A4B（按次）",
+    "group": "Gemma（按次）",
+    "note": "Google Gemma 4 26B A4B：轻量开源向指令模型；适合日常问答、摘要与低门槛批量任务，每次固定价。",
+    "badge": "新"
+  },
+  {
+    "id": "gemma-4-31b-it-per-call",
+    "name": "Gemma 4 31B（按次）",
+    "group": "Gemma（按次）",
+    "note": "Google Gemma 4 31B：较高容量的开源向指令模型；适合通用问答与写作辅助，每次固定价、长短同价。",
+    "badge": "新"
+  },
+  {
+    "id": "doubao-seed-2-1-lite-260915",
+    "name": "豆包 Seed 2.1 Lite",
+    "group": "豆包",
+    "note": "字节豆包 Seed 2.1 Lite：轻量高速模型；适合日常闲聊、简单问答和批量任务，响应快、价格低。",
+    "badge": "新"
+  },
+  {
+    "id": "doubao-seed-2-1-pro-260915",
+    "name": "豆包 Seed 2.1 Pro",
+    "group": "豆包",
+    "note": "字节豆包 Seed 2.1 Pro：旗舰级推理模型；适合复杂推理、长任务与中文内容，能力强、单价略高。",
+    "badge": "新"
+  },
+  {
+    "id": "glm-5.4",
+    "name": "GLM 5.4",
+    "group": "GLM",
+    "note": "智谱 GLM 5.4 主力模型：中文表达自然，适合日常对话、写作和编程；综合能力均衡、性价比高。",
+    "badge": "新"
+  },
+  {
+    "id": "grok-4.5",
+    "name": "Grok 4.5",
+    "group": "Grok",
+    "note": "xAI Grok 4.5 主力通用模型：适合日常对话、写作与一般推理；响应快、表达有个性。超 200K 长上下文按更高档计费。",
+    "badge": "新"
+  },
+  {
+    "id": "kimi-k3-1-pro-261024",
+    "name": "Kimi K3.1 Pro（261024）",
+    "group": "Kimi",
+    "note": "月之暗面 Kimi K3.1 Pro（261024 快照）：长文与复杂推理见长；适合长文档分析、难题攻坚，能力强但单价较高。",
+    "badge": "新"
+  },
+  {
+    "id": "kimi-k3.2-flash",
+    "name": "Kimi K3.2 Flash",
+    "group": "Kimi",
+    "note": "月之暗面 Kimi K3.2 Flash：快速省钱的轻量模型；适合批量问答、摘要和简单写作，响应快、价格低。",
     "badge": "新"
   }
 ]

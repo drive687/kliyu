@@ -1,80 +1,40 @@
 {
-  "source": "2026-12-28 0.12.131 (staging) 第三轮：用户要求「破甲小幅度涨，常规老模型小幅度降」。 常规老非破甲16个：大客户成本 ×2.34 → 相对旧价约 −2.0%（毛利率约57.3–57.8%）； 破甲组4个：相对旧价 +2%（向上取整）→ deepseek-v4.1-flash-abliterated 564/1918、deepseek-v4.1-flash-1214-abliterated 686/2738、glm-5.3-flash-uncensored 610/2214、glm-5.3-abliterated 2514/8528。 新模型3个维持 60% 档×2.5：grok-4.7 191/573、grok-4.6 327/983、qwen3.8-flash 99/129（不再动）。 gemini-4-argon 36/55、qwen3.7-plus 445/1769 不动。",
+  "source": "2027-01-02 0.12.184：7 个旧模型保留；gpt-6.2-sol/grok-4.6/grok-4.7/minimax-m4 换 MOJO 并维持原毛利率；新增 34 个 MOJO 模型按 60% 毛利；下架 11 个 MOJO 无同名旧模型。",
   "unit": "cents per 1,000,000 tokens for token models; cents per call for mode=per_call models",
   "chat": {
-    "claude-sonnet-5-5": {
-      "in": 97,
-      "out": 485
-    },
-    "deepseek-flash": {
-      "in": 48,
-      "out": 190
-    },
-    "deepseek-v4-pro": {
-      "in": 2763,
-      "out": 8287
-    },
     "gemini-4-argon": {
       "mode": "per_call",
       "per_call": 36,
-      "per_call_long": 55,
+      "per_call_long": 56,
       "long_context_threshold": 100000
     },
-    "gemini-3.8-flash": {
-      "in": 233,
-      "out": 1154
+    "grok-4.7": {
+      "in": 226,
+      "out": 676
+    },
+    "grok-4.6": {
+      "in": 451,
+      "out": 1352
+    },
+    "qwen3.8-flash": {
+      "in": 99,
+      "out": 129
+    },
+    "gpt-6.2-sol": {
+      "in": 119,
+      "out": 590
     },
     "gemini-4-carbon": {
       "in": 1809,
       "out": 9010
     },
-    "gemini-4-hydrogen": {
-      "in": 556,
-      "out": 2752
-    },
-    "gemini-4-neon": {
-      "in": 2209,
-      "out": 11031
-    },
-    "glm-5.3-flash": {
-      "in": 872,
-      "out": 2326
-    },
-    "gpt-6-astra": {
-      "in": 388,
-      "out": 1938
-    },
-    "gpt-6.2-sol": {
-      "in": 207,
-      "out": 1014
-    },
-    "gpt-6.3-astra": {
-      "in": 311,
-      "out": 1551
-    },
-    "mimo-v2.6-pro": {
-      "in": 291,
-      "out": 582
-    },
     "minimax-m4": {
-      "in": 394,
-      "out": 1523
+      "in": 447,
+      "out": 1785
     },
-    "glm-5.3": {
-      "in": 595,
-      "out": 1865
-    },
-    "glm-5.3-flashx": {
-      "in": 48,
-      "out": 177
-    },
-    "kimi-k3.1-pro": {
-      "in": 401,
-      "out": 2091
-    },
-    "qwen3.7-plus": {
-      "in": 445,
-      "out": 1769
+    "glm-5.3-flash-uncensored": {
+      "in": 610,
+      "out": 2214
     },
     "deepseek-v4.1-flash-abliterated": {
       "in": 564,
@@ -84,25 +44,172 @@
       "in": 2514,
       "out": 8528
     },
-    "glm-5.3-flash-uncensored": {
-      "in": 610,
-      "out": 2214
-    },
     "deepseek-v4.1-flash-1214-abliterated": {
       "in": 686,
       "out": 2738
     },
-    "grok-4.7": {
-      "in": 191,
-      "out": 573
+    "gpt-6-sol": {
+      "in": 126,
+      "out": 630
     },
-    "grok-4.6": {
-      "in": 327,
-      "out": 983
+    "gpt-6.1-sol": {
+      "in": 126,
+      "out": 630
     },
-    "qwen3.8-flash": {
-      "in": 99,
-      "out": 129
+    "gpt-6.1-sol-ultrafast": {
+      "in": 168,
+      "out": 840
+    },
+    "gpt-6.2-astra": {
+      "in": 504,
+      "out": 2520
+    },
+    "gpt-6.2-astra-ultrafast": {
+      "in": 672,
+      "out": 3360
+    },
+    "gpt-6.2-sol-ultrafast": {
+      "in": 168,
+      "out": 840
+    },
+    "codex-auto-review": {
+      "in": 315,
+      "out": 1890
+    },
+    "codex-auto-review-ultrafast": {
+      "in": 18,
+      "out": 102
+    },
+    "claude-sonnet-5-6": {
+      "in": 1095,
+      "out": 5475
+    },
+    "claude-fable-5": {
+      "in": 4290,
+      "out": 21450
+    },
+    "claude-fable-5-1": {
+      "in": 4290,
+      "out": 21450
+    },
+    "claude-fable-5-2": {
+      "in": 3432,
+      "out": 17160
+    },
+    "claude-haiku-4-5": {
+      "in": 429,
+      "out": 2145
+    },
+    "claude-sonnet-4-6": {
+      "in": 1287,
+      "out": 6435
+    },
+    "claude-sonnet-5": {
+      "in": 858,
+      "out": 4290
+    },
+    "gemini-3-flash-preview-per-call": {
+      "mode": "per_call",
+      "per_call": 6,
+      "per_call_long": 6,
+      "long_context_threshold": 100000
+    },
+    "gemini-3.1-flash-lite-per-call": {
+      "mode": "per_call",
+      "per_call": 6,
+      "per_call_long": 6,
+      "long_context_threshold": 100000
+    },
+    "gemini-3.1-pro-preview-per-call": {
+      "mode": "per_call",
+      "per_call": 24,
+      "per_call_long": 24,
+      "long_context_threshold": 100000
+    },
+    "gemini-3.5-flash-lite-per-call": {
+      "mode": "per_call",
+      "per_call": 6,
+      "per_call_long": 6,
+      "long_context_threshold": 100000
+    },
+    "gemini-3.6-flash-per-call": {
+      "mode": "per_call",
+      "per_call": 6,
+      "per_call_long": 6,
+      "long_context_threshold": 100000
+    },
+    "gemini-3.8-flash-per-call": {
+      "mode": "per_call",
+      "per_call": 6,
+      "per_call_long": 6,
+      "long_context_threshold": 100000
+    },
+    "gemini-4-hydrogen-per-call": {
+      "mode": "per_call",
+      "per_call": 6,
+      "per_call_long": 6,
+      "long_context_threshold": 100000
+    },
+    "gemini-4-neon-per-call": {
+      "mode": "per_call",
+      "per_call": 24,
+      "per_call_long": 24,
+      "long_context_threshold": 100000
+    },
+    "gemini-flash-latest-per-call": {
+      "mode": "per_call",
+      "per_call": 6,
+      "per_call_long": 6,
+      "long_context_threshold": 100000
+    },
+    "gemini-flash-lite-latest-per-call": {
+      "mode": "per_call",
+      "per_call": 6,
+      "per_call_long": 6,
+      "long_context_threshold": 100000
+    },
+    "gemini-robotics-er-2-preview-per-call": {
+      "mode": "per_call",
+      "per_call": 6,
+      "per_call_long": 6,
+      "long_context_threshold": 100000
+    },
+    "gemma-4-26b-a4b-it-per-call": {
+      "mode": "per_call",
+      "per_call": 6,
+      "per_call_long": 6,
+      "long_context_threshold": 100000
+    },
+    "gemma-4-31b-it-per-call": {
+      "mode": "per_call",
+      "per_call": 6,
+      "per_call_long": 6,
+      "long_context_threshold": 100000
+    },
+    "doubao-seed-2-1-lite-260915": {
+      "in": 162,
+      "out": 546
+    },
+    "doubao-seed-2-1-pro-260915": {
+      "in": 1215,
+      "out": 6075
+    },
+    "glm-5.4": {
+      "in": 762,
+      "out": 2667
+    },
+    "grok-4.5": {
+      "in": 450,
+      "out": 1350
+    },
+    "kimi-k3-1-pro-261024": {
+      "in": 3804,
+      "out": 19890
+    },
+    "kimi-k3.2-flash": {
+      "in": 192,
+      "out": 762
     }
-  }
+  },
+  "auto_updated_at": "2027-01-01 16:40:05"
 }

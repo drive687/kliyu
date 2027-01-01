@@ -1,29 +1,8 @@
 {
   "version": 1,
-  "note": "0.12.131 新价目配置的自动调价锚点。cost 是这套售价定下时的上游 partner 成本（元/百万 token；argon 为元/次；qwen3.7-plus 为手工成本）。上游成本一变化，upstream_check.py 就用 新售价=ceil(旧售价×新成本/锚点成本) 重算，并轮转 baseline。",
-  "source_version": "0.12.131-2026-12-28",
+  "note": "0.12.184：45 个在售对话模型 + 7 个图片模型的成本锚点。自动调价按锚点比例改价。",
+  "source_version": "0.12.184-2027-01-02",
   "models": {
-    "claude-sonnet-5-5": {
-      "kind": "token",
-      "cost": {
-        "in": 0.414,
-        "out": 2.07
-      }
-    },
-    "deepseek-flash": {
-      "kind": "token",
-      "cost": {
-        "in": 0.2024,
-        "out": 0.8096
-      }
-    },
-    "deepseek-v4-pro": {
-      "kind": "token",
-      "cost": {
-        "in": 11.803968,
-        "out": 35.411904
-      }
-    },
     "gemini-4-argon": {
       "kind": "per_call",
       "cost": {
@@ -31,11 +10,32 @@
         "long": 0.25
       }
     },
-    "gemini-3.8-flash": {
+    "grok-4.7": {
       "kind": "token",
       "cost": {
-        "in": 0.9936,
-        "out": 4.9312
+        "in": 0.9,
+        "out": 2.7
+      }
+    },
+    "grok-4.6": {
+      "kind": "token",
+      "cost": {
+        "in": 1.8,
+        "out": 5.4
+      }
+    },
+    "qwen3.8-flash": {
+      "kind": "token",
+      "cost": {
+        "in": 0.3956,
+        "out": 0.5152
+      }
+    },
+    "gpt-6.2-sol": {
+      "kind": "token",
+      "cost": {
+        "in": 0.504,
+        "out": 2.52
       }
     },
     "gemini-4-carbon": {
@@ -45,88 +45,18 @@
         "out": 38.502
       }
     },
-    "gemini-4-hydrogen": {
-      "kind": "token",
-      "cost": {
-        "in": 2.3736,
-        "out": 11.7576
-      }
-    },
-    "gemini-4-neon": {
-      "kind": "token",
-      "cost": {
-        "in": 9.4392,
-        "out": 47.1408
-      }
-    },
-    "glm-5.3-flash": {
-      "kind": "token",
-      "cost": {
-        "in": 3.726,
-        "out": 9.936
-      }
-    },
-    "gpt-6-astra": {
-      "kind": "token",
-      "cost": {
-        "in": 1.656,
-        "out": 8.28
-      }
-    },
-    "gpt-6.2-sol": {
-      "kind": "token",
-      "cost": {
-        "in": 0.8832,
-        "out": 4.3332
-      }
-    },
-    "gpt-6.3-astra": {
-      "kind": "token",
-      "cost": {
-        "in": 1.3248,
-        "out": 6.624
-      }
-    },
-    "mimo-v2.6-pro": {
-      "kind": "token",
-      "cost": {
-        "in": 1.242,
-        "out": 2.484
-      }
-    },
     "minimax-m4": {
       "kind": "token",
       "cost": {
-        "in": 1.6836,
-        "out": 6.5044
+        "in": 1.908,
+        "out": 7.62
       }
     },
-    "glm-5.3": {
+    "glm-5.3-flash-uncensored": {
       "kind": "token",
       "cost": {
-        "in": 2.5392,
-        "out": 7.9672
-      }
-    },
-    "glm-5.3-flashx": {
-      "kind": "token",
-      "cost": {
-        "in": 0.2024,
-        "out": 0.7544
-      }
-    },
-    "kimi-k3.1-pro": {
-      "kind": "token",
-      "cost": {
-        "in": 1.7112,
-        "out": 8.9332
-      }
-    },
-    "qwen3.7-plus": {
-      "kind": "token",
-      "cost": {
-        "in": 2.0184,
-        "out": 8.0388
+        "in": 1.8952,
+        "out": 6.3112
       }
     },
     "deepseek-v4.1-flash-abliterated": {
@@ -143,13 +73,6 @@
         "out": 34.96
       }
     },
-    "glm-5.3-flash-uncensored": {
-      "kind": "token",
-      "cost": {
-        "in": 1.8952,
-        "out": 6.3112
-      }
-    },
     "deepseek-v4.1-flash-1214-abliterated": {
       "kind": "token",
       "cost": {
@@ -157,26 +80,275 @@
         "out": 10.2856
       }
     },
-    "grok-4.7": {
+    "gpt-6-sol": {
       "kind": "token",
       "cost": {
-        "in": 0.7636,
-        "out": 2.2908
+        "in": 0.504,
+        "out": 2.52
       }
     },
-    "grok-4.6": {
+    "gpt-6.1-sol": {
       "kind": "token",
       "cost": {
-        "in": 1.3064,
-        "out": 3.9284
+        "in": 0.504,
+        "out": 2.52
       }
     },
-    "qwen3.8-flash": {
+    "gpt-6.1-sol-ultrafast": {
       "kind": "token",
       "cost": {
-        "in": 0.3956,
-        "out": 0.5152
+        "in": 0.672,
+        "out": 3.36
       }
+    },
+    "gpt-6.2-astra": {
+      "kind": "token",
+      "cost": {
+        "in": 2.016,
+        "out": 10.08
+      }
+    },
+    "gpt-6.2-astra-ultrafast": {
+      "kind": "token",
+      "cost": {
+        "in": 2.688,
+        "out": 13.44
+      }
+    },
+    "gpt-6.2-sol-ultrafast": {
+      "kind": "token",
+      "cost": {
+        "in": 0.672,
+        "out": 3.36
+      }
+    },
+    "codex-auto-review": {
+      "kind": "token",
+      "cost": {
+        "in": 1.26,
+        "out": 7.56
+      }
+    },
+    "codex-auto-review-ultrafast": {
+      "kind": "token",
+      "cost": {
+        "in": 0.072,
+        "out": 0.408
+      }
+    },
+    "claude-sonnet-5-6": {
+      "kind": "token",
+      "cost": {
+        "in": 4.38,
+        "out": 21.9
+      }
+    },
+    "claude-fable-5": {
+      "kind": "token",
+      "cost": {
+        "in": 17.16,
+        "out": 85.8
+      }
+    },
+    "claude-fable-5-1": {
+      "kind": "token",
+      "cost": {
+        "in": 17.16,
+        "out": 85.8
+      }
+    },
+    "claude-fable-5-2": {
+      "kind": "token",
+      "cost": {
+        "in": 13.728,
+        "out": 68.64
+      }
+    },
+    "claude-haiku-4-5": {
+      "kind": "token",
+      "cost": {
+        "in": 1.716,
+        "out": 8.58
+      }
+    },
+    "claude-sonnet-4-6": {
+      "kind": "token",
+      "cost": {
+        "in": 5.148,
+        "out": 25.74
+      }
+    },
+    "claude-sonnet-5": {
+      "kind": "token",
+      "cost": {
+        "in": 3.432,
+        "out": 17.16
+      }
+    },
+    "gemini-3-flash-preview-per-call": {
+      "kind": "per_call",
+      "cost": {
+        "standard": 0.024,
+        "long": 0.024
+      }
+    },
+    "gemini-3.1-flash-lite-per-call": {
+      "kind": "per_call",
+      "cost": {
+        "standard": 0.024,
+        "long": 0.024
+      }
+    },
+    "gemini-3.1-pro-preview-per-call": {
+      "kind": "per_call",
+      "cost": {
+        "standard": 0.096,
+        "long": 0.096
+      }
+    },
+    "gemini-3.5-flash-lite-per-call": {
+      "kind": "per_call",
+      "cost": {
+        "standard": 0.024,
+        "long": 0.024
+      }
+    },
+    "gemini-3.6-flash-per-call": {
+      "kind": "per_call",
+      "cost": {
+        "standard": 0.024,
+        "long": 0.024
+      }
+    },
+    "gemini-3.8-flash-per-call": {
+      "kind": "per_call",
+      "cost": {
+        "standard": 0.024,
+        "long": 0.024
+      }
+    },
+    "gemini-4-hydrogen-per-call": {
+      "kind": "per_call",
+      "cost": {
+        "standard": 0.024,
+        "long": 0.024
+      }
+    },
+    "gemini-4-neon-per-call": {
+      "kind": "per_call",
+      "cost": {
+        "standard": 0.096,
+        "long": 0.096
+      }
+    },
+    "gemini-flash-latest-per-call": {
+      "kind": "per_call",
+      "cost": {
+        "standard": 0.024,
+        "long": 0.024
+      }
+    },
+    "gemini-flash-lite-latest-per-call": {
+      "kind": "per_call",
+      "cost": {
+        "standard": 0.024,
+        "long": 0.024
+      }
+    },
+    "gemini-robotics-er-2-preview-per-call": {
+      "kind": "per_call",
+      "cost": {
+        "standard": 0.024,
+        "long": 0.024
+      }
+    },
+    "gemma-4-26b-a4b-it-per-call": {
+      "kind": "per_call",
+      "cost": {
+        "standard": 0.024,
+        "long": 0.024
+      }
+    },
+    "gemma-4-31b-it-per-call": {
+      "kind": "per_call",
+      "cost": {
+        "standard": 0.024,
+        "long": 0.024
+      }
+    },
+    "doubao-seed-2-1-lite-260915": {
+      "kind": "token",
+      "cost": {
+        "in": 0.648,
+        "out": 2.184
+      }
+    },
+    "doubao-seed-2-1-pro-260915": {
+      "kind": "token",
+      "cost": {
+        "in": 4.86,
+        "out": 24.3
+      }
+    },
+    "glm-5.4": {
+      "kind": "token",
+      "cost": {
+        "in": 3.048,
+        "out": 10.668
+      }
+    },
+    "grok-4.5": {
+      "kind": "token",
+      "cost": {
+        "in": 1.8,
+        "out": 5.4
+      }
+    },
+    "kimi-k3-1-pro-261024": {
+      "kind": "token",
+      "cost": {
+        "in": 15.216,
+        "out": 79.56
+      }
+    },
+    "kimi-k3.2-flash": {
+      "kind": "token",
+      "cost": {
+        "in": 0.768,
+        "out": 3.048
+      }
+    }
+  },
+  "image_models": {
+    "gpt-image-2.6": {
+      "1K": 0.1,
+      "2K": 0.12,
+      "4K": 0.16
+    },
+    "nano-banana-3": {
+      "1K": 0.16,
+      "2K": 0.18,
+      "4K": 0.2
+    },
+    "seedream-5.5": {
+      "1K": 0.2,
+      "2K": 0.36
+    },
+    "muse-image": {
+      "2K": 0.036
+    },
+    "mj-8.2": {
+      "4": 0.45
+    },
+    "mj-v9": {
+      "1K": 0.65,
+      "2K": 1.1,
+      "1K_fast": 0.95,
+      "2K_fast": 1.7
+    },
+    "mj-v9-4k": {
+      "normal": 1.35,
+      "fast": 2.1
     }
   }
 }

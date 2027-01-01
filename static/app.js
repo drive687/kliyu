@@ -17,18 +17,14 @@
   var TOP_NOTICE_TEXT = "本站仅限成年人参与。所有角色均须明确设定为已满 18 周岁的成年人。禁止涉及未成年人的恋爱、性暗示、亲密行为或其他成人化内容；不得将未成年人设为恋爱或亲密关系对象。一经发现直接封号，概不退款，解释权归制作组所有。";
   var THEME_KEY = "ky_theme";
   var ANNOUNCEMENT_SEEN_KEY = "ky_announcement_seen_v1";
-  var ACTIVITY_NOTICE_ID = "2026-12-29-v141-gemini-feedback";
-  var UPDATE_NOTICE_ID = "2026-12-31-qq9-moments-memory-4";
+  var ACTIVITY_NOTICE_ID = "2027-01-02-mojo-image-models";
+  var UPDATE_NOTICE_ID = "2027-01-02-mojo-chat-models";
   var UPDATE_NOTICE_TEXT = [
-    "本次更新：① 手机端升级 QQ9 风格三栏（消息 / 联系人 / 动态），新增左侧「我」边栏、角色资料卡、我的收藏、表情库、快捷抽屉、左滑引用与长按菜单；角色列表按分组折叠并标注性别符号；",
-    "② 「动态」全新上线：角色会按自己的角色卡发日常朋友圈，点「让 TA 发一条」还能勾选配图；动态封面可上传自己的图片，动态首屏加载也不再卡顿；",
-    "③ 修复长期记忆一直不整理：记忆整理遇到模型不可用会自动换模型，聊天记录会继续自动整理进记忆卡；",
-    "④ 修复偶发的回复整段重复",
-    "⑤ 新增自定义名称（头像与账号设置 →「我的名字」）；侧边栏 ID 改为显示账号邮箱；",
-    "⑥ 重新实测全部模型：下架 2 个已失效的模型，当前 22 个模型都能正常使用",
-    "⑦ 修复上游写超时导致的偶发 502、站点巡检重复告警；",
-    "⑧ 玩家发动态后，互动过的角色会按各自设定自动点赞、评论或两者都来；动态头像会同步玩家和角色的自定义头像；点侧边栏或动态封面的名字可直接改名。",
-    "⑨ 默认模型仍为 Claude Sonnet 5.5，可在角色里随时切换。"
+    "本次更新：① 模型渠道升级为 MOJO，聊天模型重新整理为 45 个：保留你常用的 7 个旧模型，4 个主力换成 MOJO，新增 34 个 MOJO 型号。每个模型都带中文介绍，并更新了「¥10 约算」。",
+    "② 默认聊天模型改为 GPT-6.2 Sol；原默认 Claude Sonnet 5.5 等 11 个没有 MOJO 同名的旧模型下架。原来用这些模型的角色会自动换到 GPT-6.2 Sol，人设、聊天记录和余额不变。",
+    "③ 新增模型覆盖 GPT、Claude、Gemini、豆包、GLM、Grok、Kimi 等；原来的聊天备选、整理、记忆、识图模型也一起切换，避免再调用已下架的旧模型。",
+    "④ 聊天模型售价会随上游成本自动跟价，「¥10 约算」同步更新；每个模型的介绍会写明它是什么、能做什么、有什么优点。",
+    "⑤ 图片模型也全部换成 MOJO：在「生成插画」里可以选择 7 个型号，默认 GPT Image 2.6 · 1K；旧的 GPT Image 2.5 下架。图片模型只在生成图片入口出现，不会混进聊天模型列表。"
   ].join("\n");
   var ANNOUNCEMENT_IDS = [ACTIVITY_NOTICE_ID, UPDATE_NOTICE_ID];
 
@@ -171,6 +167,11 @@
       }
       return "较 " + ((change && change.since) || "上次") + "：计费方式有调整";
     }
+    if (from.per_call != null || to.per_call != null) {
+      return "较 " + ((change && change.since) || "上次") + "：按次 标准 " +
+        money(from.per_call) + " → " + money(to.per_call) + " / 长上下文 " +
+        money(from.per_call_long) + " → " + money(to.per_call_long) + "（每次）";
+    }
     return "较 " + ((change && change.since) || "上次") + "：输入 " +
       money(from.in) + " → " + money(to.in) + " / 输出 " +
       money(from.out) + " → " + money(to.out) + "（每百万 token）";
@@ -267,9 +268,13 @@
   function prettyModel(id) {
     var s = String(id || "");
     if (/claude/i.test(s)) return "Claude";
-    if (/gemini/i.test(s)) return "Gemini";
+    if (/^(gemini|gemma)/i.test(s)) return /^gemma/i.test(s) ? "Gemma" : "Gemini";
     if (/deepseek/i.test(s)) return "DeepSeek";
     if (/gpt/i.test(s)) return "GPT";
+    if (/grok/i.test(s)) return "Grok";
+    if (/kimi/i.test(s)) return "Kimi";
+    if (/doubao/i.test(s)) return "豆包";
+    if (/minimax/i.test(s)) return "MiniMax";
     if (/glm/i.test(s)) return "GLM";
     return s;
   }
@@ -369,8 +374,6 @@
     plum: { meBg: "#312a3a", meDeep: "#29232f", meInk: "#ece1f5", aiBg: "#232124", aiInk: "#ececec" },
     amber: { meBg: "#3a3122", meDeep: "#30281c", meInk: "#f4e8cf", aiBg: "#24221d", aiInk: "#ececec" }
   };
-
-  var IMAGE_PRICES = { "1K": 43 };
 
   function autoThemeKey(persona) {
     return "ocean";
@@ -613,7 +616,7 @@
     "</section>" +
     '<section class="site-notice activity-notice" role="note" aria-label="活动公告">' +
       '<span class="notice-tag">活动公告' + (activityUnread ? announcementDotHTML(ACTIVITY_NOTICE_ID) : "") + "</span>" +
-      "<p>本次更新我们提升了文风指令，角色对话默认模型从 Claude 切换为 Gemini 3.8 Flash，让玩家们更好地感受故事与角色。同时，我们希望能征集到玩家们的意见，让「跨领域」更进一步，给玩家更好的体验感。欢迎到站内 " +
+      "<p>图片模型也换成 MOJO 了：点右上角「生成插画」，可以在 7 个图片型号里选，价格按你选的档位实时显示；旧的 GPT Image 2.5 已下架。欢迎到站内 " +
         '<a class="notice-link" href="#/feedback">意见收集箱</a>' +
         " 或 QQ 群 467086608 留言。" +
         (activityUnread
@@ -1756,7 +1759,7 @@
         '<input type="file" id="composer-file-input" accept=".txt,.md,.json,.docx,text/plain,text/markdown,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>' +
         '<input type="file" id="composer-image-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>' +
         '<p class="composer-queue" id="composer-queue" hidden></p>' +
-        '<p class="composer-note">AI 角色 · 回复由模型生成 · 角色发图 1K / 43 分每张 · 上传图片按识图用量计费' +
+        '<p class="composer-note">AI 角色 · 回复由模型生成 · 角色发图默认 GPT Image 2.6 · 1K，按生成时实价扣费 · 上传图片按识图用量计费' +
           '<span class="composer-support">找不到人？<button type="button" class="notice-link" data-contact-open>售后 QQ 群 467086608</button> · ' +
           '<a class="notice-link" href="#/feedback">意见收集箱</a></span></p>' +
       "</div>" +
@@ -2129,61 +2132,180 @@
     if (chat.streaming) { showToast("等 TA 把这边说完，再画。"); return; }
     var ta = $("#chat-input");
     var seed = ta && ta.value.trim() ? ta.value.trim() : "";
-    var sizes = ["1K"];
-    var chosen = "1K";
+    function showIt() {
+      if (typeof dialog.showModal === "function") {
+        if (!dialog.open) dialog.showModal();
+      } else dialog.setAttribute("open", "");
+    }
+    dialog.innerHTML = '<div class="image-sheet"><div class="export-head"><p class="eyebrow">生成插画</p>' +
+      '<button type="button" class="sheet-close" id="image-close" aria-label="关闭">×</button></div>' +
+      '<p class="image-hint" id="image-loading">正在加载图片模型…</p></div>';
+    $("#image-close").addEventListener("click", function () { dialog.close(); });
+    dialog.onclick = function (ev) { if (ev.target === dialog) dialog.close(); };
+    showIt();
+    api("/api/image-models?persona_id=" + encodeURIComponent(chat.personaId)).then(function (catalog) {
+      if (!dialog.open) return;
+      renderImageDialog(dialog, chat, seed, catalog, showIt);
+    }).catch(function (err) {
+      var box = $("#image-loading");
+      if (box) {
+        box.textContent = "图片模型加载失败：" + ((err && err.message) || "请稍后再试。");
+        box.className = "image-state";
+      }
+    });
+  }
+
+  function renderImageDialog(dialog, chat, seed, catalog, showIt) {
+    var models = (catalog && catalog.models) || [];
+    if (!models.length) {
+      dialog.innerHTML = '<div class="image-sheet"><div class="export-head"><p class="eyebrow">生成插画</p>' +
+        '<button type="button" class="sheet-close" id="image-close" aria-label="关闭">×</button></div>' +
+        '<p class="image-state">现在没有可用的图片模型。</p><p class="image-actions"><button type="button" class="btn btn-ghost" id="image-cancel">关闭</button></p></div>';
+      $("#image-close").addEventListener("click", function () { dialog.close(); });
+      $("#image-cancel").addEventListener("click", function () { dialog.close(); });
+      showIt();
+      return;
+    }
+    var source = catalog.mjv9_source || null;
+    var modelsById = {};
+    models.forEach(function (m) { modelsById[m.id] = m; });
+    var chosenModel = modelsById[catalog.default_model] ? catalog.default_model : models[0].id;
+    var chosen = null;
+    var busy = false;
+    var options = models.map(function (m) {
+      return '<option value="' + esc(m.id) + '">' + esc(m.name) +
+        (m.badge ? " · " + esc(m.badge) : "") + "</option>";
+    }).join("");
     dialog.innerHTML = '<div class="image-sheet">' +
-      '<div class="export-head"><p class="eyebrow">生成插画 · GPT Image 2.5 · 按张收费</p>' +
+      '<div class="export-head"><p class="eyebrow">生成插画 · 7 个模型可选 · 按张/按次收费</p>' +
         '<button type="button" class="sheet-close" id="image-close" aria-label="关闭">×</button></div>' +
       "<h2>想画什么？</h2>" +
-      '<p class="image-charge-note"><strong>收费提醒：</strong>聊天里 TA 发图会自动按 1K ' + money(IMAGE_PRICES["1K"]) + ' /张扣费（失败退回）；这个手动入口只有点「确认生成」才扣一次，取消／关闭都不扣。文档导出和图纸渲染不收费。</p>' +
+      '<p class="image-charge-note"><strong>收费提醒：</strong>点「确认生成」才按当前所选模型扣一次；失败退回。下方价格是当前实价。聊天里 TA 自动发图用默认的 GPT Image 2.6 · 1K。文档导出和图纸渲染不收费。</p>' +
       '<label class="image-label" for="image-prompt">画面描述</label>' +
       '<textarea id="image-prompt" maxlength="1000" rows="4" placeholder="比如：雨夜的旧书店，暖黄灯光，水彩插画，画面里不要文字"></textarea>' +
-      '<div class="image-size-row">' +
-        sizes.map(function (k) {
-          return '<button type="button" class="image-size-choice" data-image-size="' + k + '">' +
-            k + " · " + money(IMAGE_PRICES[k]) + "</button>";
-        }).join("") +
+      '<label class="image-label" for="image-model-select">图片模型</label>' +
+      '<select id="image-model-select" class="image-model-select">' + options + "</select>" +
+      '<p class="image-model-note" id="image-model-note"></p>' +
+      '<div class="image-size-row" id="image-variants"></div>' +
+      '<div id="image-refs-wrap" hidden>' +
+        '<label class="image-label" for="image-refs">参考图（可选）</label>' +
+        '<textarea id="image-refs" rows="2" maxlength="4000" placeholder="每行一个公网 https 图片直链"></textarea>' +
+        '<p class="image-hint" id="image-refs-help"></p>' +
       "</div>" +
-      '<p class="image-hint">下面按钮显示本张金额。GPT Image 2.5 通常约 20–40 秒；出图会保存成这一轮消息，预览图压到 1600px。</p>' +
+      '<p class="image-hint" id="image-mjv9-hint"></p>' +
       '<p class="image-state" id="image-state" role="status"></p>' +
       '<div class="image-actions">' +
         '<button type="button" class="btn btn-ghost" id="image-cancel">取消</button>' +
-        '<button type="button" class="btn btn-ink" id="image-go">确认生成 · ¥0.18</button>' +
+        '<button type="button" class="btn btn-ink" id="image-go">确认生成</button>' +
       "</div>" +
     "</div>";
     if (seed) $("#image-prompt").value = seed;
+    $("#image-model-select").value = chosenModel;
     var go = $("#image-go");
     var stateText = $("#image-state");
-    var sizeButtons = Array.prototype.slice.call(dialog.querySelectorAll("[data-image-size]"));
-    function paintSize() {
-      sizeButtons.forEach(function (b) {
-        b.classList.toggle("is-current", b.getAttribute("data-image-size") === chosen);
-        b.disabled = false;
-      });
-      go.textContent = "确认生成 · " + money(IMAGE_PRICES[chosen]);
+    var variantBox = $("#image-variants");
+    var refsWrap = $("#image-refs-wrap");
+    var refsInput = $("#image-refs");
+    var refsHelp = $("#image-refs-help");
+    var mjHint = $("#image-mjv9-hint");
+    var imageIdem = null;
+
+    function model() { return modelsById[chosenModel] || models[0]; }
+    function variantByKey(modelId, key) {
+      var m = modelsById[modelId] || models[0];
+      for (var i = 0; i < (m.variants || []).length; i++) {
+        if (m.variants[i].key === key) return m.variants[i];
+      }
+      return null;
     }
-    sizeButtons.forEach(function (b) {
-      b.addEventListener("click", function () { chosen = b.getAttribute("data-image-size"); paintSize(); });
+    function sourceFast() { return !!(source && /_fast$/.test(String(source.variant || ""))); }
+    function chooseDefault() {
+      var m = model();
+      if (m.id === "mj-v9-4k") {
+        chosen = source ? (sourceFast() ? "fast" : "normal") : "";
+        return;
+      }
+      chosen = "";
+      var preferred = variantByKey(m.id, catalog.default_variant);
+      if (preferred) chosen = preferred.key;
+      if (!chosen && m.variants && m.variants.length) chosen = m.variants[0].key;
+    }
+    function selectedVariant() { return chosen ? variantByKey(model().id, chosen) : null; }
+    function refsArray() {
+      return String(refsInput.value || "").split(/\r?\n/).map(function (x) { return x.trim(); })
+        .filter(function (x) { return !!x; });
+    }
+    function paint() {
+      var m = model(), v = selectedVariant();
+      $("#image-model-note").textContent = m.note || "";
+      variantBox.innerHTML = "";
+      var showRefs = m.reference_mode === "images" && Number(m.max_reference_images || 0) > 0;
+      refsWrap.hidden = !showRefs;
+      if (showRefs) {
+        refsHelp.textContent = m.reference_help || "每行一个公网 https 图片直链。";
+        refsInput.maxLength = 4000;
+      }
+      mjHint.textContent = "";
+      if (m.id === "mj-v9-4k") {
+        if (!source) {
+          mjHint.textContent = "还没有可放大的 MJ V9 原图。先用 Midjourney V9 生成一张，再回来用这个 4K 放大。";
+          go.disabled = true;
+          go.textContent = "确认生成";
+          return;
+        }
+        mjHint.textContent = "将自动使用你最近一张 MJ V9 原图，并按原图档位（" +
+          (sourceFast() ? "快速档" : "普通档") + "）放大。原图 #" + source.image_id + "。";
+        if (!v) return;
+        variantBox.innerHTML = '<button type="button" class="image-size-choice is-current" disabled>' +
+          "自动匹配 · " + esc(v.label) + " · " + money(v.price_cents) + "</button>";
+      } else {
+        (m.variants || []).forEach(function (vv) {
+          var b = document.createElement("button");
+          b.type = "button"; b.className = "image-size-choice" + (vv.key === chosen ? " is-current" : "");
+          b.setAttribute("data-image-variant", vv.key);
+          b.disabled = busy;
+          b.textContent = vv.label + " · " + money(vv.price_cents);
+          b.title = vv.description || "";
+          variantBox.appendChild(b);
+        });
+      }
+      go.disabled = !!busy || !selectedVariant();
+      if (!selectedVariant()) return;
+      var n = Number(m.count_per_request || 1);
+      go.textContent = "确认生成" + (n > 1 ? " " + n + " 张" : "") + " · " + money(selectedVariant().price_cents);
+    }
+    chooseDefault(); paint();
+    $("#image-model-select").addEventListener("change", function () {
+      chosenModel = this.value;
+      chooseDefault(); paint();
     });
-    paintSize();
+    variantBox.addEventListener("click", function (ev) {
+      var b = ev.target && ev.target.closest ? ev.target.closest("[data-image-variant]") : null;
+      if (!b || busy) return;
+      chosen = b.getAttribute("data-image-variant"); paint();
+    });
     $("#image-close").addEventListener("click", function () { dialog.close(); });
     $("#image-cancel").addEventListener("click", function () { dialog.close(); });
     dialog.onclick = function (ev) { if (ev.target === dialog) dialog.close(); };
-    var imageIdem = null;
     go.addEventListener("click", function () {
+      if (busy) return;
       var prompt = $("#image-prompt").value.trim();
       if (prompt.length < 2) { showToast("先写一下要画什么。"); return; }
-      var imageKey = prompt + "\u0000" + chosen;
+      var m = model(), v = selectedVariant();
+      if (!v) { showToast("先选一个可用的模型档位。"); return; }
+      var refs = m.reference_mode === "images" ? refsArray() : [];
+      var imageKey = prompt + "\u0000" + m.id + "\u0000" + chosen + "\u0000" + refs.join("\n");
       if (!imageIdem || imageIdem.key !== imageKey) {
         imageIdem = { key: imageKey, id: newClientMessageId() };
       }
-      go.disabled = true;
-      sizeButtons.forEach(function (b) { b.disabled = true; });
+      busy = true; paint();
       stateText.textContent = "正在画图，可能要等 20–60 秒……";
+      var payload = { prompt: prompt, model: m.id, variant: chosen, request_id: imageIdem.id };
+      if (refs.length) payload.images = refs;
       api("/api/personas/" + chat.personaId + "/images", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: prompt, size: chosen, request_id: imageIdem.id })
+        body: JSON.stringify(payload)
       }).then(function (d) {
         if (state.user && typeof d.balance_cents === "number") state.user.balance_cents = d.balance_cents;
         dialog.close();
@@ -2196,17 +2318,18 @@
           chat.hasOlder = !!(fresh && fresh.has_more_messages);
           rebuildThread();
           scrollBottom($("#chat-scroll"));
-          showToast("画好了 · 本轮 " + money(d.cost) + " · 余额 " + money(d.balance_cents), 5200);
+          var made = (d.image_ids && d.image_ids.length) ? d.image_ids.length : 1;
+          showToast("画好了" + (made > 1 ? " · " + made + " 张" : "") + " · 本轮 " +
+            money(d.cost) + " · 余额 " + money(d.balance_cents), 5200);
         });
       }).catch(function (err) {
-        go.disabled = false;
-        sizeButtons.forEach(function (b) { b.disabled = false; });
-        stateText.textContent = "";
-        showToast((err && err.message) || "没画出来，再试一次。", 5200);
+        busy = false; paint();
+        var msg = (err && err.message) || "没画出来，再试一次。";
+        stateText.textContent = msg;
+        showToast(msg, 5200);
       });
     });
-    if (typeof dialog.showModal === "function") dialog.showModal();
-    else dialog.setAttribute("open", "");
+    showIt();
     setTimeout(function () { var t = $("#image-prompt"); if (t) t.focus(); }, 80);
   }
 
@@ -3357,7 +3480,9 @@
         (m.note ? '<span class="model-row-note">' + esc(m.note) + "</span>" : "") +
         (typeof m.turns_short === "number"
           ? '<span class="model-row-turns">' + (m.billing === "per_call"
-              ? "¥10 ≈ 标准 " + esc(m.turns_short) + " 次 / 长上下文 " + esc(m.turns_long) + " 次"
+              ? (Number(m.per_call) === Number(m.per_call_long)
+                ? "¥10 ≈ " + esc(m.turns_short) + " 次（长短同价）"
+                : "¥10 ≈ 标准 " + esc(m.turns_short) + " 次 / 长上下文 " + esc(m.turns_long) + " 次")
               : "¥10 ≈ 短 " + esc(m.turns_short) + " 轮 / 长 " + esc(m.turns_long) + " 轮") + "</span>"
           : "") +
         (m.price_change
@@ -4905,6 +5030,25 @@
     }).join("");
   }
 
+  function imagePriceRowsHTML(images) {
+    var models = (images && images.models) || [];
+    if (!models.length) return "";
+    return '<h3 class="price-subhead">图片模型</h3>' +
+      '<p class="muted small">图片模型只在「生成插画」里选择，不进入聊天模型列表。按实际选择的那一档收费，失败退回。</p>' +
+      '<div class="price-list">' + models.map(function (m) {
+        var priceText = (m.variants || []).map(function (v) {
+          return v.label + " " + money(v.price_cents) + (Number(m.count_per_request || 1) > 1 ? "/次" : "/张");
+        }).join(" / ");
+        var unit = Number(m.count_per_request || 1) > 1
+          ? "每次请求 " + m.count_per_request + " 张" : "按张计费";
+        return '<div class="price-row"><span>' + esc(m.name) +
+          (m.badge ? ' <span class="price-change down">' + esc(m.badge) + "</span>" : "") +
+          "</span><span>" + esc(priceText) + "</span>" +
+          '<span class="price-turns">' + esc(unit) + "</span>" +
+          '<span class="price-change-detail">' + esc(m.note || "") + "</span></div>";
+      }).join("") + "</div>";
+  }
+
   function priceRowsHTML(pr) {
     var chat = (pr && pr.chat) || {};
     var ids = Object.keys(chat);
@@ -4923,12 +5067,17 @@
       var hint = roundHintsForPrice(p);
       var change = changes[id];
       var perCall = isPerCallPrice(p);
+      var sameCall = perCall && Number(p.per_call) === Number(p.per_call_long);
       var priceText = perCall
-        ? "按次 " + money(p.per_call) + "/次 · 输入超 " + Math.round(Number(p.long_context_threshold || 100000) / 1000) +
-          "K " + money(p.per_call_long) + "/次"
+        ? (sameCall
+          ? "按次 " + money(p.per_call) + "/次 · 长短同价"
+          : "按次 " + money(p.per_call) + "/次 · 输入超 " + Math.round(Number(p.long_context_threshold || 100000) / 1000) +
+            "K " + money(p.per_call_long) + "/次")
         : "输入 " + money(p.in) + " / 输出 " + money(p.out) + " · 每百万 token";
       var turnsText = perCall
-        ? "¥10 ≈ 标准 " + esc(hint.short) + " 次 / 长上下文 " + esc(hint.long) + " 次"
+        ? (sameCall
+          ? "¥10 ≈ " + esc(hint.short) + " 次（长短同价）"
+          : "¥10 ≈ 标准 " + esc(hint.short) + " 次 / 长上下文 " + esc(hint.long) + " 次")
         : "¥10 ≈ 短 " + esc(hint.short) + " 轮 / 长 " + esc(hint.long) + " 轮";
       return '<div class="price-row"><span>' + esc(modelDisplayName(id)) +
         (change ? " " + priceChangeTagHTML(change) : "") +
@@ -4939,10 +5088,9 @@
     }).join("") + "</div>" +
       '<p class="muted small">按 token 的计价 = 输入 token × 输入价 + 输出 token × 输出价，按百万 token 折算；每次调用最低 1 分。</p>' +
       '<p class="muted small">按次计费（如 Gemini 4 Argon）：每次扣一次标价；「非缓存输入 + 缓存读 / 20」超过 100K token 按长上下文价。思考 token 计入输出额度（按 token 模型照常计费）。</p>' +
-      '<p class="muted small">聊天里 TA 发图（GPT Image 2.5）：自动按 1K ' + money(IMAGE_PRICES["1K"]) + " /张生成并直接扣费，失败退回。</p>" +
-      '<p class="muted small">右上角手动「生成插画」：' +
-        ["1K"].map(function (k) { return k + " " + money(IMAGE_PRICES[k]); }).join(" / ") +
-        "，确认后才扣，失败退回。文档导出与图纸渲染不收费。</p>";
+      '<p class="muted small">聊天里 TA 发图：自动用默认 GPT Image 2.6 · 1K，按「¥10 约算」上方同一张实价扣费，失败退回。</p>' +
+      '<p class="muted small">右上角手动「生成插画」：可选下面 7 个图片模型，确认后才扣，失败退回。文档导出与图纸渲染不收费。</p>' +
+      imagePriceRowsHTML(pr.images);
   }
 
   function renderRecharge() {

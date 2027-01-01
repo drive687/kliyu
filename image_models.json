@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "default_model": "gpt-image-2.6",
+  "default_variant": "1K",
+  "models": [
+    {
+      "id": "gpt-image-2.6",
+      "name": "GPT Image 2.6",
+      "group": "GPT Image",
+      "note": "OpenAI GPT Image 2.6 文生图模型：根据文字描述生成图片，可选 1K/2K/4K；出图稳定、价格低，适合日常插画和角色配图。只支持文字生图，不支持参考图。",
+      "badge": "默认",
+      "count_per_request": 1,
+      "max_reference_images": 0,
+      "reference_mode": "",
+      "reference_help": "不支持参考图。",
+      "variants": [
+        {"key": "1K", "label": "1K", "price_cents": 23, "resolution": "1k", "description": "1024 级方图，最常用"},
+        {"key": "2K", "label": "2K", "price_cents": 27, "resolution": "2k", "description": "更清晰的 2K 方图"},
+        {"key": "4K", "label": "4K", "price_cents": 36, "resolution": "4k", "description": "高频细节的 4K 方图"}
+      ]
+    },
+    {
+      "id": "nano-banana-3",
+      "name": "Nano Banana 3",
+      "group": "Nano Banana",
+      "note": "Google Nano Banana 3 多模态生图模型：支持最多 14 张参考图，适合改图、角色一致性和风格参考；有 1K/2K/4K 清晰度，画面质感好。",
+      "badge": "推荐",
+      "count_per_request": 1,
+      "max_reference_images": 14,
+      "reference_mode": "images",
+      "reference_help": "最多 14 张公网 https 参考图直链；提示词里可用 @图1 点名。",
+      "variants": [
+        {"key": "1K", "label": "1K", "price_cents": 36, "resolution": "1k", "description": "1K 方图"},
+        {"key": "2K", "label": "2K", "price_cents": 40, "resolution": "2k", "description": "2K 方图"},
+        {"key": "4K", "label": "4K", "price_cents": 45, "resolution": "4k", "description": "4K 方图"}
+      ]
+    },
+    {
+      "id": "seedream-5.5",
+      "name": "Seedream 5.5",
+      "group": "Seedream",
+      "note": "字节 Seedream 5.5 中文生图模型：支持最多 10 张参考图，擅长中文海报、文字理解与画面细节；有 1K/2K 两档。",
+      "badge": "新",
+      "count_per_request": 1,
+      "max_reference_images": 10,
+      "reference_mode": "images",
+      "reference_help": "最多 10 张公网 https 参考图直链；提示词里可用 @图1 点名。",
+      "variants": [
+        {"key": "1K", "label": "1K", "price_cents": 45, "resolution": "1k", "description": "1K 方图，适合海报/插画"},
+        {"key": "2K", "label": "2K", "price_cents": 80, "resolution": "2k", "description": "2K 方图；MOJO 说明：2K 只支持 1:1"}
+      ]
+    },
+    {
+      "id": "muse-image",
+      "name": "Muse Image 2",
+      "group": "Muse",
+      "note": "Muse Image 2 轻量生图模型：约 2K 输出，支持最多 10 张参考图；单张价格低，适合大量打样、日常配图和参考改图。",
+      "badge": "低价",
+      "count_per_request": 1,
+      "max_reference_images": 10,
+      "reference_mode": "images",
+      "reference_help": "最多 10 张公网 https 参考图直链；提示词里可用 @图1 点名。",
+      "variants": [
+        {"key": "2K", "label": "约 2K", "price_cents": 8, "description": "固定约 2K 输出"}
+      ]
+    },
+    {
+      "id": "mj-8.2",
+      "name": "Midjourney 8.2",
+      "group": "Midjourney",
+      "note": "Midjourney 8.2 艺术风格模型：一次生成 4 张四宫格创意图，最多支持 4 张参考图；艺术感强，适合风格探索和灵感发散。",
+      "badge": "四张",
+      "count_per_request": 4,
+      "max_reference_images": 4,
+      "reference_mode": "images",
+      "reference_help": "最多 4 张公网 https 参考图直链；提示词里可用 @图1 点名。",
+      "variants": [
+        {"key": "4", "label": "四张 / 次", "price_cents": 100, "description": "每次请求生成四张，按一次收费"}
+      ]
+    },
+    {
+      "id": "mj-v9",
+      "name": "Midjourney V9",
+      "group": "Midjourney",
+      "note": "Midjourney V9 旗舰生图模型：一次生成 4 张，支持 1K/2K、普通与快速档；最多 4 张参考图，画面质感和风格表现突出。",
+      "badge": "旗舰",
+      "count_per_request": 4,
+      "max_reference_images": 4,
+      "reference_mode": "images",
+      "reference_help": "最多 4 张公网 https 参考图直链；提示词里可用 @图1 点名。",
+      "variants": [
+        {"key": "1K", "label": "1K 普通", "price_cents": 145, "resolution": "1k", "description": "1K 四张/次"},
+        {"key": "2K", "label": "2K 普通", "price_cents": 245, "resolution": "2k", "description": "2K 四张/次"},
+        {"key": "1K_fast", "label": "1K 快速", "price_cents": 212, "resolution": "1k", "mode": "fast", "description": "1K 四张/次，快速档"},
+        {"key": "2K_fast", "label": "2K 快速", "price_cents": 378, "resolution": "2k", "mode": "fast", "description": "2K 四张/次，快速档"}
+      ]
+    },
+    {
+      "id": "mj-v9-4k",
+      "name": "Midjourney V9 4K 放大",
+      "group": "Midjourney",
+      "note": "Midjourney V9 4K 放大：把你用本站 MJ V9 生成的一张图放大到 4K；需要原图链接，原图为快速档时选快速档。",
+      "badge": "放大",
+      "count_per_request": 1,
+      "max_reference_images": 0,
+      "reference_mode": "image_url",
+      "reference_help": "优先自动使用你最近一张本站 MJ V9 图；也可填写该图的公网 https 原图链接。",
+      "variants": [
+        {"key": "normal", "label": "普通放大", "price_cents": 300, "description": "原图是普通档"},
+        {"key": "fast", "label": "快速档放大", "price_cents": 467, "mode": "fast", "description": "原图是快速档时选这个"}
+      ]
+    }
+  ]
+}

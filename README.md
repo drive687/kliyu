@@ -4,9 +4,13 @@
 > 2026-12-19 第一步：**把「上传人设 → 角色卡 → 聊天」这条最小闭环跑通。**
 > 2026-12-20：**同一个角色，玩家自己选聊天模型来试。**
 
-> 2027-01-02：新增独立的 **MOJO 渠道模块 + 命令行**（对话 / 生图 / 图片幂等账本）。
-> 现有站点模型目录、售价和上游路由未改，也没有上线；运行步骤见
-> [MOJO 渠道接入说明](../MOJO-渠道接入说明.md)。
+> **2027-01-02 · 0.12.184：MOJO 全量换渠道已上线。**
+> - 对话模型 **45 个**：指定保留旧渠道 7 个、同名换 MOJO 4 个（价格按原毛利率倒推）、新增 MOJO 34 个（60% 毛利）；下架 11 个旧型号，原角色自动迁到新默认 **gpt-6.2-sol**。所有模型都有中文介绍和「¥10 约算」。
+> - 图片模型 **7 个 / 16 个 SKU** 只在「生成插画」里选（默认 **gpt-image-2.6 · 1K = 23 分/张**）；聊天模型列表里不会出现图片模型。`mj-8.2`、`mj-v9` 按次出 4 张。
+> - 售价全部 ≥55%（新增 34 个 60%），成本从 MOJO `/api/pricing` 读，`upstream_check.py` 每个周期自动跟价（对话 + 图片）。
+> - 环境：`KY_MOJO_BASE=https://mojo-api.zhankaiai.cn/v1`、`KY_MOJO_KEY=...`、`KY_CHAT_MODEL=gpt-6.2-sol`。
+>
+> 下面较早的段落（例如「22 个模型」「Claude 5.5 默认」「43 分/张」）是历史记录，现行配置以本节、`chat_prices.json`、`image_models.json`、`pricing_policy.json` 为准。
 
 不挂在无限里，用自己的前端、自己的库、自己的数据表；直接调用领域 API 的上游模型渠道。
 
@@ -14,12 +18,12 @@
 
 | 角色 | 模型 | 负责什么 |
 |---|---|---|
-| 整理 | GLM 5.3 FlashX（`glm-5.3-flashx`，领域上游） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
-| 创意 | GLM 5.3 FlashX（`glm-5.3-flashx`，领域上游） | 只补空字段：一句话、开场白、当前场景、示例对话 |
-| 聊天（默认） | Claude Sonnet 5.5（`claude-sonnet-5-5`） | 扮演角色，流式回复；**玩家可以给每个角色另选模型** |
-| 角色发图 | GPT Image 2.5（`gpt-image-2.5`） | P8 `photo` 块自动出 1K 图，**43 分/张**；手动「生成插画」同价 |
-| 备选 | DeepSeek Flash（`deepseek-flash`） | 玩家选的模型（或整理/创意的主模型）打不开或空回复时，自动顶上 |
-| 长期记忆整理 | GLM 5.3 FlashX（`glm-5.3-flashx`，领域上游） | 把旧记忆 + 新对话合并成 summary / state / facts；导入旧对话也用它（可用 `KY_MEMORY_MODEL` 覆盖） |
+| 整理 | GPT 6.2 Sol（`gpt-6.2-sol`，MOJO） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
+| 创意 | GPT 6.2 Sol（`gpt-6.2-sol`，MOJO） | 只补空字段：一句话、开场白、当前场景、示例对话 |
+| 聊天（默认） | GPT 6.2 Sol（`gpt-6.2-sol`，MOJO） | 扮演角色，流式回复；**玩家可以给每个角色在 45 个模型里另选** |
+| 角色发图 | GPT Image 2.6 · 1K（`gpt-image-2.6`，MOJO） | 自动出 1K 图，**23 分/张**；手动「生成插画」可选 7 个图片模型 / 16 个 SKU |
+| 备选 | GPT 6 Sol → Claude Sonnet 5.6 → Gemini 3.8 Flash per-call → …（8 个） | 玩家选的模型打不开或空回复时按顺序自动顶上 |
+| 长期记忆整理 | GPT 6.2 Sol（`gpt-6.2-sol`，MOJO） | 把旧记忆 + 新对话合并成 summary / state / facts；旧记忆整理失败会自动换 `gpt-6-sol`（可用 `KY_MEMORY_MODEL` 覆盖） |
 
 2026-12-21 提速：整理/创意默认改为 DeepSeek Flash（当时走官方直连，0.12.65 起改走领域上游）；实测同一段 285 字人设，旧 Claude Sonnet 仅整理就要 **56.85 秒**，DeepSeek Flash 整理 3.49 秒 + 创意补全 1.70 秒，共 **5.19 秒**。DeepSeek Flash 失败时按序回退到 gpt-6.2-sol（可用 `KY_PARSE_MODEL` / `KY_CREATIVE_MODEL` / `KY_PARSE_FALLBACK_MODEL` / `KY_CREATIVE_FALLBACK_MODEL` 覆盖）。**0.12.105 起整理/创意默认改为 GLM 5.3 FlashX**（deepseek-flash 的思考 token 会吃光 max_tokens、JSON 被截断，最终退成「未命名角色 / 全空」；链：`glm-5.3-flashx → gpt-6.2-sol → deepseek-flash`）。
 

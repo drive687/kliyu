@@ -8,7 +8,7 @@
   2. 站内在用的模型有没有 unhealthy、掉出上游目录、或 token 权限被收回；
      上游有没有新增文本模型（未定价，还没上架）；
   3. 上游成本变了没有；按站内现价重算每个模型的毛利率（文本按输入/输出，
-     Gemini 4 Argon 按次，GPT Image 2.5 按张）。低于预警线 → 利润通知。
+     Gemini 4 Argon 按次；MOJO 的 45 个对话模型 + 7 个图片型号 / 16 SKU 全部按实时成本算）。低于预警线 → 利润通知。
      上游成本一变动，就按 pricing_policy.json 里的「上一次设价时的成本」锚点，
      用 新售价=ceil(旧售价×新成本/锚点成本) 自动改 chat_prices.json 并轮转
      baseline（下一次请求就生效，不用重启、不用人拉价格表）。
@@ -26,12 +26,12 @@
   python3 upstream_check.py --dry-run         # 打印本次会推的文字，不写状态
   python3 upstream_check.py --force           # 跳过 6 小时节流（测试用）
   python3 upstream_check.py --test            # 发一条测试消息
-  python3 upstream_check.py --set-threshold 53       # 文本毛利率预警线（%）
-  python3 upstream_check.py --set-image-threshold 15 # 图片毛利率预警线（%）
+  python3 upstream_check.py --set-threshold 55       # 文本毛利率预警线（%）
+  python3 upstream_check.py --set-image-threshold 55 # 图片毛利率预警线（%）
   python3 upstream_check.py --set-balance-threshold 30 # 上游余额预警线（元）
 
-阈值在 /opt/kliyu/data/margin_alert_config.json（不进仓库）。默认文本 53%、
-图片 15%、上游余额 30 元。上游一涨价，毛利率掉到阈值下面就会推到企业微信。
+阈值在 /opt/kliyu/data/margin_alert_config.json（不进仓库）。默认文本 55%、
+图片 55%、上游余额 30 元。上游一涨价，毛利率掉到阈值下面就会推到企业微信。
 
 2027-01-01：service-status 的 basis=recent_logs_6h 是「近 6 小时日志失败占多数」，
 有 6 小时滞后。遇到这类不健康项会先做一次最小的直连探活；探活 200 就不再当故障，
@@ -54,6 +54,10 @@ from decimal import Decimal, ROUND_CEILING
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import image_models
+import mojo_channel
+import mojo_pricing
+
 HERE = Path(__file__).resolve().parent
 APP_FILE = HERE / "app.py"
 PRICES_FILE = HERE / "chat_prices.json"
@@ -74,8 +78,8 @@ THROTTLE_H = 6.0                 # 上游/权限类问题同一 key 的重复提
 MARGIN_THROTTLE_H = 24.0         # 利润预警次日再提醒一次
 NEW_MODEL_THROTTLE_H = 12.0
 STATUS_STALE_H = 2.0             # service-status 生成时间超过多久算过期
-DEFAULT_TEXT_THRESHOLD = 53.0
-DEFAULT_IMAGE_THRESHOLD = 15.0
+DEFAULT_TEXT_THRESHOLD = 55.0
+DEFAULT_IMAGE_THRESHOLD = 55.0
 DEFAULT_BALANCE_ALERT_CNY = 30.0
 PROBE_TIMEOUT_SEC = 90
 
@@ -86,16 +90,20 @@ _FALLBACK_CONSTANTS = {
     "disabled": {
         "claude-opus-5-5", "kimi-k3.1-pro-uncensored", "qwen3.7-plus",
         "glm-5.3-flash", "glm-5.3-flashx",
+        "gemini-3.8-flash", "gemini-4-neon", "gpt-6-astra", "claude-sonnet-5-5",
+        "gemini-4-hydrogen", "mimo-v2.6-pro", "gpt-6.3-astra", "kimi-k3.1-pro",
+        "glm-5.3", "deepseek-flash", "deepseek-v4-pro",
+        "deepseek-v4.1-flash-1017",
     },
-    "aliases": {"deepseek-flash": "deepseek-v4.1-flash-1017"},
+    "aliases": {},
     "pojia": {
         "deepseek-v4.1-flash-abliterated",
         "deepseek-v4.1-flash-1214-abliterated",
         "glm-5.3-abliterated",
         "glm-5.3-flash-uncensored",
     },
-    "image_model": "gpt-image-2.5",
-    "image_prices": {"1K": 43},
+    "image_model": "gpt-image-2.6",
+    "image_prices": {"1K": 23},
 }
 
 
@@ -243,6 +251,66 @@ def plan_auto_reprice(
             })
 
     return new_prices, changes, new_policy
+
+
+def plan_image_auto_reprice(
+    catalog: Dict[str, Any],
+    current_costs: Dict[str, Any],
+    policy: Dict[str, Any],
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]], Dict[str, Any]]:
+    """MOJO 图片调价：按锚点成本的同比例，改每个型号/档位的 price_cents。"""
+    new_catalog = copy.deepcopy(catalog)
+    new_policy = copy.deepcopy(policy)
+    anchors = new_policy.get("image_models")
+    if not isinstance(anchors, dict):
+        anchors = {}
+        new_policy["image_models"] = anchors
+    changes: List[Dict[str, Any]] = []
+    for model in new_catalog.get("models") or []:
+        if not isinstance(model, dict):
+            continue
+        mid = str(model.get("id") or "")
+        anchor_model = anchors.get(mid)
+        if not isinstance(anchor_model, dict):
+            anchor_model = {}
+            anchors[mid] = anchor_model
+        for variant in model.get("variants") or []:
+            if not isinstance(variant, dict):
+                continue
+            key = str(variant.get("key") or "")
+            sku = "image:%s/%s" % (mid, key)
+            cur = current_costs.get(sku)
+            cur_cost = ((cur or {}).get("cost") or {}).get("per_image") if isinstance(cur, dict) else None
+            if cur_cost is None:
+                continue
+            try:
+                nc = Decimal(str(cur_cost))
+                oc = Decimal(str(anchor_model.get(key))) if anchor_model.get(key) is not None else None
+            except Exception:
+                continue
+            if oc is None:
+                anchor_model[key] = float(nc)
+                continue
+            anchor_model[key] = float(nc)
+            if oc <= 0 or nc < 0 or oc == nc:
+                continue
+            old_price = variant.get("price_cents")
+            np = _reprice_from_ratio(old_price, oc, nc)
+            if np is None or np <= 0 or np == old_price:
+                continue
+            variant["price_cents"] = int(np)
+            try:
+                margin = (Decimal(np) - nc * 100) / Decimal(np) * 100
+            except Exception:
+                margin = None
+            changes.append({
+                "model": sku, "field": key, "label": "图 %s/%s" % (mid, key),
+                "old_price": old_price, "new_price": int(np),
+                "old_cost": float(oc), "new_cost": float(nc),
+                "margin_pct": round(float(margin), 2) if margin is not None else None,
+                "kind": "image",
+            })
+    return new_catalog, changes, new_policy
 
 
 def load_config() -> Dict[str, Any]:
@@ -434,7 +502,7 @@ def fetch_live(env: Dict[str, str]) -> Dict[str, Any]:
 
     ctx: Dict[str, Any] = {
         "pricing": None, "status": None, "balance": None,
-        "models": {}, "probes": {}, "errors": {},
+        "mojo_pricing": None, "models": {}, "probes": {}, "errors": {},
     }
 
     try:
@@ -468,6 +536,35 @@ def fetch_live(env: Dict[str, str]) -> Dict[str, Any]:
             ctx["models"][group] = ids
         except Exception as e:
             ctx["errors"]["models:" + group] = _short(e)
+
+    # 0.12.184：MOJO 的文本 / 图片模型都走新渠道。成本从 MOJO /api/pricing
+    # 读；权限从 MOJO /v1/models 读。它的 /api 价目是公开接口，但也带 key。
+    mojo_base = (
+        env.get("KY_MOJO_BASE") or env.get("MOJO_API_BASE")
+        or mojo_channel.DEFAULT_API_BASE
+    ).rstrip("/")
+    if not mojo_base.endswith("/v1"):
+        mojo_base += "/v1"
+    mojo_root = mojo_base[:-3] if mojo_base.endswith("/v1") else mojo_base
+    mojo_key = env.get("KY_MOJO_KEY") or env.get("MOJO_API_KEY") or ""
+    try:
+        ctx["mojo_pricing"] = fetch_json(mojo_root + "/api/pricing", mojo_key)
+    except Exception as e:
+        ctx["errors"]["mojo_pricing"] = _short(e)
+    if not mojo_key:
+        ctx["errors"]["models:mojo"] = "未配置 key"
+    else:
+        try:
+            d = fetch_json(mojo_base + "/models", mojo_key)
+            data = d.get("data") if isinstance(d, dict) else None
+            ids = []
+            if isinstance(data, list):
+                for row in data:
+                    if isinstance(row, dict) and row.get("id"):
+                        ids.append(str(row["id"]))
+            ctx["models"]["mojo"] = ids
+        except Exception as e:
+            ctx["errors"]["models:mojo"] = _short(e)
 
     # service-status 的 recent_logs_6h 是「近 6 小时日志失败占多数」，充值恢复后
     # 还会继续显示 unhealthy。这类条目逐个直连探活一次，成功就不当成故障。
@@ -649,6 +746,7 @@ def analyze(
     aliases = dict(constants.get("aliases") or {})
     pojia = set(constants.get("pojia") or ())
     buming = set(constants.get("buming") or ())
+    mojo_chat_ids = set(mojo_channel.CHAT_MODEL_IDS)
     image_model = str(constants.get("image_model") or "gpt-image-2.5")
     image_prices = constants.get("image_prices") or {}
 
@@ -727,6 +825,27 @@ def analyze(
                 if name:
                     text_rows[name] = row
 
+    mojo_pricing_data = ctx.get("mojo_pricing")
+    mojo_usable = isinstance(mojo_pricing_data, dict) and isinstance(
+        mojo_pricing_data.get("data"), list
+    )
+    mojo_rows: Dict[str, Dict[str, Any]] = {}
+    if mojo_usable:
+        for row in mojo_pricing_data.get("data") or []:
+            if isinstance(row, dict) and row.get("model_name"):
+                mojo_rows[str(row["model_name"])] = row
+    if "mojo_pricing" in errors:
+        add("mojo_pricing_down", "upstream",
+            "MOJO /api/pricing 拉取失败：%s（新渠道的成本 / 利润 / 自动跟价暂不可用）"
+            % errors["mojo_pricing"])
+    elif not mojo_usable and any(m in mojo_chat_ids for m in prices):
+        add("mojo_pricing_bad", "upstream", "MOJO /api/pricing 返回的不是有效 JSON")
+    try:
+        image_catalog_data = image_models.load()
+    except Exception as exc:
+        image_catalog_data = {"models": [], "default_model": "", "default_variant": ""}
+        add("mojo_image_catalog", "upstream", "image_models.json 读取失败：%s" % str(exc)[:120])
+
     status = ctx.get("status")
     status_models: Dict[str, Any] = {}
     status_ok = False
@@ -755,6 +874,8 @@ def analyze(
     active = [m for m in prices if m not in disabled]
 
     def group_of(model: str) -> str:
+        if model in mojo_chat_ids:
+            return "mojo"
         if model in pojia:
             return "pojia"
         if model in buming:
@@ -764,15 +885,13 @@ def analyze(
     def upstream_id(model: str) -> str:
         return str(aliases.get(model) or model)
 
-    expected_models: Dict[str, List[str]] = {"zl": [], "pojia": [], "buming": []}
+    expected_models: Dict[str, List[str]] = {"zl": [], "pojia": [], "buming": [], "mojo": []}
     for m in active:
         expected_models[group_of(m)].append(m)
-    # 图片也走 ZL_KEY
-    if image_model:
-        expected_models["zl"].append(image_model)
+    # 图片模型现在也走 MOJO，由 image_models.json 单独管。
 
     # ---- 3. /v1/models 权限 ----
-    for group in ("zl", "pojia"):
+    for group in ("zl", "pojia", "mojo"):
         if "models:" + group in errors:
             if network_down:
                 continue
@@ -785,7 +904,7 @@ def analyze(
                 "%s key 的 /v1/models 是空的" % group.upper())
             continue
         for m in expected_models[group]:
-            uid = m if group != "zl" else (m if m == image_model else upstream_id(m))
+            uid = m if group != "zl" else upstream_id(m)
             if uid not in ids:
                 add("upstream_no_permission:" + m, "permission",
                     "%s 不在 %s key 的 /v1/models 里 —— 上游 token 可能被收回权限"
@@ -797,12 +916,10 @@ def analyze(
     if status_ok:
         used_for_status: List[Tuple[str, str]] = []
         for m in active:
-            if group_of(m) == "buming":
+            if group_of(m) in ("buming", "mojo"):
                 continue
             uid = upstream_id(m)
             used_for_status.append((m, uid))
-        if image_model:
-            used_for_status.append((image_model, image_model))
         for site_name, uid in used_for_status:
             st = status_models.get(uid)
             if st is None:
@@ -824,8 +941,8 @@ def analyze(
     # ---- 5. 上游文本目录：站内在售的还在吗 / 有没有新模型 ----
     if pricing_usable:
         for m in active:
-            if group_of(m) == "buming":
-                continue  # 不鸣模型不在领域 /api/pricing 里
+            if group_of(m) in ("buming", "mojo"):
+                continue  # 不鸣 / MOJO 模型不在领域 /api/pricing 里
             uid = upstream_id(m)
             if uid not in text_rows and m not in text_rows:
                 add("upstream_pricing_missing:" + m, "permission",
@@ -854,7 +971,23 @@ def analyze(
         costs: Optional[Dict[str, float]] = None
         source = "live"
 
-        if group_of(m) == "buming":
+        if group_of(m) == "mojo":
+            if not mojo_usable:
+                continue
+            source = "mojo"
+            row = mojo_rows.get(m)
+            if row is None:
+                add("mojo_pricing_missing:" + m, "permission",
+                    "%s 已不在 MOJO /api/pricing 的文本目录里" % m)
+                continue
+            expr = str(row.get("billing_expr") or "")
+            costs = mojo_pricing.chat_cost(row, kind)
+            if not costs:
+                expr_bad.append(m)
+                add("mojo_billing_expr:" + m, "pricing",
+                    "%s 的 MOJO 计费表达式解析失败：%s" % (m, expr[:160] or "(空)"))
+                continue
+        elif group_of(m) == "buming":
             source = "manual"
             mc = manual.get(m)
             if isinstance(mc, dict) and mc.get("in") is not None and mc.get("out") is not None:
@@ -894,28 +1027,40 @@ def analyze(
         margins.append(rec)
         current_costs[m] = {"kind": kind, "cost": costs}
 
-    # ---- 7. 图片 ----
-    if image_model and pricing_usable:
-        row = None
-        for r in pricing.get("data") or []:
-            if isinstance(r, dict) and str(r.get("model_name") or "") == image_model:
-                row = r
-                break
-        if row is None:
-            add("upstream_pricing_missing:" + image_model, "permission",
-                "%s 已不在领域 /api/pricing 里" % image_model)
-        else:
-            icost = parse_image_expr(row)
-            if icost is None:
-                add("upstream_billing_expr:" + image_model, "pricing",
-                    "%s 的上游图片计费无法解析" % image_model)
-            else:
-                # 站点只有 1K 一个规格（IMAGE_PRICES_CENTS = {"1K": 43}）
-                sell = float(next(iter(image_prices.values()), 0) or 0)
+    # ---- 7. 图片（MOJO 7 个型号 / 16 个 SKU） ----
+    # 图片价格在 image_models.json，成本从 MOJO /api/pricing 的 billing_expr 求值。
+    # 每个 SKU 写一条 — 自动跟价会按变体一一对应改 price_cents。
+    if image_catalog_data.get("models") and mojo_usable:
+        img_costs, bad_skus = mojo_pricing.image_cost_map(image_catalog_data, mojo_pricing_data)
+        for im in image_catalog_data.get("models") or []:
+            if not isinstance(im, dict):
+                continue
+            mid = str(im.get("id") or "")
+            for variant in im.get("variants") or []:
+                if not isinstance(variant, dict):
+                    continue
+                key = str(variant.get("key") or "")
+                sku = "image:%s/%s" % (mid, key)
+                icost = float((img_costs.get(mid) or {}).get(key) or 0)
+                sell = float(variant.get("price_cents") or 0)
+                if icost <= 0:
+                    if ("%s/%s" % (mid, key)) in bad_skus:
+                        add("mojo_image_billing_expr:" + sku, "pricing",
+                            "%s 的 MOJO 图片计费表达式无法解析" % sku)
+                    else:
+                        add("mojo_image_pricing_missing:" + sku, "permission",
+                            "%s 已不在 MOJO /api/pricing 目录里" % mid)
+                    continue
+                count = int(im.get("count_per_request") or 1)
+                label = "每次（%d 张）" % count if count > 1 else "每张"
                 rec = {
-                    "model": image_model, "kind": "image", "source": "live",
+                    "model": sku, "kind": "image", "source": "mojo",
                     "threshold_pct": float(cfg.get("image_threshold_pct", DEFAULT_IMAGE_THRESHOLD)),
-                    "fields": _margin_fields_for_image({}, icost, sell),
+                    "fields": [{
+                        "key": "per_image", "label": label,
+                        "cost_yuan": icost, "sell_cents": sell,
+                        "margin_pct": ((sell - icost * 100.0) / sell * 100.0) if sell else None,
+                    }],
                 }
                 rec["worst_margin_pct"] = _worst_margin(rec)
                 rec["below_threshold"] = bool(
@@ -923,7 +1068,7 @@ def analyze(
                     and rec["worst_margin_pct"] < rec["threshold_pct"]
                 )
                 margins.append(rec)
-                current_costs[image_model] = {"kind": "image", "cost": {"per_image": icost}}
+                current_costs[sku] = {"kind": "image", "cost": {"per_image": icost}}
 
     # ---- 8. 上游调价（和上次快照比）----
     price_changes: List[Dict[str, Any]] = []
@@ -1117,7 +1262,7 @@ def _summary_line(report: Dict[str, Any]) -> str:
     if not ms:
         return "已核 0 个模型"
     lo = min(ms, key=lambda r: r["worst_margin_pct"])
-    return "%d 个在售模型已核，最低毛利率 %.1f%%（%s）" % (
+    return "%d 个在售模型/SKU 已核，最低毛利率 %.1f%%（%s）" % (
         report.get("n_priced", 0), lo["worst_margin_pct"], lo["model"])
 
 
@@ -1249,6 +1394,44 @@ def main(argv: Optional[List[str]] = None) -> int:
                            for c in auto_repriced], flush=True)
         except Exception as e:
             print(time.strftime("%F %T"), "auto reprice failed:", str(e)[:200], flush=True)
+
+    # 0.12.184：MOJO 图片模型也自动跟价（7 个型号 / 16 个 SKU）。
+    if cfg.get("auto_reprice", True) and report.get("current_costs"):
+        try:
+            chat_auto_repriced = list(report.get("auto_repriced") or [])
+            image_catalog = image_models.load()
+            image_policy = load_pricing_policy()
+            new_image_catalog, image_auto, new_image_policy = plan_image_auto_reprice(
+                image_catalog, report["current_costs"], image_policy
+            )
+            if new_image_policy != image_policy:
+                _write_json_atomic(POLICY_FILE, new_image_policy)
+            if image_auto:
+                _write_json_atomic(image_models.CATALOG_FILE, new_image_catalog)
+                report = analyze(ctx, prices, cfg, constants, prev_costs=prev_costs)
+                all_auto = chat_auto_repriced + image_auto
+                report["auto_repriced"] = all_auto
+                bits = []
+                for c in all_auto:
+                    bit = "%s %s %s→%s 分（成本 %.4g→%.4g）" % (
+                        c["model"], c["label"], c["old_price"], c["new_price"],
+                        c["old_cost"], c["new_cost"])
+                    if c.get("margin_pct") is not None:
+                        bit += "，毛利 %.1f%%" % c["margin_pct"]
+                    bits.append(bit)
+                report["issues"].append({
+                    "key": "auto_price:" + ",".join(sorted(
+                        "%s:%s:%.7g" % (c["model"], c["field"], c["new_cost"])
+                        for c in all_auto
+                    )),
+                    "kind": "auto_price",
+                    "msg": "上游成本变了，已按当前配置自动调价：" + "；".join(bits),
+                })
+                print(time.strftime("%F %T"), "image auto repriced:",
+                      [(c["model"], c["field"], c["old_price"], c["new_price"])
+                       for c in image_auto], flush=True)
+        except Exception as e:
+            print(time.strftime("%F %T"), "image auto reprice failed:", str(e)[:200], flush=True)
 
     now = time.time()
     if "checked_at" in report:

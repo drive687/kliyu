@@ -25,7 +25,7 @@ import traceback
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
-SCENE_IMAGE_COST_CENTS = 43  # 与全站 gpt-image-2.5 单张 1K 插画定价（¥0.43/张）保持一致
+SCENE_IMAGE_COST_CENTS = 23  # 与全站默认 gpt-image-2.6 1K 插画定价（¥0.23/张）保持一致
 VALID_RATIOS = ("9:16", "3:4", "16:9")
 VALID_BG_MODES = ("solid", "gen")
 VALID_SCHEDULES = ("natural", "mention", "pov")
@@ -117,7 +117,7 @@ CREATE TABLE IF NOT EXISTS multi_world_images (
     scene_id        TEXT    NOT NULL DEFAULT '',
     aspect_ratio    TEXT    NOT NULL DEFAULT '9:16',
     prompt          TEXT    NOT NULL DEFAULT '',
-    model           TEXT    NOT NULL DEFAULT 'gpt-image-2.5',
+    model           TEXT    NOT NULL DEFAULT 'gpt-image-2.6',
     cost_cents      INTEGER NOT NULL DEFAULT 0,
     mime            TEXT    NOT NULL DEFAULT 'image/webp',
     image           BLOB    NOT NULL,

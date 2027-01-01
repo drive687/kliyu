@@ -101,6 +101,8 @@ def check():
             add("health_upstream", "upstream_configured 不是 true —— key 可能没配上")
         if "pojia_configured" in health and not health.get("pojia_configured"):
             add("health_pojia", "pojia_configured 不是 true —— 破甲组 key 可能没配上")
+        if "mojo_configured" in health and not health.get("mojo_configured"):
+            add("health_mojo", "mojo_configured 不是 true —— MOJO 渠道 key 可能没配上")
         lb = local_build()
         if lb and health.get("build") != lb:
             add(
@@ -142,6 +144,10 @@ def check():
             add("models_empty", "/api/models 没有模型")
         elif d.get("default") and not any(x.get("id") == d.get("default") for x in items):
             add("models_default", "默认模型 %s 不在可选列表里" % d.get("default"))
+        if any(not x.get("note") for x in items):
+            add("models_no_intro", "有对话模型没有中文介绍")
+        if any(not isinstance(x.get("turns_short"), int) for x in items):
+            add("models_no_estimate", "有对话模型没有 ¥10 约算")
     except Exception as e:
         add("models_err", "/api/models 失败: %s" % str(e)[:100])
     try:
@@ -154,8 +160,21 @@ def check():
         st, d = http_json(SITE + "/api/pricing")
         if not (d.get("chat") or {}):
             add("pricing_empty", "/api/pricing 没价格")
+        if not ((d.get("images") or {}).get("models")):
+            add("pricing_images_empty", "/api/pricing 没有图片模型价目")
     except Exception as e:
         add("pricing_err", "/api/pricing 失败: %s" % str(e)[:100])
+    try:
+        st, d = http_json(SITE + "/api/image-models")
+        imag = d.get("models") or []
+        if len(imag) != 7:
+            add("image_models_count", "/api/image-models 有 %d 个，应为 7" % len(imag))
+        if not any(x.get("id") == d.get("default_model") for x in imag):
+            add("image_models_default", "图片默认模型不在列表里")
+        if any(not x.get("note") or not x.get("variants") for x in imag):
+            add("image_models_meta", "有图片模型没有介绍或档位")
+    except Exception as e:
+        add("image_models_err", "/api/image-models 失败: %s" % str(e)[:100])
     try:
         http_json(SITE + "/api/personas")
         add("auth_guard", "/api/personas 未登录居然可以直接访问")
