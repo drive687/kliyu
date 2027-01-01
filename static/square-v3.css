@@ -1534,6 +1534,12 @@ body.sq-shell-mode {
   text-align: center;
 }
 
+.chat-load-older {
+  align-self: center;
+  margin: 0 0 18px;
+  font-size: 12px;
+}
+
 .msg {
   gap: 12px;
   max-width: 86%;

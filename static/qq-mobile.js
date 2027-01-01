@@ -1262,7 +1262,7 @@
     var p = ((h && h.getPersonas ? h.getPersonas() : []) || []).filter(function (x) { return Number(x.id) === Number(pid); })[0];
     if (!p && h && h.api) {
       container.innerHTML = '<div class="qqm-root"><div class="qqm-empty"><p class="qqm-empty-desc">正在加载资料卡…</p></div></div>';
-      h.api("/api/personas/" + pid).then(function (d) {
+      h.api("/api/personas/" + pid + "?light=1").then(function (d) {
         if (d && d.persona) renderProfileWithData(container, d.persona);
       }).catch(function () {
         container.innerHTML = '<div class="qqm-root"><div class="qqm-empty"><p class="qqm-empty-desc">没有找到该角色。</p><a class="qqm-btn-primary" href="#/contacts">返回联系人</a></div></div>';
@@ -1276,7 +1276,7 @@
         appearance: { avatar: p.avatar }
       });
       if (h && h.api) {
-        h.api("/api/personas/" + pid).then(function (d) {
+        h.api("/api/personas/" + pid + "?light=1").then(function (d) {
           if (d && d.persona && location.hash === "#/profile/" + pid) renderProfileWithData(container, d.persona);
         }).catch(function () {});
       }

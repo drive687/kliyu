@@ -78,7 +78,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
 )
 
 # 0.12.178：跨年只给玩家自添且聊过的角色；文案用最便宜 DeepSeek Flash；不再生成新图。
-BUILD = "0.12.178-2026-12-31"
+BUILD = "0.12.179-2027-01-01"
 # 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
 NEWYEAR_2027_AT = 1798732800
 # 0.12.178：跨年文案改用最便宜的 DeepSeek Flash（比 Gemini 3.8 Flash 便宜），
@@ -1686,13 +1686,37 @@ def message_balance_after_map(conn: sqlite3.Connection, rows) -> Dict[str, int]:
     return out
 
 
-def messages_for(conn: sqlite3.Connection, persona_id: int) -> List[Dict[str, Any]]:
-    rows = conn.execute(
+def messages_for(
+    conn: sqlite3.Connection,
+    persona_id: int,
+    limit: int = 0,
+    before_id: int = 0,
+    after_id: int = 0,
+) -> List[Dict[str, Any]]:
+    """按需读取消息；limit 取最新一页，before_id 翻更早，after_id 只取新增。
+
+    不传 limit 时保持旧行为返回全部。聊天首屏只带最新 80 条，避免一条
+    1400+ 条的长会话每次打开都传几百 KB，也避免轮询/后台预热反复搬全量。
+    """
+    sql = (
         "SELECT id, role, content, created_at, cost_cents, edited_at, image_id, "
-        "translated_content, meta_json FROM messages "
-        "WHERE persona_id = ? ORDER BY id",
-        (persona_id,),
-    ).fetchall()
+        "translated_content, meta_json FROM messages WHERE persona_id = ?"
+    )
+    args: List[Any] = [int(persona_id)]
+    if before_id:
+        sql += " AND id < ?"
+        args.append(int(before_id))
+    if after_id:
+        sql += " AND id > ?"
+        args.append(int(after_id))
+    if limit:
+        sql += " ORDER BY id DESC LIMIT ?"
+        args.append(int(limit))
+    else:
+        sql += " ORDER BY id"
+    rows = conn.execute(sql, args).fetchall()
+    if limit:
+        rows.reverse()
     out = []
     for x in rows:
         d = dict(x)
@@ -1721,7 +1745,8 @@ def messages_for(conn: sqlite3.Connection, persona_id: int) -> List[Dict[str, An
 def list_personas(conn: sqlite3.Connection, owner_id: int) -> List[Dict[str, Any]]:
     rows = conn.execute(
         """
-        SELECT p.*,
+        SELECT p.id, p.name, p.card, p.is_sample, p.chat_model,
+               p.created_at, p.updated_at, p.appearance,
                (SELECT COUNT(*) FROM messages m WHERE m.persona_id = p.id) AS message_count,
                (SELECT content FROM messages m WHERE m.persona_id = p.id
                  ORDER BY id DESC LIMIT 1) AS last_content
@@ -5114,6 +5139,13 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             pid = int(m.group(1))
             u = self.require_user()
+            qs = parse_qs(urlparse(self.path).query)
+            light = str((qs.get("light") or [""])[0]).lower() in ("1", "true", "yes")
+            omit_source = str((qs.get("omit_source") or [""])[0]).lower() in ("1", "true", "yes")
+            try:
+                message_limit = max(0, min(1000, int((qs.get("message_limit") or ["0"])[0])))
+            except (TypeError, ValueError):
+                message_limit = 0
             with db() as conn:
                 row = get_persona(conn, pid, int(u["id"]))
                 # 先读 busy 再读消息：反过来会有瞬间「消息里没回复、
@@ -5123,24 +5155,82 @@ class Handler(BaseHTTPRequestHandler):
                 p_payload["linked_worlds"] = world_engine.persona_linked_worlds_map(
                     conn, int(u["id"])
                 ).get(pid, [])
+                if light or omit_source:
+                    # 资料卡 / 编辑 / 外观只读角色卡；聊天首屏也不把可能几十万字的
+                    # 原始设定塞进首包，用户点「原始设定」时再按需取。
+                    p_payload.pop("source_text", None)
+                if light:
+                    return self.send_json(200, {"persona": p_payload})
+                msgs = (
+                    messages_for(conn, pid, limit=message_limit)
+                    if message_limit else messages_for(conn, pid)
+                )
+                message_total = len(msgs)
+                has_more = False
+                if message_limit:
+                    message_total = int(conn.execute(
+                        "SELECT COUNT(*) FROM messages WHERE persona_id = ?", (pid,)
+                    ).fetchone()[0])
+                    if msgs:
+                        has_more = conn.execute(
+                            "SELECT 1 FROM messages WHERE persona_id = ? AND id < ? LIMIT 1",
+                            (pid, int(msgs[0]["id"])),
+                        ).fetchone() is not None
                 return self.send_json(
                     200,
                     {
                         "persona": p_payload,
-                        "messages": messages_for(conn, pid),
+                        "messages": msgs,
                         "chat_busy": busy,
+                        "message_total": message_total,
+                        "has_more_messages": has_more,
                     },
                 )
-        m = re.fullmatch(r"/api/personas/(\d+)/messages", path)
+        m = re.fullmatch(r"/api/personas/(\d+)/source", path)
         if m:
             pid = int(m.group(1))
             u = self.require_user()
             with db() as conn:
+                row = get_persona(conn, pid, int(u["id"]))
+                source_text = str(row["source_text"] or "")
+            return self.send_json(200, {"id": pid, "source_text": source_text})
+        m = re.fullmatch(r"/api/personas/(\d+)/messages", path)
+        if m:
+            pid = int(m.group(1))
+            u = self.require_user()
+            qs = parse_qs(urlparse(self.path).query)
+            try:
+                limit = max(0, min(1000, int((qs.get("limit") or ["0"])[0])))
+            except (TypeError, ValueError):
+                limit = 0
+            try:
+                before_id = max(0, int((qs.get("before_id") or ["0"])[0]))
+            except (TypeError, ValueError):
+                before_id = 0
+            try:
+                after_id = max(0, int((qs.get("after_id") or ["0"])[0]))
+            except (TypeError, ValueError):
+                after_id = 0
+            with db() as conn:
                 get_persona(conn, pid, int(u["id"]))
                 busy = chat_in_progress(pid)
+                msgs = messages_for(
+                    conn, pid, limit=limit, before_id=before_id, after_id=after_id
+                )
+                message_total = int(conn.execute(
+                    "SELECT COUNT(*) FROM messages WHERE persona_id = ?", (pid,)
+                ).fetchone()[0])
+                has_more = False
+                if msgs:
+                    has_more = conn.execute(
+                        "SELECT 1 FROM messages WHERE persona_id = ? AND id < ? LIMIT 1",
+                        (pid, int(msgs[0]["id"])),
+                    ).fetchone() is not None
                 return self.send_json(200, {
-                    "messages": messages_for(conn, pid),
+                    "messages": msgs,
                     "chat_busy": busy,
+                    "message_total": message_total,
+                    "has_more_messages": has_more,
                 })
         m = re.fullmatch(r"/api/personas/(\d+)/memory", path)
         if m:
@@ -6784,6 +6874,7 @@ class Handler(BaseHTTPRequestHandler):
             schedule_memory_rebuild(pid)
             return self.send_json(200, {
                 "ok": True, "message": changed, "messages": msgs, "deleted_after": after,
+                "message_total": len(msgs), "has_more_messages": False,
             })
         finally:
             lock.release()
@@ -6819,7 +6910,10 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
                 msgs = messages_for(conn, pid)
             schedule_memory_rebuild(pid)
-            return self.send_json(200, {"ok": True, "deleted": deleted, "messages": msgs})
+            return self.send_json(200, {
+                "ok": True, "deleted": deleted, "messages": msgs,
+                "message_total": len(msgs), "has_more_messages": False,
+            })
         finally:
             lock.release()
 
@@ -6863,7 +6957,10 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE personas SET updated_at = ? WHERE id = ?", (now_ts(), pid))
                 msgs = messages_for(conn, pid)
             schedule_memory_rebuild(pid)
-            return self.send_json(200, {"ok": True, "deleted": deleted, "messages": msgs})
+            return self.send_json(200, {
+                "ok": True, "deleted": deleted, "messages": msgs,
+                "message_total": len(msgs), "has_more_messages": False,
+            })
         finally:
             lock.release()
 
@@ -6896,6 +6993,10 @@ class Handler(BaseHTTPRequestHandler):
             bal = int(conn.execute(
                 "SELECT balance_cents FROM users WHERE id = ?", (uid,)
             ).fetchone()[0])
+            message_total = int(conn.execute(
+                "SELECT COUNT(*) FROM messages WHERE persona_id = ?",
+                (int(rep["persona_id"]),),
+            ).fetchone()[0])
         content = str(rep["content"] or "")
         done = {
             "done": True, "message_id": int(rep["id"]),
@@ -6907,6 +7008,7 @@ class Handler(BaseHTTPRequestHandler):
             "content": content,
             "translated_content": str(rep["translated_content"] or ""),
             "duplicate": True,
+            "message_total": message_total,
         }
         try:
             with (DATA_DIR / "chat_duplicate_replays.log").open("a", encoding="utf-8") as fh:
@@ -7388,11 +7490,15 @@ class Handler(BaseHTTPRequestHandler):
             if cancelled:
                 # 玩家又发了新话：立刻停下这条，不保存半截、不扣预扣。
                 # 用户消息保留，下一轮会和更新的消息一起读。
-                if charged_est:
-                    with _db_lock, db() as conn:
+                with _db_lock, db() as conn:
+                    if charged_est:
                         conn.execute("UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?",
                                      (charged_est, uid))
-                emit({"interrupted": True, "user_message_id": user_msg_id or 0})
+                    message_total = int(conn.execute(
+                        "SELECT COUNT(*) FROM messages WHERE persona_id = ?", (pid,)
+                    ).fetchone()[0])
+                emit({"interrupted": True, "user_message_id": user_msg_id or 0,
+                      "message_total": message_total})
                 return
 
             raw_content = strip_sys_note("".join(collected))
@@ -7573,6 +7679,9 @@ class Handler(BaseHTTPRequestHandler):
                 if image_ok:
                     add_ledger(conn, uid, "image", -image_cost, bal,
                                "角色发图 · %s · 1K" % IMAGE_MODEL, str(aid))
+                message_total = int(conn.execute(
+                    "SELECT COUNT(*) FROM messages WHERE persona_id = ?", (pid,)
+                ).fetchone()[0])
             emit({
                 "done": True, "message_id": aid, "model": chosen_model,
                 "fallback_from": chat_primary if chosen_model != chat_primary else "",
@@ -7587,6 +7696,7 @@ class Handler(BaseHTTPRequestHandler):
                           "cached_tokens": cached_tokens},
                 "content": content,
                 "translated_content": translated_content,
+                "message_total": message_total,
             })
             if regenerate_id:
                 schedule_memory_rebuild(pid)

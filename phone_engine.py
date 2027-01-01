@@ -958,6 +958,21 @@ def build_phone_overview(
             "spent_cents": int(sess["spent_cents"]),
         }
 
+    # 信息 App 的「我」这一行只需要最后一条预览；不要为了这一行拉整段主会话。
+    last_me = conn.execute(
+        "SELECT id, role, content, created_at FROM messages "
+        "WHERE persona_id = ? ORDER BY id DESC LIMIT 1",
+        (pid,),
+    ).fetchone()
+    last_me_message = None
+    if last_me:
+        last_me_message = {
+            "id": int(last_me["id"]),
+            "role": str(last_me["role"] or ""),
+            "content": _clean(last_me["content"], 90),
+            "created_at": int(last_me["created_at"] or 0),
+        }
+
     return {
         "persona": {
             "id": pid,
@@ -969,6 +984,7 @@ def build_phone_overview(
         "profile": profile,
         "counts": counts,
         "pinned_memo": pinned_memo,
+        "last_me_message": last_me_message,
         "lock_notifications": lock_notifications,
         "inflight_job": job_payload(inflight_row) if inflight_row else None,
         "quote": job_quote,

@@ -2188,9 +2188,12 @@
         if (state.user && typeof d.balance_cents === "number") state.user.balance_cents = d.balance_cents;
         dialog.close();
         if (state.chat !== chat) return null;
-        return api("/api/personas/" + chat.personaId + "/messages").then(function (fresh) {
+        return api(chatMessagesPath(chat.personaId, chatSnapshotLimit(chat))).then(function (fresh) {
           if (state.chat !== chat) return;
           chat.messages = (fresh && fresh.messages) || [];
+          chat.messageTotal = Number((fresh && fresh.message_total) != null
+            ? fresh.message_total : chat.messages.length);
+          chat.hasOlder = !!(fresh && fresh.has_more_messages);
           rebuildThread();
           scrollBottom($("#chat-scroll"));
           showToast("画好了 · 本轮 " + money(d.cost) + " · 余额 " + money(d.balance_cents), 5200);
@@ -2375,11 +2378,55 @@
     roleLine.hidden = !!on;
   }
 
+  function loadOlderMessages(chat) {
+    if (!chat || chat.loadingOlder || !chat.hasOlder) return;
+    var msgs = chat.messages || [];
+    if (!msgs.length) return;
+    chat.loadingOlder = true;
+    var scroller = $("#chat-scroll");
+    var oldHeight = scroller ? scroller.scrollHeight : 0;
+    var oldTop = scroller ? scroller.scrollTop : 0;
+    var btn = $("#chat-load-older");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "正在加载更早的消息……";
+    }
+    api(chatMessagesPath(chat.personaId, CHAT_PAGE_SIZE, msgs[0].id)).then(function (fresh) {
+      if (state.chat !== chat) return;
+      chat.messages = mergeChatMessages((fresh && fresh.messages) || [], chat.messages || []);
+      chat.hasOlder = !!(fresh && fresh.has_more_messages);
+      if (fresh && fresh.message_total != null && isFinite(Number(fresh.message_total))) {
+        chat.messageTotal = Math.max(Number(fresh.message_total), chat.messages.length);
+      }
+      chat.loadingOlder = false;
+      rebuildThread();
+      if (scroller) scroller.scrollTop = scroller.scrollHeight - oldHeight + oldTop;
+    }).catch(function () {
+      if (state.chat !== chat) return;
+      chat.loadingOlder = false;
+      var b = $("#chat-load-older");
+      if (b) {
+        b.disabled = false;
+        b.textContent = "加载更早的消息";
+      }
+      showToast("更早的消息没加载出来，再试一次。", 3600);
+    });
+  }
+
   function rebuildThread() {
     var chat = state.chat;
     var thread = $("#chat-thread");
     if (!chat || !thread) return;
     thread.innerHTML = "";
+    if (chat.hasOlder) {
+      var olderBtn = document.createElement("button");
+      olderBtn.type = "button";
+      olderBtn.id = "chat-load-older";
+      olderBtn.className = "btn btn-ghost chat-load-older";
+      olderBtn.disabled = !!chat.loadingOlder;
+      olderBtn.textContent = chat.loadingOlder ? "正在加载更早的消息……" : "加载更早的消息";
+      thread.appendChild(olderBtn);
+    }
     var msgs = chat.messages || [];
     msgs.forEach(function (m) { thread.appendChild(messageEl(m, chat.persona)); });
     (chat.pendingSends || []).forEach(function (pendingText) {
@@ -2411,14 +2458,15 @@
     })[0];
     if (!item) return;
     var msgs = chat.messages || [];
-    item.message_count = msgs.length;
+    var total = Math.max(Number(chat.messageTotal || 0), msgs.length);
+    item.message_count = total;
     if (msgs.length) {
       var last = msgs[msgs.length - 1];
       var preview = String(last.content || "").replace(/\s+/g, " ").trim();
       if (preview) item.last_content = preview.slice(0, 90);
       item.updated_at = last.created_at || Math.floor(Date.now() / 1000);
     }
-    markChatRead(chat.personaId, msgs.length);
+    markChatRead(chat.personaId, total);
     renderRosterArea();
   }
 
@@ -2617,6 +2665,39 @@
   var CHAT_CACHE_TTL = 5 * 60 * 1000;
   var CHAT_PREFETCH_LIMIT = 6;
   var CHAT_PREFETCH_CONCURRENCY = 2;
+  var CHAT_PAGE_SIZE = 80;
+  var CHAT_PAGE_FETCH_MAX = 1000;
+
+  function chatDetailPath(pid) {
+    return "/api/personas/" + pid + "?message_limit=" + CHAT_PAGE_SIZE + "&omit_source=1";
+  }
+
+  function chatMessagesPath(pid, limit, beforeId) {
+    var n = Math.max(1, Math.min(CHAT_PAGE_FETCH_MAX, Number(limit) || CHAT_PAGE_SIZE));
+    var path = "/api/personas/" + pid + "/messages?limit=" + n;
+    if (beforeId) path += "&before_id=" + encodeURIComponent(beforeId);
+    return path;
+  }
+
+  function chatSnapshotLimit(chat) {
+    var n = Math.max(CHAT_PAGE_SIZE, ((chat && chat.messages) || []).length + 20);
+    return Math.min(CHAT_PAGE_FETCH_MAX, n);
+  }
+
+  function mergeChatMessages(oldMsgs, newMsgs) {
+    var out = (oldMsgs || []).slice();
+    var seen = {};
+    out.forEach(function (m) {
+      if (m && m.id != null) seen[String(m.id)] = 1;
+    });
+    (newMsgs || []).forEach(function (m) {
+      if (!m) return;
+      if (m.id != null && seen[String(m.id)]) return;
+      if (m.id != null) seen[String(m.id)] = 1;
+      out.push(m);
+    });
+    return out;
+  }
 
   function chatCacheEntry(pid) {
     var entry = state.chatCache[String(pid)];
@@ -2669,11 +2750,14 @@
       invalidateChatCache(chat.personaId);
       return;
     }
-    markChatRead(chat.personaId, (chat.messages || []).length);
+    var total = Math.max(Number(chat.messageTotal || 0), (chat.messages || []).length);
+    markChatRead(chat.personaId, total);
     state.chatCache[String(chat.personaId)] = {
       persona: chat.persona,
       messages: (chat.messages || []).slice(),
-      at: Date.now()
+      at: Date.now(),
+      messageTotal: total,
+      hasOlder: !!chat.hasOlder
     };
   }
 
@@ -2697,7 +2781,7 @@
     var epoch = state.chatCacheEpoch;
     var gen = state.chatCacheGen[key] || 0;
     if (state.chatPrefetching[key]) return state.chatPrefetching[key];
-    var req = api("/api/personas/" + pid, opts || undefined).then(function (data) {
+    var req = api(chatDetailPath(pid), opts || undefined).then(function (data) {
       if (epoch === state.chatCacheEpoch && state.chatPrefetching[key] === req) {
         delete state.chatPrefetching[key];
       }
@@ -2706,7 +2790,10 @@
         state.chatCache[key] = {
           persona: data.persona,
           messages: data.messages || [],
-          at: Date.now()
+          at: Date.now(),
+          messageTotal: Number(data.message_total != null
+            ? data.message_total : (data.messages || []).length),
+          hasOlder: !!data.has_more_messages
         };
       }
       return data;
@@ -2773,15 +2860,20 @@
   function paintChat(pid, data, seq, listScroll) {
     if (seq !== state.renderSeq) return;
     var messages = data.messages || [];
+    var messageTotal = Number(data.message_total != null ? data.message_total : messages.length);
+    if (!isFinite(messageTotal) || messageTotal < 0) messageTotal = messages.length;
+    messageTotal = Math.max(messageTotal, messages.length);
     var item = (state.personas || []).filter(function (p) {
       return Number(p.id) === Number(pid);
     })[0];
-    if (item) item.message_count = Math.max(Number(item.message_count || 0), messages.length);
-    markChatRead(pid, messages.length);
+    if (item) item.message_count = Math.max(Number(item.message_count || 0), messageTotal);
+    markChatRead(pid, messageTotal);
     state.chat = {
       personaId: pid,
       persona: data.persona,
       messages: messages,
+      messageTotal: messageTotal,
+      hasOlder: !!data.has_more_messages,
       streaming: false,
       selecting: false,
       selected: {},
@@ -2859,8 +2951,13 @@
       }
       var seq = (chat.syncSeq || 0) + 1;
       chat.syncSeq = seq;
-      api("/api/personas/" + chat.personaId + "/messages").then(function (fresh) {
+      var all = chat.messages || [];
+      var afterId = all.length ? Number(all[all.length - 1].id || 0) : 0;
+      api("/api/personas/" + chat.personaId + "/messages?after_id=" + afterId).then(function (fresh) {
         if (state.chat !== chat || chat.syncSeq !== seq) return;
+        fresh = fresh || {};
+        fresh.messages = mergeChatMessages(chat.messages || [], fresh.messages || []);
+        fresh.has_more_messages = !!chat.hasOlder;
         applyChatSnapshot(chat, fresh);
       }).catch(function () {
         if (state.chat !== chat || chat.syncSeq !== seq) return;
@@ -2876,6 +2973,14 @@
     var lastNew = msgs.length ? msgs[msgs.length - 1].id : undefined;
     var changed = old.length !== msgs.length || lastOld !== lastNew;
     chat.messages = msgs;
+    if (fresh && fresh.message_total != null && isFinite(Number(fresh.message_total))) {
+      chat.messageTotal = Math.max(Number(fresh.message_total), msgs.length);
+    } else {
+      chat.messageTotal = Math.max(Number(chat.messageTotal || 0), msgs.length);
+    }
+    if (fresh && typeof fresh.has_more_messages === "boolean") {
+      chat.hasOlder = fresh.has_more_messages;
+    }
     chat.awaitingReply = !!(fresh && fresh.chat_busy);
     chat.streaming = chat.awaitingReply;
     if (!chat.awaitingReply && chat.failedRetryText) {
@@ -2933,7 +3038,7 @@
     stopChatWatch(chat);
     var seq = (chat.syncSeq || 0) + 1;
     chat.syncSeq = seq;
-    return api("/api/personas/" + pid + "/messages").then(function (fresh) {
+    return api(chatMessagesPath(pid, chatSnapshotLimit(chat))).then(function (fresh) {
       if (state.chat !== chat || chat.syncSeq !== seq) return false;
       applyChatSnapshot(chat, fresh);
       return true;
@@ -2951,11 +3056,17 @@
     // 上一次请求还在服务端生成时，旧缓存里没有刚发的消息（也没有回复）。
     // 必须等真实接口返回；不能把缓存当成最新会话。
     if (state.chatSending[String(pid)]) cached = null;
-    if (cached && cachedItem && Number(cachedItem.message_count || 0) > cached.messages.length) {
+    if (cached && cachedItem &&
+        Number(cachedItem.message_count || 0) > Number(cached.messageTotal || cached.messages.length)) {
       cached = null;
     }
     if (cached) {
-      paintChat(pid, { persona: cached.persona, messages: cached.messages }, seq, listScroll);
+      paintChat(pid, {
+        persona: cached.persona,
+        messages: cached.messages,
+        message_total: cached.messageTotal,
+        has_more_messages: cached.hasOlder
+      }, seq, listScroll);
       return;
     }
     state.chat = { personaId: pid, persona: null, messages: [], streaming: false,
@@ -3126,6 +3237,8 @@
     }
     if (persona.source_text) {
       html += '<details class="source-details"><summary>原始设定</summary><pre>' + esc(persona.source_text) + "</pre></details>";
+    } else if (typeof persona.source_text === "undefined") {
+      html += '<details class="source-details" id="source-details-pending"><summary>原始设定</summary><pre>正在载入……</pre></details>';
     }
     html += '<div class="sheet-foot" style="display:flex;flex-wrap:wrap;align-items:center;gap:18px;">' +
       '<a class="text-link" id="edit-persona-link" style="margin-top:0;font-size:13px;" href="#/persona/' + persona.id + '/edit">编辑角色卡</a>' +
@@ -3156,6 +3269,24 @@
     });
     if (typeof dialog.showModal === "function") dialog.showModal();
     else dialog.setAttribute("open", "");
+    if (typeof chat.persona.source_text === "undefined") {
+      api("/api/personas/" + chat.personaId + "/source").then(function (res) {
+        var sourceText = res && typeof res.source_text === "string" ? res.source_text : "";
+        chat.persona.source_text = sourceText;
+        if (!dialog.open || state.chat !== chat) return;
+        var pending = document.getElementById("source-details-pending");
+        if (!pending) return;
+        if (sourceText) {
+          pending.outerHTML = '<details class="source-details"><summary>原始设定</summary><pre>' +
+            esc(sourceText) + "</pre></details>";
+        } else {
+          pending.remove();
+        }
+      }).catch(function () {
+        var pending = document.getElementById("source-details-pending");
+        if (pending) pending.querySelector("pre").textContent = "原始设定暂时没加载出来。";
+      });
+    }
   }
 
   function updateModelButton() {
@@ -3250,7 +3381,7 @@
     // PATCH 可能已经写进服务端，只是响应没回到手机（Safari 会说 Network request failed）。
     // 不能盲目回滚成旧模型，否则数据库已经是新模型、界面却一直显示旧的。
     // 再向服务端要一次当前状态，以它为准。
-    api("/api/personas/" + chat.personaId).then(function (data) {
+    api("/api/personas/" + chat.personaId + "?light=1").then(function (data) {
       if (state.chat !== chat || chat.modelSwitchSeq !== switchSeq) return;
       var persona = (data && data.persona) || {};
       var actual = persona.chat_model || oldModel;
@@ -3592,6 +3723,8 @@
         if (state.chat !== chat) return;
         closeEditDialog();
         chat.messages = d.messages || [];
+        chat.messageTotal = Number(d.message_total != null ? d.message_total : chat.messages.length);
+        chat.hasOlder = !!d.has_more_messages;
         chat.selecting = false;
         chat.selected = {};
         rebuildThread();
@@ -3609,6 +3742,8 @@
         if (state.chat !== chat) return;
         closeEditDialog();
         chat.messages = d.messages || [];
+        chat.messageTotal = Number(d.message_total != null ? d.message_total : chat.messages.length);
+        chat.hasOlder = !!d.has_more_messages;
         rebuildThread();
         scrollBottom($("#chat-scroll"));
         showToast("已改好。" + (d.deleted_after ? "后面 " + d.deleted_after + " 条已按新内容截断。" : ""), 4600);
@@ -3626,6 +3761,8 @@
     }).then(function (d) {
       if (state.chat !== chat) return;
       chat.messages = d.messages || [];
+      chat.messageTotal = Number(d.message_total != null ? d.message_total : chat.messages.length);
+      chat.hasOlder = !!d.has_more_messages;
       chat.selecting = false;
       chat.selected = {};
       rebuildThread();
@@ -3679,6 +3816,9 @@
           edited_at: 0,
           image_id: doneEvent.image_id || 0
         });
+        if (typeof doneEvent.message_total === "number") {
+          chat.messageTotal = Math.max(doneEvent.message_total, chat.messages.length);
+        }
       }
       if (doneEvent && typeof doneEvent.balance_cents === "number" && state.user) {
         state.user.balance_cents = doneEvent.balance_cents;
@@ -3701,9 +3841,12 @@
     }).catch(function (err) {
       showToast(err.message || "重新生成失败，已恢复原消息。", 4600);
       if (state.chat === chat) {
-        return api("/api/personas/" + chat.personaId + "/messages").then(function (fresh) {
+        return api(chatMessagesPath(chat.personaId, chatSnapshotLimit(chat))).then(function (fresh) {
           if (state.chat !== chat) return;
           chat.messages = (fresh && fresh.messages) || [];
+          chat.messageTotal = Number((fresh && fresh.message_total) != null
+            ? fresh.message_total : chat.messages.length);
+          chat.hasOlder = !!(fresh && fresh.has_more_messages);
           rebuildThread();
           scrollBottom($("#chat-scroll"));
         }).catch(function () {});
@@ -3926,6 +4069,12 @@
         openMessageMenu(msg.dataset.id);
       });
       thread.addEventListener("click", function (ev) {
+        var olderBtn = ev.target.closest ? ev.target.closest("#chat-load-older") : null;
+        if (olderBtn) {
+          ev.preventDefault();
+          loadOlderMessages(state.chat);
+          return;
+        }
         if (!state.chat || !state.chat.selecting) return;
         var msg = ev.target.closest ? ev.target.closest(".msg") : null;
         if (msg && msg.dataset.id) toggleSelection(msg.dataset.id);
@@ -4169,6 +4318,7 @@
     var doneEvent = null;
     var interrupted = false;
     var interruptedUserMessageId = 0;
+    var interruptedMessageTotal = 0;
     var liveShown = 0;
     var liveStopped = false;
     var liveTimer = 0;
@@ -4247,6 +4397,7 @@
         } else if (ev.interrupted) {
           interrupted = true;
           if (typeof ev.user_message_id === "number") interruptedUserMessageId = ev.user_message_id;
+          if (typeof ev.message_total === "number") interruptedMessageTotal = ev.message_total;
         } else if (ev.done) {
           doneEvent = ev;
         }
@@ -4289,6 +4440,7 @@
                     edited_at: 0
                   });
                 }
+                if (interruptedMessageTotal) chat.messageTotal = interruptedMessageTotal;
                 rebuildThread();
                 scrollBottom($("#chat-scroll"));
               }
@@ -4332,6 +4484,9 @@
                     edited_at: 0,
                     image_id: doneEvent && doneEvent.image_id ? doneEvent.image_id : 0
                   });
+                }
+                if (doneEvent && typeof doneEvent.message_total === "number") {
+                  chat.messageTotal = Math.max(doneEvent.message_total, chat.messages.length);
                 }
               }
               if (doneEvent && typeof doneEvent.balance_cents === "number" && state.user) {
@@ -4404,10 +4559,13 @@
       };
       showToast(err.message || "发送失败，再试一次。", 4600);
       if (state.chat === chat) {
-        return api("/api/personas/" + chat.personaId + "/messages").then(function (fresh) {
+        return api(chatMessagesPath(chat.personaId, chatSnapshotLimit(chat))).then(function (fresh) {
           if (state.chat !== chat) return;
           var msgs = (fresh && fresh.messages) || [];
           chat.messages = msgs;
+          chat.messageTotal = Number((fresh && fresh.message_total) != null
+            ? fresh.message_total : msgs.length);
+          chat.hasOlder = !!(fresh && fresh.has_more_messages);
           rebuildThread();
           scrollBottom($("#chat-scroll"));
           // 客户端网络断了，但服务端可能已经把用户消息存下/把回复存完。
@@ -5871,7 +6029,7 @@
     var seq = ++state.renderSeq;
     state.chat = null;
     app.innerHTML = '<div class="loading">……</div>';
-    api("/api/personas/" + pid).then(function (data) {
+    api("/api/personas/" + pid + "?light=1").then(function (data) {
       if (seq !== state.renderSeq) return;
       var p = data.persona;
       var c = p.card || {};
@@ -6001,7 +6159,7 @@
     var seq = ++state.renderSeq;
     state.chat = null;
     app.innerHTML = '<div class="loading">……</div>';
-    api("/api/personas/" + pid).then(function (data) {
+    api("/api/personas/" + pid + "?light=1").then(function (data) {
       if (seq !== state.renderSeq) return;
       renderAppearancePage(pid, data.persona);
     }).catch(function (err) {

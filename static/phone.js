@@ -833,14 +833,15 @@
     function openChatApp() {
       st.view = "chat";
       $screen.innerHTML = appShellHTML("信息", "桌面", "生活圈", '<div class="ky-empty-sub">正在载入会话……</div>', "只读视角");
-      Promise.all([
-        st.contacts ? Promise.resolve({ contacts: st.contacts }) : H.api("/api/personas/" + pid + "/phone/contacts"),
-        st.meMessages ? Promise.resolve({ messages: st.meMessages }) : H.api("/api/personas/" + pid + "/messages")
-      ]).then(function (res) {
+      var contactsReq = st.contacts
+        ? Promise.resolve({ contacts: st.contacts })
+        : H.api("/api/personas/" + pid + "/phone/contacts");
+      contactsReq.then(function (res) {
         if (!isCurrent() || st.view !== "chat") return;
-        st.contacts = (res[0] && res[0].contacts) || [];
-        st.meMessages = (res[1] && res[1].messages) || [];
-        var lastMe = st.meMessages.length ? st.meMessages[st.meMessages.length - 1] : null;
+        st.contacts = (res && res.contacts) || [];
+        var lastMe = (st.meMessages && st.meMessages.length)
+          ? st.meMessages[st.meMessages.length - 1]
+          : (st.overview && st.overview.last_me_message) || null;
         var meRow = '<button type="button" class="ky-msg-row" data-open-me="1">' +
           '<span></span>' +
           '<span class="ky-av" style="background:#007AFF">我</span>' +
@@ -871,6 +872,31 @@
           "「我」直接引用原会话 · 生活圈按世界观生成 · 只读"
         );
       }).catch(function () {});
+    }
+
+    function openMeThread() {
+      if (st.meMessages) { renderMeThread(); return; }
+      st.view = "chat-me";
+      $screen.innerHTML = appShellHTML(
+        "我（原会话）", "信息", "",
+        '<div class="ky-empty-sub">正在载入……</div>',
+        "直接引用原会话 · 只读不扣费", { compact: true }
+      );
+      H.api("/api/personas/" + pid + "/messages").then(function (res) {
+        if (!isCurrent() || st.view !== "chat-me") return;
+        st.meMessages = (res && res.messages) || [];
+        if (st.overview && st.meMessages.length) {
+          st.overview.last_me_message = st.meMessages[st.meMessages.length - 1];
+        }
+        renderMeThread();
+      }).catch(function () {
+        if (!isCurrent() || st.view !== "chat-me") return;
+        $screen.innerHTML = appShellHTML(
+          "我（原会话）", "信息", "",
+          '<div class="ky-empty-sub">原会话加载失败，点左上角返回再试。</div>',
+          "直接引用原会话 · 只读不扣费", { compact: true }
+        );
+      });
     }
 
     function currentWallpaperMeta(isPinnedMe) {
@@ -1238,7 +1264,7 @@
         return;
       }
 
-      if (t.closest("[data-open-me]")) { renderMeThread(); return; }
+      if (t.closest("[data-open-me]")) { openMeThread(); return; }
       var cidBtn = t.closest("[data-cid]");
       if (cidBtn) { openContactThread(Number(cidBtn.getAttribute("data-cid"))); return; }
       var memoBtn = t.closest("[data-memo-id]");

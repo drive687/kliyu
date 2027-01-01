@@ -28,9 +28,14 @@
   python3 upstream_check.py --test            # 发一条测试消息
   python3 upstream_check.py --set-threshold 53       # 文本毛利率预警线（%）
   python3 upstream_check.py --set-image-threshold 15 # 图片毛利率预警线（%）
+  python3 upstream_check.py --set-balance-threshold 30 # 上游余额预警线（元）
 
 阈值在 /opt/kliyu/data/margin_alert_config.json（不进仓库）。默认文本 53%、
-图片 15%。上游一涨价，毛利率掉到阈值下面就会推到企业微信。
+图片 15%、上游余额 30 元。上游一涨价，毛利率掉到阈值下面就会推到企业微信。
+
+2027-01-01：service-status 的 basis=recent_logs_6h 是「近 6 小时日志失败占多数」，
+有 6 小时滞后。遇到这类不健康项会先做一次最小的直连探活；探活 200 就不再当故障，
+避免上游充值后还被旧状态连续误报。余额也会单独查，低于阈值提前提醒充值。
 """
 from __future__ import annotations
 
@@ -71,6 +76,8 @@ NEW_MODEL_THROTTLE_H = 12.0
 STATUS_STALE_H = 2.0             # service-status 生成时间超过多久算过期
 DEFAULT_TEXT_THRESHOLD = 53.0
 DEFAULT_IMAGE_THRESHOLD = 15.0
+DEFAULT_BALANCE_ALERT_CNY = 30.0
+PROBE_TIMEOUT_SEC = 45
 
 # 0.12.147：不鸣 AI（qwen3.7-plus）已下架，手工成本表清空。
 DEFAULT_MANUAL_COSTS = {}
@@ -242,13 +249,14 @@ def load_config() -> Dict[str, Any]:
     cfg: Dict[str, Any] = {
         "text_threshold_pct": DEFAULT_TEXT_THRESHOLD,
         "image_threshold_pct": DEFAULT_IMAGE_THRESHOLD,
+        "balance_alert_cny": DEFAULT_BALANCE_ALERT_CNY,
         "auto_reprice": True,
         "manual_costs": dict(DEFAULT_MANUAL_COSTS),
     }
     try:
         raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         if isinstance(raw, dict):
-            for k in ("text_threshold_pct", "image_threshold_pct"):
+            for k in ("text_threshold_pct", "image_threshold_pct", "balance_alert_cny"):
                 if k in raw:
                     try:
                         cfg[k] = float(raw[k])
@@ -303,6 +311,24 @@ def _short(exc: BaseException) -> str:
     return text[:140] or exc.__class__.__name__
 
 
+def _probe_error_text(e: Exception) -> str:
+    """最小探活失败时，带出上游返回的「余额或额度不足」这类短原因。"""
+    if isinstance(e, urllib.error.HTTPError):
+        raw = ""
+        try:
+            raw = e.read().decode("utf-8", "replace")[:500]
+            obj = json.loads(raw)
+            err = obj.get("error") if isinstance(obj, dict) else None
+            if isinstance(err, dict):
+                return "HTTP %s：%s" % (e.code, str(err.get("message") or err.get("code") or raw)[:120])
+            if isinstance(err, str):
+                return "HTTP %s：%s" % (e.code, err[:120])
+        except Exception:
+            pass
+        return "HTTP %s：%s" % (e.code, (raw or str(e))[:120])
+    return str(e).strip().replace("\n", " ")[:140] or e.__class__.__name__
+
+
 # --------------------------------------------------------------------------
 # 拉上游
 # --------------------------------------------------------------------------
@@ -318,6 +344,60 @@ def fetch_json(url: str, key: str = "", timeout: int = 25) -> Any:
     return json.loads(raw.decode("utf-8", "replace"))
 
 
+def probe_model(env: Dict[str, str], upstream_model: str,
+                is_pojia: bool = False) -> Dict[str, Any]:
+    """对 service-status 的滞后不健康标记做一次最小直连探活。
+
+    只发一条 4 token 的短消息，200 且有 choices 即说明凭证/余额/模型通道可用。
+    这里不用并发：2027-01-01 实测 4 并发时上游会把请求拖到 60 秒超时。
+    """
+    base = (env.get("KY_UPSTREAM_BASE") or env.get("ZL_BASE")
+            or "https://api.zhankaiai.cn").rstrip("/")
+    if is_pojia:
+        base = (env.get("KY_POJIA_BASE") or base).rstrip("/")
+        key = env.get("KY_POJIA_KEY") or ""
+    else:
+        key = env.get("KY_ZL_KEY") or env.get("ZL_KEY") or ""
+    out: Dict[str, Any] = {"ok": False, "status": 0, "ms": 0, "error": ""}
+    if not key:
+        out["error"] = "未配置上游 key"
+        return out
+    payload = {
+        "model": upstream_model,
+        "messages": [{"role": "user", "content": "Reply OK only."}],
+        "max_tokens": 4,
+        "stream": False,
+    }
+    req = urllib.request.Request(
+        base + "/v1/chat/completions",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Authorization": "Bearer " + key,
+            "Content-Type": "application/json",
+            "Accept-Encoding": "identity",
+            "User-Agent": UA,
+        },
+        method="POST",
+    )
+    started = time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=PROBE_TIMEOUT_SEC) as r:
+            raw = r.read()
+            out["status"] = int(r.status)
+            data = json.loads(raw.decode("utf-8", "replace"))
+            out["ok"] = bool(r.status == 200 and isinstance(data, dict) and data.get("choices"))
+            if not out["ok"]:
+                out["error"] = "HTTP 200 但不是正常的 chat completion"
+    except Exception as e:
+        out["error"] = _probe_error_text(e)
+        try:
+            out["status"] = int(getattr(e, "code", 0) or 0)
+        except (TypeError, ValueError):
+            pass
+    out["ms"] = int((time.monotonic() - started) * 1000)
+    return out
+
+
 def fetch_live(env: Dict[str, str]) -> Dict[str, Any]:
     """返回 {pricing,status,models:{zl,pojia},errors:{...}}（不鸣已下架）。"""
     base = (env.get("KY_UPSTREAM_BASE") or env.get("ZL_BASE") or "https://api.zhankaiai.cn").rstrip("/")
@@ -325,7 +405,10 @@ def fetch_live(env: Dict[str, str]) -> Dict[str, Any]:
     zl_key = env.get("KY_ZL_KEY") or env.get("ZL_KEY") or ""
     pojia_key = env.get("KY_POJIA_KEY") or ""
 
-    ctx: Dict[str, Any] = {"pricing": None, "status": None, "models": {}, "errors": {}}
+    ctx: Dict[str, Any] = {
+        "pricing": None, "status": None, "balance": None,
+        "models": {}, "probes": {}, "errors": {},
+    }
 
     try:
         ctx["pricing"] = fetch_json(base + "/api/pricing", zl_key)
@@ -335,6 +418,10 @@ def fetch_live(env: Dict[str, str]) -> Dict[str, Any]:
         ctx["status"] = fetch_json(base + "/api/service-status", zl_key)
     except Exception as e:
         ctx["errors"]["status"] = _short(e)
+    try:
+        ctx["balance"] = fetch_json(base + "/v1/balance", zl_key)
+    except Exception as e:
+        ctx["errors"]["balance"] = _short(e)
 
     for group, gbase, gkey in (
         ("zl", base, zl_key),
@@ -354,6 +441,33 @@ def fetch_live(env: Dict[str, str]) -> Dict[str, Any]:
             ctx["models"][group] = ids
         except Exception as e:
             ctx["errors"]["models:" + group] = _short(e)
+
+    # service-status 的 recent_logs_6h 是「近 6 小时日志失败占多数」，充值恢复后
+    # 还会继续显示 unhealthy。这类条目逐个直连探活一次，成功就不当成故障。
+    status = ctx.get("status")
+    models = status.get("models") if isinstance(status, dict) else None
+    if isinstance(models, dict):
+        try:
+            constants = read_app_constants()
+        except Exception:
+            constants = {}
+        pojia = set(constants.get("pojia") or ())
+        aliases = dict(constants.get("aliases") or {})
+        pojia_ids = set(pojia)
+        for name in pojia:
+            try:
+                pojia_ids.add(str(aliases.get(name) or name))
+            except Exception:
+                pass
+        probes: Dict[str, Any] = {}
+        for uid in sorted(models):
+            st = models.get(uid)
+            if not isinstance(st, dict) or st.get("healthy") is not False:
+                continue
+            if st.get("maintenance") or str(st.get("basis") or "") != "recent_logs_6h":
+                continue
+            probes[str(uid)] = probe_model(env, str(uid), str(uid) in pojia_ids)
+        ctx["probes"] = probes
     return ctx
 
 
@@ -505,6 +619,28 @@ def analyze(
 
     errors = ctx.get("errors") or {}
 
+    # ---- 0. 上游账户余额 ----
+    balance = ctx.get("balance")
+    if isinstance(balance, dict):
+        try:
+            available = float(balance.get("available"))
+        except (TypeError, ValueError):
+            available = None
+        if available is not None:
+            balance_threshold = float(cfg.get("balance_alert_cny", DEFAULT_BALANCE_ALERT_CNY))
+            if available <= 0:
+                add("upstream_balance_empty", "upstream",
+                    "领域上游账户余额已用尽（¥%.2f）。所有模型都会 403「余额或额度不足」，"
+                    "业务会连带 502；请立即充值。" % available)
+            elif available < balance_threshold:
+                add("upstream_balance_low", "upstream",
+                    "领域上游账户余额偏低（¥%.2f，低于 ¥%.2f 预警线）。"
+                    "余额耗尽会让所有模型 403、业务 502，请尽快充值。"
+                    % (available, balance_threshold))
+    elif "balance" in errors:
+        add("upstream_balance_down", "upstream",
+            "领域 /v1/balance 拉取失败：%s（无法确认上游余额）" % errors["balance"])
+
     # ---- 1. 上游接口 / 鉴权 ----
     pricing = ctx.get("pricing")
     pricing_usable = False
@@ -602,6 +738,8 @@ def analyze(
                     % (m, group.upper()))
 
     # ---- 4. service-status 健康 ----
+    probes = ctx.get("probes") if isinstance(ctx.get("probes"), dict) else {}
+    probe_recovered: List[str] = []
     if status_ok:
         used_for_status: List[Tuple[str, str]] = []
         for m in active:
@@ -617,8 +755,17 @@ def analyze(
                 add("upstream_status_missing:" + site_name, "upstream",
                     "%s 不在领域 /api/service-status 里" % site_name)
             elif isinstance(st, dict) and st.get("healthy") is False:
+                probe = probes.get(uid)
+                if isinstance(probe, dict) and probe.get("ok"):
+                    probe_recovered.append(site_name)
+                    continue
+                extra = ""
+                if isinstance(probe, dict) and probe:
+                    extra = "（刚直连实测仍失败：%s）" % str(
+                        probe.get("error") or ("HTTP %s" % probe.get("status") or "无响应")
+                    )[:120]
                 add("upstream_unhealthy:" + site_name, "upstream",
-                    "%s 上游 service-status = 不健康" % site_name)
+                    "%s 上游 service-status = 不健康%s" % (site_name, extra))
 
     # ---- 5. 上游文本目录：站内在售的还在吗 / 有没有新模型 ----
     if pricing_usable:
@@ -808,6 +955,9 @@ def analyze(
     issues.sort(key=lambda x: (order.get(x.get("kind"), 9), x.get("key", "")))
     return {
         "checked_at": now,
+        "balance": balance if isinstance(balance, dict) else None,
+        "probes": probes,
+        "probe_recovered": probe_recovered,
         "issues": issues,
         "margins": margins,
         "price_changes": price_changes,
@@ -817,6 +967,7 @@ def analyze(
         "thresholds": {
             "text": float(cfg.get("text_threshold_pct", DEFAULT_TEXT_THRESHOLD)),
             "image": float(cfg.get("image_threshold_pct", DEFAULT_IMAGE_THRESHOLD)),
+            "balance_cny": float(cfg.get("balance_alert_cny", DEFAULT_BALANCE_ALERT_CNY)),
         },
         "expr_bad": expr_bad,
     }
@@ -955,6 +1106,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         print("图片毛利率预警线已设为 %.1f%%（%s）" % (val, CONFIG_FILE))
         return 0
 
+    if "--set-balance-threshold" in argv:
+        idx = argv.index("--set-balance-threshold")
+        try:
+            val = float(argv[idx + 1])
+            if not (0 < val < 100000):
+                raise ValueError
+        except Exception:
+            print("用法：--set-balance-threshold 30（大于 0、小于 100000 的元数）", file=sys.stderr)
+            return 2
+        cfg["balance_alert_cny"] = val
+        save_config(cfg)
+        print("上游余额预警线已设为 ¥%.2f（%s）" % (val, CONFIG_FILE))
+        return 0
+
     if as_test:
         ok = _send_notice(
             "**【跨领域】🧪 上游体检通知通道自测**\n\n"
@@ -972,7 +1137,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     report = analyze(ctx, prices, cfg, constants, prev_costs=prev_costs)
 
     if as_json:
-        out = {k: report[k] for k in ("checked_at", "issues", "margins",
+        out = {k: report[k] for k in ("checked_at", "balance", "probes",
+                                       "probe_recovered", "issues", "margins",
                                        "price_changes", "n_active", "n_priced",
                                        "thresholds")}
         print(json.dumps(out, ensure_ascii=False, indent=2, default=str))

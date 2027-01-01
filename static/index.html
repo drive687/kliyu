@@ -37,21 +37,27 @@
       var hash = location.hash || "";
       var chat = /^#\/chat\/(\d+)$/.exec(hash);
       var phone = /^#\/phone\/(\d+)$/.exec(hash);
+      var profile = /^#\/profile\/(\d+)$/.exec(hash);
+      // 这几份列表/模型目录几乎每个登录后的页面都会用；和 app.js 的下载并行，
+      // 不再等脚本执行完才串行请求。
+      warm("/api/models");
+      warm("/api/personas");
+      warm("/api/worlds");
+      if (window.matchMedia && window.matchMedia("(max-width: 760px)").matches) {
+        warm("/api/me/ui-prefs");
+        warm("/api/favorites");
+      }
       if (chat) {
-        warm("/api/personas");
-        warm("/api/personas/" + chat[1]);
-        warm("/api/models");
+        warm("/api/personas/" + chat[1] + "?message_limit=80&omit_source=1");
       } else if (phone) {
         warm("/api/personas/" + phone[1] + "/phone");
-      } else if (hash.indexOf("#/world") === 0) {
-        warm("/api/worlds");
-        warm("/api/models");
+        warm("/api/personas/" + phone[1] + "/phone/contacts");
+      } else if (profile) {
+        warm("/api/personas/" + profile[1] + "?light=1");
       } else if (hash === "" || hash === "#" || hash === "#/") {
-        warm("/api/personas");
-        warm("/api/models");
         var last = 0;
         try { last = Number(localStorage.getItem("ky_last_persona_id") || 0); } catch (e) {}
-        if (last > 0) warm("/api/personas/" + last);
+        if (last > 0) warm("/api/personas/" + last + "?message_limit=80&omit_source=1");
       } else if (hash === "#/recharge") {
         warm("/api/orders");
         warm("/api/ledger");
@@ -68,13 +74,13 @@
     warmRoute();
   })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=0.12.177">
-  <link rel="stylesheet" href="/static/square-v3.css?v=0.12.177">
-  <link rel="stylesheet" href="/static/phone.css?v=0.12.177">
-  <link rel="stylesheet" href="/static/proactive.css?v=0.12.177">
-  <link rel="stylesheet" href="/static/world.css?v=0.12.177">
-  <link rel="stylesheet" href="/static/theme-dark.css?v=0.12.177">
-  <link rel="stylesheet" href="/static/qq-mobile.css?v=0.12.177">
+  <link rel="stylesheet" href="/static/styles.css?v=0.12.179">
+  <link rel="stylesheet" href="/static/square-v3.css?v=0.12.179">
+  <link rel="stylesheet" href="/static/phone.css?v=0.12.179">
+  <link rel="stylesheet" href="/static/proactive.css?v=0.12.179">
+  <link rel="stylesheet" href="/static/world.css?v=0.12.179">
+  <link rel="stylesheet" href="/static/theme-dark.css?v=0.12.179">
+  <link rel="stylesheet" href="/static/qq-mobile.css?v=0.12.179">
 </head>
 <body>
   <div id="top-notice" class="top-notice" role="note" aria-label="置顶公告" hidden>
@@ -168,11 +174,11 @@
     <div class="loading">跨领域需要启用 JavaScript 才能使用。</div>
   </noscript>
 
-  <script src="/static/qq-mobile.js?v=0.12.177"></script>
-  <script src="/static/app.js?v=0.12.177"></script>
-  <script src="/static/phone.js?v=0.12.177"></script>
-  <script src="/static/proactive.js?v=0.12.177"></script>
-  <script src="/static/world.js?v=0.12.177"></script>
+  <script src="/static/qq-mobile.js?v=0.12.179"></script>
+  <script src="/static/app.js?v=0.12.179"></script>
+  <script src="/static/phone.js?v=0.12.179"></script>
+  <script src="/static/proactive.js?v=0.12.179"></script>
+  <script src="/static/world.js?v=0.12.179"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", function () {
