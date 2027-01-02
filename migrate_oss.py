@@ -97,7 +97,7 @@ def main():
             if parsed:
                 pref_jobs.append((int(r["user_id"]), field, parsed))
 
-    total_bytes = sum(len(x[3]) for x in blob_jobs) + sum(len(x[2][1]) for x in user_jobs)
+    total_bytes = sum(len(x[3]) for x in blob_jobs) + sum(len(x[1][1]) for x in user_jobs)
     total_bytes += sum(len(x[2][1]) for x in persona_jobs) + sum(len(x[2][1]) for x in pref_jobs)
     print("plan: blobs=%d users=%d persona_fields=%d ui_pref_fields=%d bytes=%d" % (
         len(blob_jobs), len(user_jobs), len(persona_jobs), len(pref_jobs), total_bytes))
