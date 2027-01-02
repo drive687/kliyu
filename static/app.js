@@ -199,6 +199,200 @@
     return item.p;
   }
 
+  // ---------------------------------------------------------------------
+  // 0.12.194 · 首屏快照秒开（stale-while-revalidate）
+  // 只对只读 GET 的 JSON 做 localStorage 快照。每次打开页面，同一条路径的
+  // 第一次请求先用快照立即返回，同时后台拉实时数据、回来后悄悄更新界面。
+  // 每条路径每次页面加载只用一次快照：后面的刷新/轮询照常走网络，不会卡旧值。
+  // ---------------------------------------------------------------------
+  var SNAP_PREFIX = "ky_snap_v1:";
+  var SNAP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+  var SNAP_MAX_CHARS = 400000;
+  var snapshotUsed = {};
+  var snapshotRevalidating = {};
+  // 本页一旦发生写操作（发消息、改设置……），后面的 GET 就不再拿快照当先手，照常走网络。
+  var snapshotLocked = false;
+  var SNAPSHOT_PATH_RES = [
+    /^\/api\/me$/,
+    /^\/api\/me\/ui-prefs$/,
+    /^\/api\/models$/,
+    /^\/api\/pricing$/,
+    /^\/api\/image-models$/,
+    /^\/api\/personas$/,
+    /^\/api\/worlds$/,
+    /^\/api\/favorites$/,
+    /^\/api\/worlds\/\d+(?:\?.*)?$/,
+    /^\/api\/moments(?:\?.*)?$/,
+    /^\/api\/personas\/\d+(?:\?.*)?$/,
+    /^\/api\/personas\/\d+\/(?:phone(?:\/[^?]*)?|proactive|moments)(?:\?.*)?$/
+  ];
+
+  function snapshotAllowed(path) {
+    if (typeof path !== "string") return false;
+    for (var i = 0; i < SNAPSHOT_PATH_RES.length; i++) {
+      if (SNAPSHOT_PATH_RES[i].test(path)) return true;
+    }
+    return false;
+  }
+
+  function snapshotLoad(path) {
+    if (!snapshotAllowed(path)) return null;
+    try {
+      var raw = localStorage.getItem(SNAP_PREFIX + path);
+      if (!raw) return null;
+      var obj = JSON.parse(raw);
+      if (!obj || typeof obj.t !== "number" || Date.now() - obj.t > SNAP_MAX_AGE_MS) return null;
+      if (Date.now() - obj.t < -3600000) return null; // 时钟异常就当没有
+      return obj;
+    } catch (e) { return null; }
+  }
+
+  function snapshotSave(path, data) {
+    if (!snapshotAllowed(path) || data === undefined) return;
+    try {
+      var text = JSON.stringify({ t: Date.now(), d: data });
+      if (text.length > SNAP_MAX_CHARS) { localStorage.removeItem(SNAP_PREFIX + path); return; }
+      localStorage.setItem(SNAP_PREFIX + path, text);
+      snapshotPrune();
+    } catch (e) {
+      try { snapshotClearAll(); } catch (e2) {}
+    }
+  }
+
+  // 快照总量太大时（localStorage 才 5MB），按时间丢掉最旧的，留出空间。
+  function snapshotPrune() {
+    try {
+      var keys = [];
+      var total = 0;
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (!k || k.indexOf(SNAP_PREFIX) !== 0) continue;
+        total += k.length + (localStorage.getItem(k) || "").length;
+        keys.push(k);
+      }
+      if (total <= 2500000) return;
+      keys.sort(function (a, b) {
+        var ta = 0, tb = 0;
+        try { ta = JSON.parse(localStorage.getItem(a) || "{}").t || 0; } catch (e) {}
+        try { tb = JSON.parse(localStorage.getItem(b) || "{}").t || 0; } catch (e) {}
+        return ta - tb;
+      });
+      for (var j = 0; j < keys.length && total > 1500000; j++) {
+        total -= keys[j].length + (localStorage.getItem(keys[j]) || "").length;
+        localStorage.removeItem(keys[j]);
+      }
+    } catch (e) {}
+  }
+
+  function snapshotClearAll() {
+    try {
+      var dead = [];
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf(SNAP_PREFIX) === 0) dead.push(k);
+      }
+      for (var j = 0; j < dead.length; j++) localStorage.removeItem(dead[j]);
+    } catch (e) {}
+    snapshotUsed = {};
+    snapshotRevalidating = {};
+  }
+
+  // 用快照渲染后，后台拉同一路径的实时数据；回来更新快照并悄悄重绘。
+  function snapshotRevalidate(path, prefetched) {
+    if (snapshotRevalidating[path]) return snapshotRevalidating[path];
+    var p = prefetched || fetch(path, { credentials: "same-origin" });
+    var req = p.then(function (res) {
+      if (!res) throw new Error("no response");
+      if (res.status === 401 || res.status === 403) {
+        snapshotClearAll(); // 登录失效（快照还在、会话已过期）
+        throw new Error("unauthorized");
+      }
+      if (!res.ok) throw new Error("http " + res.status);
+      return res.text();
+    }).then(function (text) {
+      var data = text ? JSON.parse(text) : null;
+      snapshotSave(path, data);
+      snapshotFreshApply(path, data);
+      return data;
+    }).catch(function () {}).then(function () {
+      delete snapshotRevalidating[path];
+    });
+    snapshotRevalidating[path] = req;
+    return req;
+  }
+
+  function snapshotRefreshBalanceTexts() {
+    if (!state.user) return;
+    var amount = money(state.user.balance_cents);
+    try {
+      var top = document.querySelectorAll(".top-balance");
+      for (var i = 0; i < top.length; i++) top[i].textContent = "钱包 " + amount;
+      var side = document.querySelectorAll(".sq-user-link small");
+      for (var j = 0; j < side.length; j++) side[j].textContent = "钱包 " + amount;
+      var mob = document.querySelectorAll(".qqm-balance-val");
+      for (var k = 0; k < mob.length; k++) mob[k].textContent = amount;
+      var wb = document.getElementById("wallet-balance");
+      if (wb) wb.textContent = amount;
+    } catch (e) {}
+  }
+
+  // 快照数据回来了 → 把当前屏幕能安全更新的地方悄悄更新（不重进页面、不动输入框）
+  function snapshotFreshApply(path, data) {
+    if (!data) return;
+    if (path === "/api/me") {
+      if (!data.user) {
+        snapshotClearAll();
+        state.user = null;
+        state.personasLoaded = false;
+        route();
+        return;
+      }
+      state.user = data.user;
+      if (data.signup_bonus) state.signupBonus = data.signup_bonus;
+      snapshotRefreshBalanceTexts();
+      return;
+    }
+    if (path === "/api/personas") {
+      if (!Array.isArray(data.items)) return;
+      state.personas = data.items;
+      state.personasLoaded = true;
+      if (document.getElementById("roster-area")) renderRosterArea();
+      if (window.KYQQMobile && window.KYQQMobile.isMobile()) {
+        if (document.getElementById("qqm-msg-list")) window.KYQQMobile.renderMessages(app);
+        else if (document.getElementById("qqm-contact-list")) window.KYQQMobile.renderContacts(app);
+      }
+      return;
+    }
+    if (path === "/api/worlds") {
+      if (!Array.isArray(data.items)) return;
+      state.worlds = data.items;
+      state.worldsLoaded = true;
+      if (document.getElementById("roster-area")) renderRosterArea();
+      if (window.KYQQMobile && window.KYQQMobile.isMobile()) {
+        if (document.getElementById("qqm-msg-list")) window.KYQQMobile.renderMessages(app);
+        else if (document.getElementById("qqm-contact-list")) window.KYQQMobile.renderContacts(app);
+      }
+      return;
+    }
+    var cm = /^\/api\/personas\/(\d+)\?/.exec(path);
+    if (cm && /(?:message_limit|omit_source)=/.test(path)) {
+      var pid = Number(cm[1]);
+      var chat = state.chat;
+      if (!chat || Number(chat.personaId) !== pid) return;
+      if (chat.streaming || state.chatSending[String(pid)]) return; // 正在发/收，别覆盖
+      if (!Array.isArray(data.messages)) return;
+      if (data.persona) chat.persona = data.persona;
+      applyChatSnapshot(chat, {
+        messages: data.messages,
+        message_total: data.message_total,
+        has_more_messages: data.has_more_messages,
+        chat_busy: data.chat_busy
+      });
+      try { rememberActiveChat(); } catch (e) {}
+      return;
+    }
+  }
+
   function api(path, options) {
     var opts = Object.assign({}, options || {});
     // 0.12.131：世界模块调用 api(path, {body: 对象})（0.12.126 起这样写，见 world.js 的
@@ -221,6 +415,15 @@
     }
     var usePrefetch = (!opts.method || opts.method === "GET") && !opts.body && !opts.headers &&
       !opts.signal && !opts.priority;
+    // 0.12.194：只读 GET 第一次先用快照秒开；后台再拉真数据（预取还在就直接用它）。
+    if (usePrefetch && !snapshotLocked && !snapshotUsed[path]) {
+      var snap = snapshotLoad(path);
+      if (snap) {
+        snapshotUsed[path] = true;
+        snapshotRevalidate(path, takeBootPrefetch(path));
+        return Promise.resolve(snap.d);
+      }
+    }
     var pending = usePrefetch ? takeBootPrefetch(path) : null;
     var request = pending ? pending.then(function (res) {
       // 预取可能发生在登录之前（401/403），这种不能复用，重新发正常请求。
@@ -239,6 +442,11 @@
           err.data = data || null;
           throw err;
         }
+        if (usePrefetch && snapshotAllowed(path)) {
+          snapshotUsed[path] = true;
+          snapshotSave(path, data);
+        }
+        if (String(opts.method || "GET").toUpperCase() !== "GET") snapshotLocked = true;
         return data;
       });
     }).catch(function (err) {
@@ -2831,6 +3039,8 @@
   }
 
   function resetChatCache() {
+    snapshotClearAll(); // 换账号 / 登录 / 退出：不能把上一个人的快照拿出来
+    snapshotLocked = false;
     state.chatCacheEpoch += 1;
     state.chatCache = {};
     state.chatCacheGen = {};
