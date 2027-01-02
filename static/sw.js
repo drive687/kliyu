@@ -15,6 +15,29 @@
 const VERSION = "kliyu-shell-hash-v1";
 const EXTRA_SHELL = ["/manifest.webmanifest"];
 
+// 从 index HTML 里挑出所有 /static/ 资源（含 ?v=），去重。
+function shellAssetUrls(html) {
+  var urls = EXTRA_SHELL.slice();
+  var re = /(?:href|src)="(\/static\/[^"]+\?v=[^"]+)"/g;
+  var m;
+  while ((m = re.exec(html))) {
+    if (urls.indexOf(m[1]) === -1) urls.push(m[1]);
+  }
+  return urls;
+}
+
+// 把缓存里还没有的 URL 补进来。内容哈希变了才会 miss（= 文件真改过）；
+// 没改过的 URL 不变，直接沿用旧缓存。
+function cacheMissingAssets(c, html) {
+  return Promise.all(shellAssetUrls(html).map(function (u) {
+    return c.match(u).then(function (hit) {
+      if (hit) return null;
+      // 默认 cache 模式：能命中浏览器 HTTP 缓存就不必再走一遍跨境网络。
+      return c.add(new Request(u)).catch(function () {});
+    });
+  }));
+}
+
 self.addEventListener("install", function (e) {
   e.waitUntil(
     caches.open(VERSION).then(function (c) {
@@ -30,12 +53,6 @@ self.addEventListener("install", function (e) {
             c.put("/", r.clone())
           ]).then(function (out) {
             var html = out[0];
-            var urls = EXTRA_SHELL.slice();
-            var re = /(?:href|src)="(\/static\/[^"]+)"/g;
-            var m;
-            while ((m = re.exec(html))) {
-              if (urls.indexOf(m[1]) === -1) urls.push(m[1]);
-            }
             if (!hadShell) {
               // 头一次装：页面正在/刚把静态资源下完，这里不再重复下一次。
               // 页面 load 以后会发 kliyu-cache-loaded，从 HTTP 缓存里搬进 Cache Storage。
@@ -43,13 +60,7 @@ self.addEventListener("install", function (e) {
             }
             // 升级：只补缓存里没有的 URL（内容哈希变了 = 这个文件真的改过）。
             // 没改过的文件 URL 不变，直接沿用旧缓存，不再整套重下。
-            return Promise.all(urls.map(function (u) {
-              return c.match(u).then(function (hit) {
-                if (hit) return null;
-                // 默认 cache 模式：能命中浏览器 HTTP 缓存就不必再走一遍跨境网络。
-                return c.add(new Request(u)).catch(function () {});
-              });
-            }));
+            return cacheMissingAssets(c, html);
           });
         });
       });
@@ -96,14 +107,21 @@ self.addEventListener("fetch", function (e) {
 
   if (req.mode === "navigate" || (req.headers.get("accept") || "").includes("text/html")) {
     // 先把缓存的应用壳交出去（毫秒级），网络在后台更新。没有缓存才等网络。
-    var fresh = fetch(req).then(function (r) {
-      if (!r || !r.ok) return r;
-      return caches.open(VERSION).then(function (c) {
-        return c.put("/index.html", r.clone());
-      }).catch(function () {}).then(function () { return r; });
-    });
     e.respondWith(
       caches.match("/index.html").then(function (cached) {
+        var fresh = fetch(req).then(function (r) {
+          if (!r || !r.ok) return r;
+          return caches.open(VERSION).then(function (c) {
+            return c.put("/index.html", r.clone()).then(function () {
+              if (!cached) return null;
+              // 0.12.193：还在用旧壳时顺手把新 index 里缺的资源拉好；
+              // 用户点「立即刷新」时新的 app.js 已经进缓存，不用当场等跨境下载。
+              return r.clone().text().then(function (html) {
+                return cacheMissingAssets(c, html);
+              }).catch(function () {});
+            }).then(function () { return r; });
+          }).catch(function () { return r; });
+        });
         if (cached) {
           e.waitUntil(fresh.then(function () {}, function () {}));
           return cached;
