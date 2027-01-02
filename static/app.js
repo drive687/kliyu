@@ -3467,7 +3467,8 @@
           memHTML +
           '<section class="memory-import-card">' +
             "<h2>导入其他平台的旧对话</h2>" +
-            '<p class="muted small">支持 .txt / .md / .json / .jsonl / .docx / .zip。只保存整理后的长期记忆，原文件不会保存。</p>' +
+            '<p class="muted small">支持 .txt / .md / .json / .jsonl / .docx / .zip，单个文件 24 MB 以内。只保存整理后的长期记忆，原文件不会保存。' +
+              '10 MB 的旧对话会自动分段整理，可能要等几分钟，请不要关闭页面。</p>' +
             '<div class="memory-actions">' +
               '<button type="button" class="btn btn-ghost" id="mem-file-btn">选择对话文件</button>' +
               '<input type="file" id="mem-file-input" accept=".txt,.md,.json,.jsonl,.docx,.zip,text/plain,text/markdown,application/json,application/zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>' +
@@ -3492,7 +3493,7 @@
           return;
         }
         fileBtn.disabled = true;
-        msg.textContent = "正在读入并整理……对话长的话要等一会。";
+        msg.textContent = "正在读入并整理……超长对话会分段整理，可能要等几分钟，请别关页面。";
         var reader = new FileReader();
         reader.onload = function () {
           api("/api/personas/" + pid + "/import-conversation", {
@@ -3500,9 +3501,10 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ filename: file.name, data: String(reader.result || "") })
           }).then(function (d) {
-            showToast(d.imported_messages
+            showToast((d.imported_messages
               ? "已读入 " + d.imported_messages + " 条对话，记忆已更新。"
-              : "已读入这段对话，记忆已更新。", 5200);
+              : "已读入这段对话，记忆已更新。") +
+              (d.segments > 1 ? "（分 " + d.segments + " 段整理）" : ""), 5200);
             renderMemory(pid);
           }).catch(function (err) {
             fileBtn.disabled = false;

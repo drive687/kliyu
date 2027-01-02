@@ -96,8 +96,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.178：跨年只给玩家自添且聊过的角色；文案用最便宜 DeepSeek Flash；不再生成新图。
-BUILD = "0.12.194-2027-01-02"
+# 0.12.195（仅 staging）：旧对话导入上限提到 10MB 文件（1200 万字文本）+ 超长对话分段整理。
+BUILD = "0.12.195-2027-01-02"
 # 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
 NEWYEAR_2027_AT = 1798732800
 # 0.12.178：跨年文案改用最便宜的 DeepSeek Flash（比 Gemini 3.8 Flash 便宜），
@@ -501,7 +501,13 @@ MAX_CHAT_IMAGE_BYTES = 6 * 1024 * 1024
 MAX_CHAT_IMAGE_REQUEST_BYTES = 8_000_000
 MAX_IMPORT_FILE_BYTES = 24 * 1024 * 1024
 MAX_IMPORT_REQUEST_BYTES = 40_000_000
-MAX_IMPORT_TEXT_CHARS = 500_000
+# 0.12.195（仅 staging 先验）：10MB 中文旧对话约 364 万字，原来的 50 万字文本上限
+# 会先把它拦住（文件 24MB / 请求 40MB 本来够）。文本上限放宽到 1200 万字，也够
+# 10MB 英文 JSON 过解析前的长度检查。超过 50 万字的对话由 _summarize_memory 分段整理，
+# 不会把几百万字一次性塞给模型。
+MAX_IMPORT_TEXT_CHARS = 12_000_000
+MEMORY_CHUNK_CHARS = 500_000
+MEMORY_CHUNK_WORKERS = 2
 
 # 账号、会话与计费
 COOKIE_NAME = "ky_session"
@@ -905,7 +911,7 @@ def extract_docx_text(raw: bytes) -> str:
     if not raw:
         raise ValueError("文件是空的。")
     if len(raw) > MAX_DOCX_BYTES:
-        raise ValueError("这个 .docx 太大了（最大 5 MB）。")
+        raise ValueError("这个 .docx 太大了（最大 10 MB）。")
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as zf:
             try:
@@ -2704,10 +2710,14 @@ def _memory_old_text(memory: Optional[Dict[str, Any]]) -> str:
     )
 
 
-def _summarize_memory(persona_name: str, old_memory: Optional[Dict[str, Any]], transcript: str,
-                      imported: bool = False) -> Optional[Dict[str, Any]]:
-    lead = ("以下是玩家从其他平台导出的旧对话，可能是这段时间之前发生的事。请把它和旧记忆合并，"
-            "重点保留关系、事件、承诺、事实，以及对话结束时停在哪里。\n\n" if imported else "")
+def _summarize_memory_once(persona_name: str, old_memory: Optional[Dict[str, Any]], transcript: str,
+                           imported: bool = False,
+                           lead_override: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    if lead_override is not None:
+        lead = lead_override
+    else:
+        lead = ("以下是玩家从其他平台导出的旧对话，可能是这段时间之前发生的事。请把它和旧记忆合并，"
+                "重点保留关系、事件、承诺、事实，以及对话结束时停在哪里。\n\n" if imported else "")
     user = (
         "角色名：" + (persona_name or "角色") + "\n\n"
         "【旧记忆】\n" + _memory_old_text(old_memory) + "\n\n"
@@ -2771,6 +2781,77 @@ def _summarize_memory(persona_name: str, old_memory: Optional[Dict[str, Any]], t
                 }]
         # 这个模型两次都不行 → 试链上的下一个模型
     return None
+
+
+def _split_memory_transcript(text: str, limit: int) -> List[str]:
+    """把超长旧对话切成每段 ≤ limit 字。优先在空行 / 换行处断开，尽量不切断一句话。"""
+    if len(text) <= limit:
+        return [text]
+    chunks: List[str] = []
+    pos = 0
+    n = len(text)
+    while pos < n:
+        end = min(n, pos + limit)
+        if end < n:
+            cut = text.rfind("\n\n", pos + limit // 2, end)
+            if cut < 0:
+                cut = text.rfind("\n", pos + limit // 2, end)
+            if cut > pos:
+                end = cut
+        piece = text[pos:end].strip()
+        if piece:
+            chunks.append(piece)
+        pos = end
+    return chunks
+
+
+def _summarize_memory(persona_name: str, old_memory: Optional[Dict[str, Any]], transcript: str,
+                      imported: bool = False) -> Optional[Dict[str, Any]]:
+    """整理长期记忆。超过 MEMORY_CHUNK_CHARS 的对话按时间顺序分段整理再合并。
+
+    0.12.195：旧对话导入上限放宽到 10MB 文件后，整段中文可达 350 万字以上，不能一次
+    塞给模型。先把原文按时间顺序切成 ≤50 万字的段，每段只整理本段；再把各段得到的
+    中间记忆卡按顺序交给模型合并成最终一张卡（state 取最后一段）。小对话仍走原来的
+    单次调用，行为不变。
+    """
+    if len(transcript) <= MEMORY_CHUNK_CHARS:
+        return _summarize_memory_once(persona_name, old_memory, transcript, imported=imported)
+    chunks = _split_memory_transcript(transcript, MEMORY_CHUNK_CHARS)
+    if len(chunks) <= 1:
+        return _summarize_memory_once(persona_name, old_memory, transcript, imported=imported)
+
+    def _one(item: Tuple[int, str]) -> Optional[Dict[str, Any]]:
+        idx, chunk = item
+        note = ("【分段 %d/%d】这是同一段旧对话按时间顺序分成的第 %d/%d 段。"
+                "只整理本段里出现的事，不要假设其他段的内容。\n\n"
+                % (idx, len(chunks), idx, len(chunks)))
+        try:
+            return _summarize_memory_once(persona_name, None, note + chunk, imported=imported)
+        except Exception:
+            traceback.print_exc()
+            return None
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(MEMORY_CHUNK_WORKERS, len(chunks))) as ex:
+        partials = list(ex.map(_one, list(enumerate(chunks, 1))))
+    if any(p is None for p in partials):
+        print("memory update chunk failed: ok=%d/%d" % (
+            sum(1 for p in partials if p is not None), len(chunks)), flush=True)
+        return None
+
+    notes = []
+    for i, mem in enumerate(partials, 1):
+        notes.append("【第 %d/%d 段 · 整理结果】\n%s" % (i, len(chunks), _memory_old_text(mem)))
+    merged = (
+        "下面不是旧对话原文，是按时间顺序分段整理同一段旧对话得到的 %d 张中间记忆卡。"
+        "请把它们合并成一张最终记忆卡。state 必须接上最后一段（第 %d 段）的当前状态，"
+        "前面各段只用于补全 summary / facts。\n\n" % (len(chunks), len(chunks))
+        + "\n\n".join(notes)
+    )
+    lead = ("以下是玩家从其他平台导出的旧对话的分段整理结果。请把它和旧记忆合并，"
+            "重点保留关系、事件、承诺、事实，以及对话结束时停在哪里。\n\n" if imported else "")
+    return _summarize_memory_once(persona_name, old_memory, merged, imported=imported,
+                                  lead_override=lead)
 
 
 def _conversation_content_text(content: Any) -> str:
@@ -2939,7 +3020,7 @@ def parse_conversation_export(filename: str, raw: bytes, persona_name: str) -> L
         return out
     text = raw.decode("utf-8-sig", "replace")
     if len(text) > MAX_IMPORT_TEXT_CHARS:
-        raise ValueError("对话记录太长了（最多 %d 字）。" % MAX_IMPORT_TEXT_CHARS)
+        raise ValueError("对话记录太长了（最多 %s 字）。" % "{:,}".format(MAX_IMPORT_TEXT_CHARS))
     if name.endswith((".json", ".jsonl")):
         try:
             if name.endswith(".jsonl"):
@@ -6815,7 +6896,7 @@ class Handler(BaseHTTPRequestHandler):
             if not raw:
                 raise ApiError(400, "文件是空的。")
             if len(raw) > MAX_IMPORT_FILE_BYTES:
-                raise ApiError(413, "这个文件太大了（最多 12 MB）。")
+                raise ApiError(413, "这个文件太大了（最多 24 MB）。")
             try:
                 pairs = parse_conversation_export(filename, raw, name)
             except zipfile.BadZipFile:
@@ -6835,7 +6916,7 @@ class Handler(BaseHTTPRequestHandler):
         elif text_override:
             raw_text = text_override.strip()
             if len(raw_text) > MAX_IMPORT_TEXT_CHARS:
-                raise ApiError(413, "对话记录太长了（最多 %d 字）。" % MAX_IMPORT_TEXT_CHARS)
+                raise ApiError(413, "对话记录太长了（最多 %s 字）。" % "{:,}".format(MAX_IMPORT_TEXT_CHARS))
             pairs = parse_conversation_export("conversation.txt", raw_text.encode("utf-8"), name)
         else:
             raise ApiError(400, "没有收到对话文件。")
@@ -6849,13 +6930,14 @@ class Handler(BaseHTTPRequestHandler):
         if len(imported_transcript) < 20:
             raise ApiError(400, "没有识别到对话内容。可以发 .txt / .md / .json / .docx / .zip。")
         if len(imported_transcript) > MAX_IMPORT_TEXT_CHARS:
-            raise ApiError(413, "对话记录太长了（最多 %d 字）。" % MAX_IMPORT_TEXT_CHARS)
+            raise ApiError(413, "对话记录太长了（最多 %s 字）。" % "{:,}".format(MAX_IMPORT_TEXT_CHARS))
 
         local_transcript = _memory_transcript(local_rows, name)
         parts = ["【其他平台导出的旧对话】\n" + imported_transcript]
         if local_transcript:
             parts.append("【本账号里尚未整理的对话】\n" + local_transcript)
         transcript = "\n\n".join(parts)
+        import_segments = len(_split_memory_transcript(transcript, MEMORY_CHUNK_CHARS))
         new_memory = _summarize_memory(name, old_memory, transcript, imported=True)
         if not new_memory:
             log_upstream_502("memory_import", [MEMORY_MODEL],
@@ -6866,7 +6948,8 @@ class Handler(BaseHTTPRequestHandler):
             save_memory(conn, pid, new_memory, current_max)
         return self.send_json(200, {
             "ok": True, "imported_messages": imported_count,
-            "chars": len(imported_transcript), "memory": new_memory,
+            "chars": len(imported_transcript), "segments": import_segments,
+            "memory": new_memory,
         })
 
     def api_upload_image(self, pid: int) -> None:
