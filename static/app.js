@@ -2177,7 +2177,7 @@
         (m.badge ? " · " + esc(m.badge) : "") + "</option>";
     }).join("");
     dialog.innerHTML = '<div class="image-sheet">' +
-      '<div class="export-head"><p class="eyebrow">生成插画 · 7 个模型可选 · 按张/按次收费</p>' +
+      '<div class="export-head"><p class="eyebrow">生成插画 · ' + models.length + ' 个模型可选 · 按张/按次收费</p>' +
         '<button type="button" class="sheet-close" id="image-close" aria-label="关闭">×</button></div>' +
       "<h2>想画什么？</h2>" +
       '<p class="image-charge-note"><strong>收费提醒：</strong>点「确认生成」才按当前所选模型扣一次；失败退回。下方价格是当前实价。聊天里 TA 自动发图用默认的 GPT Image 2.6 · 1K。文档导出和图纸渲染不收费。</p>' +

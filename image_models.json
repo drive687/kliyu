@@ -208,5 +208,8 @@
         }
       ]
     }
+  ],
+  "disabled_models": [
+    "seedream-5.5"
   ]
 }

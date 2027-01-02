@@ -1031,8 +1031,9 @@ def analyze(
     # 每个 SKU 写一条 — 自动跟价会按变体一一对应改 price_cents。
     if image_catalog_data.get("models") and mojo_usable:
         img_costs, bad_skus = mojo_pricing.image_cost_map(image_catalog_data, mojo_pricing_data)
+        image_disabled = set(str(x) for x in (image_catalog_data.get("disabled_models") or []))
         for im in image_catalog_data.get("models") or []:
-            if not isinstance(im, dict):
+            if not isinstance(im, dict) or str(im.get("id") or "") in image_disabled:
                 continue
             mid = str(im.get("id") or "")
             for variant in im.get("variants") or []:

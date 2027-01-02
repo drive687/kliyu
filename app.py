@@ -95,7 +95,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
 )
 
 # 0.12.178：跨年只给玩家自添且聊过的角色；文案用最便宜 DeepSeek Flash；不再生成新图。
-BUILD = "0.12.184-2027-01-02"
+BUILD = "0.12.185-2027-01-02"
 # 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
 NEWYEAR_2027_AT = 1798732800
 # 0.12.178：跨年文案改用最便宜的 DeepSeek Flash（比 Gemini 3.8 Flash 便宜），
@@ -226,6 +226,12 @@ DISABLED_CHAT_MODELS = {
     "gemini-3.8-flash", "gemini-4-neon", "gpt-6-astra", "claude-sonnet-5-5",
     "gemini-4-hydrogen", "mimo-v2.6-pro", "gpt-6.3-astra", "kimi-k3.1-pro",
     "glm-5.3", "deepseek-flash", "deepseek-v4-pro",
+    # 2027-01-02 15:xx 可用性巡检后先在测试环境下架（生产未动）。
+    # gemini-4-argon 真实长提示词 thinking 耗尽 4096 max_tokens 返回空；
+    # claude-sonnet-5 真实提示词连续两次 2400 max_tokens 用尽仍无正文；
+    # grok-4.6/4.7 presencePenalty 400；kimi-k3-1-pro 只允许 top_p=.95。
+    "gemini-4-argon", "grok-4.6", "grok-4.7", "claude-sonnet-5",
+    "kimi-k3-1-pro-261024",
 }
 if CHAT_MODEL in DISABLED_CHAT_MODELS:
     # 旧 app.env 可能还写着已经下架的 claude-sonnet-5-5；不能让它变成“默认不可用”。
@@ -5178,7 +5184,7 @@ class Handler(BaseHTTPRequestHandler):
                     "mojo_api_base": MOJO_API_BASE,
                     "mojo_chat_model_count": len(MOJO_CHAT_MODELS),
                     "image_model_default": image_models.default_model_and_variant()[0],
-                    "image_model_count": len(image_models.load().get("models") or []),
+                    "image_model_count": len(image_models.public_payload().get("models") or []),
                     "free_parse_enabled": bool(FREE_PARSE_ENABLED),
                 },
             )

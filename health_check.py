@@ -167,8 +167,11 @@ def check():
     try:
         st, d = http_json(SITE + "/api/image-models")
         imag = d.get("models") or []
-        if len(imag) != 7:
-            add("image_models_count", "/api/image-models 有 %d 个，应为 7" % len(imag))
+        expected_n = health.get("image_model_count") if isinstance(health, dict) else None
+        if not imag:
+            add("image_models_count", "/api/image-models 没有图片模型")
+        elif expected_n is not None and len(imag) != expected_n:
+            add("image_models_count", "/api/image-models 有 %d 个，health 说有 %s 个" % (len(imag), expected_n))
         if not any(x.get("id") == d.get("default_model") for x in imag):
             add("image_models_default", "图片默认模型不在列表里")
         if any(not x.get("note") or not x.get("variants") for x in imag):

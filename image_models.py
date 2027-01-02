@@ -29,9 +29,10 @@ def load() -> Dict[str, Any]:
 def public_payload() -> Dict[str, Any]:
     """API-safe projection (no upstream cost information)."""
     data = load()
+    disabled = set(str(x) for x in (data.get("disabled_models") or []))
     models: List[Dict[str, Any]] = []
     for m in data.get("models") or []:
-        if not isinstance(m, dict):
+        if not isinstance(m, dict) or str(m.get("id") or "") in disabled:
             continue
         item = {
             "id": m.get("id"),
@@ -64,6 +65,9 @@ def public_payload() -> Dict[str, Any]:
 
 def get_model(model_id: str, catalog: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
     data = catalog if catalog is not None else load()
+    disabled = set(str(x) for x in (data.get("disabled_models") or []))
+    if str(model_id or "") in disabled:
+        return None
     for m in data.get("models") or []:
         if isinstance(m, dict) and str(m.get("id") or "") == str(model_id or ""):
             return m
