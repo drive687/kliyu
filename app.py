@@ -19,6 +19,7 @@ import io
 import json
 import math
 import os
+import random
 import re
 import secrets
 import smtplib
@@ -96,8 +97,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
     r"<zh(?:\s[^<>\n]{0,40})?>([\s\S]*?)(?:</zh\s*>|$)", re.I
 )
 
-# 0.12.195（仅 staging）：旧对话导入上限提到 10MB 文件（1200 万字文本）+ 超长对话分段整理。
-BUILD = "0.12.195-2027-01-02"
+# 0.12.196（仅 staging）：朋友圈 UI 改版 + 角色按人设自动发朋友圈。
+BUILD = "0.12.196-2027-01-02"
 # 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
 NEWYEAR_2027_AT = 1798732800
 # 0.12.178：跨年文案改用最便宜的 DeepSeek Flash（比 Gemini 3.8 Flash 便宜），
@@ -1322,6 +1323,20 @@ CREATE TABLE IF NOT EXISTS moments_images (
     image BLOB NOT NULL,
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS persona_moment_schedules (
+    persona_id INTEGER PRIMARY KEY,
+    owner_id INTEGER NOT NULL,
+    cadence_hours INTEGER NOT NULL DEFAULT 24,
+    cadence_label TEXT NOT NULL DEFAULT '',
+    cadence_reason TEXT NOT NULL DEFAULT '',
+    next_at INTEGER NOT NULL DEFAULT 0,
+    last_at INTEGER NOT NULL DEFAULT 0,
+    last_post_id INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_pms_next ON persona_moment_schedules(next_at);
+CREATE INDEX IF NOT EXISTS idx_pms_owner ON persona_moment_schedules(owner_id);
 """
 
 
@@ -1486,6 +1501,22 @@ def init_db() -> None:
             conn.execute("ALTER TABLE moments_comments ADD COLUMN reply_to_comment_id INTEGER NOT NULL DEFAULT 0")
         if "persona_id" not in mccols:
             conn.execute("ALTER TABLE moments_comments ADD COLUMN persona_id INTEGER NOT NULL DEFAULT 0")
+        # 0.12.196：角色自动发朋友圈 + 跨领域成本账（旧的 moments_posts 没有这些列）。
+        mpcols = {r[1] for r in conn.execute("PRAGMA table_info(moments_posts)").fetchall()}
+        for _col, _ddl in (
+            ("source", "ALTER TABLE moments_posts ADD COLUMN source TEXT NOT NULL DEFAULT ''"),
+            ("model", "ALTER TABLE moments_posts ADD COLUMN model TEXT NOT NULL DEFAULT ''"),
+            ("prompt_tokens", "ALTER TABLE moments_posts ADD COLUMN prompt_tokens INTEGER NOT NULL DEFAULT 0"),
+            ("completion_tokens", "ALTER TABLE moments_posts ADD COLUMN completion_tokens INTEGER NOT NULL DEFAULT 0"),
+            ("cached_tokens", "ALTER TABLE moments_posts ADD COLUMN cached_tokens INTEGER NOT NULL DEFAULT 0"),
+            ("cost_cents", "ALTER TABLE moments_posts ADD COLUMN cost_cents INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if _col not in mpcols:
+                conn.execute(_ddl)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_moments_posts_source "
+            "ON moments_posts(source, created_at)"
+        )
         phone_engine.init_phone_schema(conn)
         phone_engine.reap_expired_phone_holds(conn)
         proactive_engine.init_proactive_schema(conn)
@@ -1870,6 +1901,7 @@ def list_personas(conn: sqlite3.Connection, owner_id: int) -> List[Dict[str, Any
     for r in rows:
         card = card_from_row(r)
         pid_int = int(r["id"])
+        appear = public_appearance(pid_int, parse_appearance(r["appearance"]))
         out.append(
             {
                 "id": pid_int,
@@ -1884,7 +1916,8 @@ def list_personas(conn: sqlite3.Connection, owner_id: int) -> List[Dict[str, Any
                 "last_content": clean_text(r["last_content"], 90),
                 "updated_at": r["updated_at"],
                 "created_at": r["created_at"],
-                "avatar": public_appearance(pid_int, parse_appearance(r["appearance"])).get("avatar", ""),
+                "avatar": appear.get("avatar", ""),
+                "background_image": appear.get("background_image", ""),
                 "linked_worlds": linked_map.get(pid_int, []),
             }
         )
@@ -3660,10 +3693,19 @@ PHOTO_NEGATIVE_PROMPT = (
 # 角色自己会发的日常文案（可以带图）。
 MOMENT_MODEL = os.environ.get("KY_MOMENT_MODEL") or "gpt-6.2-sol"
 MOMENT_FALLBACK_MODEL = os.environ.get("KY_MOMENT_FALLBACK_MODEL") or "gpt-6-sol"
+# 0.12.196：角色按人设自动发朋友圈。只给“真的聊过”（至少一条玩家消息）的角色排期，
+# 免得给 1.6 万个没聊过的示例角色白烧 token；每个用户 24 小时最多自动发 6 条。
+MOMENT_AUTO_TICK_SEC = 60
+MOMENT_AUTO_START_DELAY_SEC = 45
+MOMENT_AUTO_BATCH = 6
+MOMENT_AUTO_PER_USER_24H = 6
+MOMENT_AUTO_RETRY_SEC = 1800
+MOMENT_CADENCE_MIN_HOURS = 4
+MOMENT_CADENCE_MAX_HOURS = 168
 MOMENT_PROMPT = """你是「跨领域」的角色朋友圈文案作者。请根据下面的角色卡，以这个角色本人的口吻，写一条 TA 自己今天发在朋友圈的动态。
 
 只输出一个 JSON 对象，不要解释、不要 Markdown、不要代码围栏：
-{"text": "动态正文", "location": "地点（不知道就空）", "image": "配图描述（可以空）"}
+{"text": "动态正文", "location": "地点（不知道就空）", "image": "配图描述（可以空）", "cadence_hours": 24}
 
 要求：
 1. text 就像真人在朋友圈随手发的：一件今天发生的小事、看到/听到/吃到的具体东西、一个念头或一句自语；1–4 句，40–200 字。
@@ -3671,7 +3713,8 @@ MOMENT_PROMPT = """你是「跨领域」的角色朋友圈文案作者。请根�
 3. 以角色本人口吻写（第一人称或省略主语的随手口吻都行）；不要替玩家说话，不要编造玩家做过的事。
 4. 不要总结升华、不要鸡汤、不要“今天也要加油”一类模板；少用感叹号和 emoji。
 5. image 写一句能配这条动态的画面描述（不要出现角色姓名）；没想好配图就留空字符串。
-6. 不要提到这是 AI / 朋友圈 / 平台，不要问问题。"""
+6. 不要提到这是 AI / 朋友圈 / 平台，不要问问题。
+7. cadence_hours 按这个角色的人设估一个“自己发朋友圈的频率”：4–168 的整数小时。话多、外向、爱分享、需要营业 → 偏短（4–12）；普通人 → 16–36；话少、慢热、高冷 → 48–168。只作调度参考，不要写进正文。"""
 
 _MOMENT_CARD_FIELDS = (
     "name", "type", "gender", "age", "relation", "personality", "voice",
@@ -3708,9 +3751,11 @@ def generate_persona_moment(card: Dict[str, Any], when: Optional[int] = None) ->
     for model in moment_chain():
         messages = list(base_messages)
         for attempt in range(2):
+            usage_box: Dict[str, int] = {}
             try:
                 raw = upstream_text(messages, model, max_tokens=2000,
-                                    temperature=0.9 if attempt == 0 else 0.6, timeout=120)
+                                    temperature=0.9 if attempt == 0 else 0.6, timeout=120,
+                                    usage=usage_box)
             except UpstreamTransportError as e:
                 print("moment generate failed (transport): model=%s %s" % (model, str(e)[:160]),
                       flush=True)
@@ -3721,11 +3766,30 @@ def generate_persona_moment(card: Dict[str, Any], when: Optional[int] = None) ->
             data = extract_json_object(raw)
             text = clean_text(data.get("text") if isinstance(data, dict) else "", 400)
             if text:
+                pt = int(usage_box.get("prompt_tokens") or 0)
+                ct = int(usage_box.get("completion_tokens") or 0)
+                if not pt:
+                    pt = approx_tokens(MOMENT_PROMPT + "\n" + user)
+                if not ct:
+                    ct = approx_tokens(raw)
+                cached = int(usage_box.get("cached_tokens") or 0)
+                try:
+                    cadence = int(data.get("cadence_hours"))
+                except Exception:
+                    cadence = 0
+                if cadence:
+                    cadence = max(MOMENT_CADENCE_MIN_HOURS, min(MOMENT_CADENCE_MAX_HOURS, cadence))
                 return {
                     "text": text,
                     "location": clean_text(data.get("location"), 60),
                     "image": clean_text(data.get("image"), 200),
                     "model": model,
+                    "prompt_tokens": pt,
+                    "completion_tokens": ct,
+                    "cached_tokens": cached,
+                    "cost_cents": token_cost_cents(model, pt, ct, cached),
+                    "usage_source": "actual" if usage_box.get("prompt_tokens") else "estimate",
+                    "cadence_hours": cadence or None,
                 }
             if attempt == 0:
                 messages = messages + [{
@@ -3733,6 +3797,42 @@ def generate_persona_moment(card: Dict[str, Any], when: Optional[int] = None) ->
                     "content": "请只输出一个严格合法的 JSON 对象，包含 text / location / image 三个字段。",
                 }]
     return None
+
+
+# 0.12.196：按人设推“发朋友圈的频率”。先看角色卡里有没有明显的外向 / 安静线索，
+# 再按角色名 + id 做稳定的小抖动（同一个角色每次算出来一样，不同角色错开）。
+_MOMENT_CADENCE_HIGH_WORDS = (
+    "外向", "活泼", "开朗", "话痨", "话多", "爱分享", "分享欲", "热情", "热闹",
+    "社牛", "社交", "元气", "阳光", "幽默", "段子", "碎碎念", "爱玩", "爱记录",
+    "表达欲", "博主", "主播", "营业", "爱拍照", "喜欢拍照",
+)
+_MOMENT_CADENCE_LOW_WORDS = (
+    "内向", "安静", "高冷", "冷淡", "寡言", "话少", "沉默", "慢热", "独来独往",
+    "孤僻", "低调", "克制", "冷静", "沉稳", "不爱说话", "少言", "懒得说", "闷",
+)
+
+
+def moment_cadence_for_card(card: Dict[str, Any], persona_id: int = 0) -> Tuple[int, str, str]:
+    """根据角色卡估一个发朋友圈的小时间隔（小时），返回 (hours, label, reason)。"""
+    if not isinstance(card, dict):
+        return 24, "日常", "default"
+    parts: List[str] = []
+    for key in ("personality", "tagline", "voice", "background", "scenario",
+                "goal_now", "attitude", "body"):
+        val = card.get(key)
+        if isinstance(val, list):
+            parts.extend(str(x) for x in val)
+        elif val:
+            parts.append(str(val))
+    text = " ".join(parts)
+    score = (sum(text.count(w) for w in _MOMENT_CADENCE_HIGH_WORDS)
+             - sum(text.count(w) for w in _MOMENT_CADENCE_LOW_WORDS))
+    seed = sum(ord(ch) for ch in str(card.get("name") or "")) + int(persona_id or 0) * 7
+    if score >= 2:
+        return 6 + seed % 5, "爱分享", "外向/爱分享 → 6–10 小时一条"
+    if score <= -2:
+        return 48 + seed % 49, "偶尔发", "话少/安静 → 48–96 小时一条"
+    return 18 + seed % 19, "日常", "普通 → 18–36 小时一条"
 
 
 # 0.12.173 · 玩家发动态后：互动过的角色按自己的角色卡自动点赞 / 评论 / 点赞+评论。
@@ -9871,14 +9971,20 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 tag = ("关联角色 · " + job["wname"]) if job["wname"] else ""
                 conn.execute(
-                    "INSERT INTO moments_posts(user_id, author_type, persona_id, world_id, author_name, tag, text, images_json, location, likes_json, liked_by_me, created_at) "
-                    "VALUES (?, 'persona', ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?)",
+                    "INSERT INTO moments_posts(user_id, author_type, persona_id, world_id, author_name, tag, text, images_json, location, likes_json, liked_by_me, created_at, "
+                    "source, model, prompt_tokens, completion_tokens, cached_tokens, cost_cents) "
+                    "VALUES (?, 'persona', ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, 'seed', ?, ?, ?, ?, ?)",
                     (
                         uid, job["pid"], job["wid"], job["name"], tag,
                         clean_text(moment.get("text"), 400), loc,
                         json.dumps(["我"] if idx == 0 else [], ensure_ascii=False),
                         1 if idx == 0 else 0,
                         ts - (idx + 1) * 1800,
+                        str(moment.get("model") or ""),
+                        int(moment.get("prompt_tokens") or 0),
+                        int(moment.get("completion_tokens") or 0),
+                        int(moment.get("cached_tokens") or 0),
+                        int(moment.get("cost_cents") or 0),
                     ),
                 )
                 seeded += 1
@@ -9913,6 +10019,13 @@ class Handler(BaseHTTPRequestHandler):
             (uid,),
         ).fetchall()
         post_ids = [int(r["id"]) for r in rows]
+        me_avatar = ""
+        try:
+            urow = conn.execute("SELECT avatar FROM users WHERE id = ?", (uid,)).fetchone()
+            if urow and urow["avatar"]:
+                me_avatar = "/api/me/avatar?v=" + media_version(urow["avatar"])
+        except Exception:
+            me_avatar = ""
         comments_map: Dict[int, List[Dict[str, Any]]] = {}
         if post_ids:
             qmarks = ",".join("?" for _ in post_ids)
@@ -9923,22 +10036,19 @@ class Handler(BaseHTTPRequestHandler):
             comment_authors = {int(cr["id"]): (cr["author_name"] or "我") for cr in crows}
             for cr in crows:
                 rid = int(cr["reply_to_comment_id"] or 0)
+                cpid = int(cr["persona_id"] or 0)
+                cavatar = (me_avatar if (cr["author_name"] or "") == "我" or cpid == 0
+                           else ((pmap.get(cpid) or {}).get("avatar") or ""))
                 comments_map.setdefault(int(cr["post_id"]), []).append({
                     "id": int(cr["id"]),
                     "author_name": cr["author_name"] or "我",
+                    "avatar": cavatar,
                     "text": cr["text"] or "",
                     "created_at": int(cr["created_at"] or 0),
                     "reply_to_comment_id": rid,
                     "reply_to_name": comment_authors.get(rid, ""),
                     "persona_id": int(cr["persona_id"] or 0),
                 })
-        me_avatar = ""
-        try:
-            urow = conn.execute("SELECT avatar FROM users WHERE id = ?", (uid,)).fetchone()
-            if urow and urow["avatar"]:
-                me_avatar = "/api/me/avatar?v=" + media_version(urow["avatar"])
-        except Exception:
-            me_avatar = ""
         out = []
         for r in rows:
             atype = r["author_type"] or "me"
@@ -9982,6 +10092,8 @@ class Handler(BaseHTTPRequestHandler):
                 "reaction_pending": int(r["id"]) in _MOMENT_REACTION_BUSY,
                 "comment_reply_pending": int(r["id"]) in _MOMENT_COMMENT_REPLY_BUSY.values(),
                 "created_at": int(r["created_at"] or 0),
+                "source": r["source"] or "",
+                "cost_cents": int(r["cost_cents"] or 0),
             })
         return out
 
@@ -10001,9 +10113,24 @@ class Handler(BaseHTTPRequestHandler):
         seeding = False
         if not has_posts:
             seeding = self._start_moments_seed(uid)
+        auto = None
         with _db_lock, db() as conn:
             items = self._serialize_moments(conn, uid, persona_id=pid, mine_only=mine_only)
-        return self.send_json(200, {"items": items, "seeding": seeding})
+            if pid > 0:
+                srow = conn.execute(
+                    "SELECT cadence_hours, cadence_label, cadence_reason, next_at, last_at "
+                    "FROM persona_moment_schedules WHERE persona_id = ? AND owner_id = ?",
+                    (pid, uid),
+                ).fetchone()
+                if srow:
+                    auto = {
+                        "cadence_hours": int(srow["cadence_hours"] or 24),
+                        "cadence_label": srow["cadence_label"] or "",
+                        "next_at": int(srow["next_at"] or 0),
+                        "last_at": int(srow["last_at"] or 0),
+                        "daily_cap": MOMENT_AUTO_PER_USER_24H,
+                    }
+        return self.send_json(200, {"items": items, "seeding": seeding, "auto": auto})
 
     def _start_moments_seed(self, uid: int) -> bool:
         """后台生成首次的角色日常（不再阻塞 /api/moments 请求）。"""
@@ -10267,11 +10394,17 @@ class Handler(BaseHTTPRequestHandler):
         ts = now_ts()
         with _db_lock, db() as conn:
             cur = conn.execute(
-                "INSERT INTO moments_posts(user_id, author_type, persona_id, world_id, author_name, tag, text, images_json, location, likes_json, liked_by_me, created_at) "
-                "VALUES (?, 'persona', ?, 0, ?, '', ?, ?, ?, '[]', 0, ?)",
+                "INSERT INTO moments_posts(user_id, author_type, persona_id, world_id, author_name, tag, text, images_json, location, likes_json, liked_by_me, created_at, "
+                "source, model, prompt_tokens, completion_tokens, cached_tokens, cost_cents) "
+                "VALUES (?, 'persona', ?, 0, ?, '', ?, ?, ?, '[]', 0, ?, 'manual', ?, ?, ?, ?, ?)",
                 (uid, pid, str(moment.get("name") or clean_text(row["name"], 60) or "角色"),
                  clean_text(moment["text"], 400), json.dumps(images, ensure_ascii=False),
-                 clean_text(moment.get("location"), 60) or "跨领域", ts),
+                 clean_text(moment.get("location"), 60) or "跨领域", ts,
+                 str(moment.get("model") or ""),
+                 int(moment.get("prompt_tokens") or 0),
+                 int(moment.get("completion_tokens") or 0),
+                 int(moment.get("cached_tokens") or 0),
+                 int(moment.get("cost_cents") or 0)),
             )
             new_id = int(cur.lastrowid)
             items = self._serialize_moments(conn, uid, persona_id=pid, mine_only=False)
@@ -10279,6 +10412,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json(200, {
             "ok": True, "item": item, "model": moment.get("model", ""),
             "image_error": image_error,
+            "cost_cents": int(moment.get("cost_cents") or 0),
         })
 
     def api_moments_create(self) -> None:
@@ -10433,6 +10567,219 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+
+
+# 0.12.196 · 角色自动发朋友圈：按人设的频率，只给真的聊过的角色排期。
+_moment_auto_tick_lock = threading.Lock()
+_moment_scheduler_started = False
+_moment_scheduler_lock = threading.Lock()
+
+
+def _moment_cadence_label(hours: int) -> str:
+    h = int(hours or 0)
+    if h <= 12:
+        return "爱分享"
+    if h >= 48:
+        return "偶尔发"
+    return "日常"
+
+
+def _ensure_moment_schedules(now: Optional[int] = None) -> int:
+    """给“验证用户 + 真的发过 user 消息的角色”建自动发圈排期（只建缺的，幂等）。
+
+    生产 1464 个用户里只有 854 个角色聊过（17132 个角色大部分是示例）；不筛的话
+    会给 1.6 万个没聊过的示例角色白烧 token。首次 next_at 用 pid 做稳定打散，
+    不会同一刻一起发。
+    """
+    current = int(now if now is not None else now_ts())
+    added = 0
+    with _db_lock, db() as conn:
+        rows = conn.execute(
+            """
+            SELECT p.id, p.owner_id, p.name, p.card
+            FROM personas p
+            JOIN users u ON u.id = p.owner_id
+            WHERE u.verified = 1
+              AND EXISTS (
+                  SELECT 1 FROM messages m
+                  WHERE m.persona_id = p.id AND m.role = 'user'
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM persona_moment_schedules s WHERE s.persona_id = p.id
+              )
+            """
+        ).fetchall()
+        for r in rows:
+            pid = int(r["id"])
+            hours, label, reason = moment_cadence_for_card(card_from_row(r), pid)
+            span = min(int(hours) * 3600, 86400)
+            frac = ((pid * 2654435761) % 1000) / 1000.0
+            next_at = current + max(600, int(span * (0.1 + 0.9 * frac)))
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO persona_moment_schedules"
+                "(persona_id, owner_id, cadence_hours, cadence_label, cadence_reason,"
+                " next_at, last_at, last_post_id, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?)",
+                (pid, int(r["owner_id"]), int(hours), label, reason, next_at,
+                 current, current),
+            )
+            added += int(cur.rowcount or 0)
+    return added
+
+
+def _moment_auto_tick(now: Optional[int] = None) -> int:
+    """扫一次到期的角色，按人设生成并发布一条朋友圈。返回这次实际发了几条。
+
+    - 每次最多 MOMENT_AUTO_BATCH 条；失败的角色 30 分钟后重试（不立刻重试、不换钥匙）。
+    - 每个用户 24 小时最多 MOMENT_AUTO_PER_USER_24H 条（防止 12 个角色同一刻刷屏）。
+    - 生成成本写进 moments_posts（source='auto' + model/tokens/cost_cents），
+      不写玩家 ledger、不扣余额；「跨领域成本」可直接汇总 source='auto' 的 cost_cents。
+    """
+    current = int(now if now is not None else now_ts())
+    if not _moment_auto_tick_lock.acquire(blocking=False):
+        return 0
+    try:
+        added = _ensure_moment_schedules(current)
+        with _db_lock, db() as conn:
+            rows = conn.execute(
+                """
+                SELECT s.persona_id, s.owner_id, s.cadence_hours, s.cadence_label,
+                       s.cadence_reason, p.name, p.card
+                FROM persona_moment_schedules s
+                JOIN personas p ON p.id = s.persona_id AND p.owner_id = s.owner_id
+                JOIN users u ON u.id = p.owner_id AND u.verified = 1
+                WHERE s.next_at > 0 AND s.next_at <= ?
+                ORDER BY s.next_at ASC, s.persona_id ASC
+                LIMIT ?
+                """,
+                (current, MOMENT_AUTO_BATCH),
+            ).fetchall()
+            day_counts: Dict[int, int] = {}
+            if rows:
+                uids = sorted({int(r["owner_id"]) for r in rows})
+                qmarks = ",".join("?" for _ in uids)
+                day_counts = {
+                    int(a): int(b) for a, b in conn.execute(
+                        "SELECT user_id, COUNT(*) FROM moments_posts "
+                        "WHERE source = 'auto' AND created_at > ? "
+                        "AND user_id IN (%s) GROUP BY user_id" % qmarks,
+                        (current - 86400,) + tuple(uids),
+                    ).fetchall()
+                }
+        posted = 0
+        for row in rows:
+            uid = int(row["owner_id"])
+            pid = int(row["persona_id"])
+            if day_counts.get(uid, 0) >= MOMENT_AUTO_PER_USER_24H:
+                with _db_lock, db() as conn:
+                    conn.execute(
+                        "UPDATE persona_moment_schedules SET next_at = ?, updated_at = ? "
+                        "WHERE persona_id = ? AND next_at <= ?",
+                        (current + 3600, current, pid, current),
+                    )
+                continue
+            card = card_from_row(row)
+            if not clean_text(card.get("name"), 60):
+                with _db_lock, db() as conn:
+                    conn.execute(
+                        "UPDATE persona_moment_schedules SET next_at = ?, updated_at = ? "
+                        "WHERE persona_id = ?",
+                        (current + 6 * 3600, current, pid),
+                    )
+                continue
+            moment: Optional[Dict[str, Any]] = None
+            try:
+                moment = generate_persona_moment(card, when=current)
+            except Exception:
+                traceback.print_exc()
+            if not moment or not clean_text(moment.get("text"), 400):
+                with _db_lock, db() as conn:
+                    conn.execute(
+                        "UPDATE persona_moment_schedules SET next_at = ?, updated_at = ? "
+                        "WHERE persona_id = ?",
+                        (current + MOMENT_AUTO_RETRY_SEC, current, pid),
+                    )
+                log_upstream_502(
+                    "moment_auto", moment_chain(),
+                    "角色自动动态没有生成出可用文案",
+                    {"user_id": uid, "persona_id": pid},
+                )
+                continue
+            text = clean_text(moment["text"], 400)
+            loc = clean_text(moment.get("location"), 60) or "跨领域"
+            old_hours = int(row["cadence_hours"] or 24)
+            try:
+                new_hours = int(moment.get("cadence_hours") or 0)
+            except Exception:
+                new_hours = 0
+            if not (MOMENT_CADENCE_MIN_HOURS <= new_hours <= MOMENT_CADENCE_MAX_HOURS):
+                new_hours = old_hours
+            new_hours = max(MOMENT_CADENCE_MIN_HOURS,
+                            min(MOMENT_CADENCE_MAX_HOURS, new_hours))
+            jitter = random.Random(pid * 1000003 + current).randint(
+                -new_hours * 3600 // 4, new_hours * 3600 // 4)
+            next_at = current + max(3600, new_hours * 3600 + jitter)
+            with _db_lock, db() as conn:
+                exists = conn.execute(
+                    "SELECT 1 FROM personas WHERE id = ? AND owner_id = ?", (pid, uid)
+                ).fetchone()
+                if not exists:
+                    conn.execute("DELETE FROM persona_moment_schedules WHERE persona_id = ?", (pid,))
+                    continue
+                cur = conn.execute(
+                    "INSERT INTO moments_posts(user_id, author_type, persona_id, world_id, "
+                    "author_name, tag, text, images_json, location, likes_json, liked_by_me, "
+                    "created_at, source, model, prompt_tokens, completion_tokens, cached_tokens, "
+                    "cost_cents) VALUES (?, 'persona', ?, 0, ?, '', ?, '[]', ?, '[]', 0, ?, "
+                    "'auto', ?, ?, ?, ?, ?)",
+                    (uid, pid, str(row["name"] or card.get("name") or "角色"), text, loc,
+                     current, str(moment.get("model") or ""),
+                     int(moment.get("prompt_tokens") or 0),
+                     int(moment.get("completion_tokens") or 0),
+                     int(moment.get("cached_tokens") or 0),
+                     int(moment.get("cost_cents") or 0)),
+                )
+                post_id = int(cur.lastrowid)
+                conn.execute(
+                    "UPDATE persona_moment_schedules SET cadence_hours = ?, cadence_label = ?,"
+                    " cadence_reason = ?, next_at = ?, last_at = ?, last_post_id = ?, updated_at = ? "
+                    "WHERE persona_id = ?",
+                    (new_hours, _moment_cadence_label(new_hours),
+                     ("模型按人设估" if new_hours != old_hours else str(row["cadence_reason"] or "")),
+                     next_at, current, post_id, current, pid),
+                )
+            day_counts[uid] = day_counts.get(uid, 0) + 1
+            posted += 1
+            print("moment auto: persona=%d user=%d chars=%d cadence=%dh cost=%d分" % (
+                pid, uid, len(text), new_hours, int(moment.get("cost_cents") or 0)),
+                flush=True)
+        if added:
+            print("moment auto: schedules added %d" % added, flush=True)
+        return posted
+    finally:
+        _moment_auto_tick_lock.release()
+
+
+def _ensure_moment_scheduler_thread() -> None:
+    """0.12.196：只在 main() 启动；测试 import app / init_db 不会起线程。"""
+    global _moment_scheduler_started
+    if os.environ.get("KY_MOMENT_AUTO_SCHEDULER", "1").strip().lower() in ("0", "false", "no"):
+        return
+    with _moment_scheduler_lock:
+        if _moment_scheduler_started:
+            return
+        _moment_scheduler_started = True
+
+    def _loop() -> None:
+        time.sleep(MOMENT_AUTO_START_DELAY_SEC)
+        while True:
+            try:
+                _moment_auto_tick()
+            except Exception:
+                traceback.print_exc()
+            time.sleep(MOMENT_AUTO_TICK_SEC)
+
+    threading.Thread(target=_loop, name="moment-scheduler", daemon=True).start()
 
 
 _proactive_scheduler_started = False
@@ -10823,6 +11170,9 @@ def _ensure_newyear_2027_thread() -> None:
 
 def main() -> None:
     init_db()
+    # 0.12.196：自动发朋友圈的调度线程只在正式入口 main() 里起。
+    # 测试会直接 import app / init_db，不该在测试库里偷偷发朋友圈。
+    _ensure_moment_scheduler_thread()
     host = os.environ.get("KY_HOST") or "127.0.0.1"
     port = int(os.environ.get("KY_PORT") or 8781)
     server = ThreadingHTTPServer((host, port), Handler)

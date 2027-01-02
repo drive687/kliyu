@@ -62,6 +62,7 @@
     favorites: [],
     moments: [],
     momentsLoadedFor: 0,
+    momentAuto: null,
     contactTab: "story",
     collapsed: { "story:system": false, "story:self": true, "story:world": false, "companion:system": false, "companion:self": true },
     msgSearch: "",
@@ -229,6 +230,16 @@
     if (diff < 3600) return Math.floor(diff / 60) + "分钟前";
     if (diff < 86400) return Math.floor(diff / 3600) + "小时前";
     return convTime(n);
+  }
+
+  function futureTimeText(ts) {
+    var n = Number(ts || 0);
+    if (!n) return "";
+    var diff = Math.max(0, n - Math.floor(Date.now() / 1000));
+    if (diff < 60) return "马上";
+    if (diff < 3600) return Math.round(diff / 60) + " 分钟后";
+    if (diff < 86400) return Math.round(diff / 3600) + " 小时后";
+    return Math.round(diff / 86400) + " 天后";
   }
 
   function copyFallback(text) {
@@ -1628,7 +1639,13 @@
     });
   }
 
-  function momentPostHTML(p, allowDelete) {
+  function momentPostHTML(p, allowDelete, album) {
+    // album === true：我的动态（全是自己，全部走相册样式）
+    // album === 数字：TA 的动态；只有这个 TA 自己发的帖子才隐藏头像/名字，
+    // 关联角色和“我”发的帖子仍保留作者，不能把别人说的话算到 TA 头上。
+    var hideHead = (album === true) ||
+      (typeof album === "number" && p.author_type === "persona" && Number(p.persona_id) === album);
+    var albumLook = !!album;
     var imgs = Array.isArray(p.images) ? p.images : [];
     var photoHtml = "";
     if (imgs.length === 1) {
@@ -1643,7 +1660,9 @@
         (likes.length ? '<div class="qqm-moment-likes' + (cms.length ? "" : " only") + '">♥ ' + esc(likes.join("、")) + '</div>' : "") +
         cms.map(function (c) {
           var rp = c.reply_to_name ? '<span class="qqm-moment-reply-to">回复 ' + esc(c.reply_to_name) + '：</span>' : "";
-          return '<div class="qqm-moment-comment"><div class="qqm-moment-comment-main"><strong>' +
+          var cAvatar = c.avatar ? '<span class="qqm-moment-comment-avatar">' +
+            avatarInner(c.author_name || "我", c.avatar, (c.author_name || "我").slice(0, 1)) + '</span>' : "";
+          return '<div class="qqm-moment-comment">' + cAvatar + '<div class="qqm-moment-comment-main"><strong>' +
             esc(c.author_name || "我") + '：</strong>' + rp + esc(c.text) + '</div>' +
             '<button type="button" class="qqm-moment-comment-reply" data-qqm-mcreply="' + c.id +
             '" data-qqm-mcpost="' + p.id + '" data-qqm-mcreplyname="' + esc(c.author_name || "我") + '">回复</button></div>';
@@ -1657,26 +1676,36 @@
     var isMe = p.author_type === "me";
     var avStyle = isMe ? "background:linear-gradient(135deg,#0099ff,#38bdf8)" : "background:" + gradFor(p.author_name);
     var authorAttr = isMe ? 'data-qqm-jump="me"' : ('data-qqm-jump="' + p.persona_id + '"');
-    return '<article class="qqm-moment-post">' +
-      '<div class="qqm-moment-avatar" style="' + avStyle + '" ' + authorAttr + '>' + avatarInner(p.author_name, p.avatar, isMe ? "我" : p.author_name.slice(0, 1)) + '</div>' +
-      '<div class="qqm-moment-body">' +
-        '<div class="qqm-moment-head"><span class="qqm-moment-author" ' + authorAttr + '>' + esc(isMe ? meDisplayName() : p.author_name) + '</span>' +
-          (p.tag ? '<span class="qqm-tag-pill">' + esc(p.tag) + '</span>' : "") + '</div>' +
-        (p.text ? '<div class="qqm-moment-text">' + esc(p.text) + '</div>' : "") +
-        photoHtml +
-        '<div class="qqm-moment-meta-row"><span>' + esc((p.location || "跨领域") + " · " + relTime(p.created_at)) + '</span>' +
+    var avatarHTML = hideHead ? "" :
+      '<div class="qqm-moment-avatar" style="' + avStyle + '" ' + authorAttr + '>' + avatarInner(p.author_name, p.avatar, isMe ? "我" : p.author_name.slice(0, 1)) + '</div>';
+    var headHTML = hideHead ? "" :
+      '<div class="qqm-moment-head"><span class="qqm-moment-author" ' + authorAttr + '>' + esc(isMe ? meDisplayName() : p.author_name) + '</span>' +
+        (p.tag ? '<span class="qqm-tag-pill">' + esc(p.tag) + '</span>' : "") + '</div>';
+    var metaHTML = albumLook
+      ? '<div class="qqm-moment-meta-row qqm-moment-meta-album">' +
+          '<span class="qqm-moment-when">' + esc(relTime(p.created_at)) + '</span>' +
+          '<button type="button" class="qqm-moment-more" data-qqm-mmore="' + p.id + '" aria-label="更多操作">••</button>' +
+        '</div>'
+      : '<div class="qqm-moment-meta-row"><span>' + esc((p.location || "跨领域") + " · " + relTime(p.created_at)) + '</span>' +
           '<div class="qqm-moment-ops">' +
             '<button type="button" class="qqm-moment-op-btn' + (p.liked_by_me ? " liked" : "") + '" data-qqm-mlike="' + p.id + '">' + (p.liked_by_me ? "♥ 已赞" : "♡ 赞") + '</button>' +
             '<button type="button" class="qqm-moment-op-btn" data-qqm-mcm="' + p.id + '">评论</button>' +
             (allowDelete && isMe ? '<button type="button" class="qqm-moment-op-btn" data-qqm-mdel="' + p.id + '" style="color:var(--qqm-unread)">删除</button>' : "") +
           '</div>' +
-        '</div>' +
+        '</div>';
+    return '<article class="qqm-moment-post' + (hideHead ? ' qqm-moment-is-album' : '') + '">' +
+      avatarHTML +
+      '<div class="qqm-moment-body">' +
+        headHTML +
+        (p.text ? '<div class="qqm-moment-text">' + esc(p.text) + '</div>' : "") +
+        photoHtml +
+        metaHTML +
         social + cmRow +
       '</div>' +
     '</article>';
   }
 
-  function wireMomentPosts(box, reloadFn) {
+  function wireMomentPosts(box, reloadFn, allowDelete) {
     var h = host();
     Array.prototype.forEach.call(box.querySelectorAll("[data-qqm-jump]"), function (el) {
       el.addEventListener("click", function () {
@@ -1717,6 +1746,13 @@
         }).catch(function () {});
       });
     });
+    Array.prototype.forEach.call(box.querySelectorAll("[data-qqm-mmore]"), function (b) {
+      b.addEventListener("click", function () {
+        var id = Number(b.getAttribute("data-qqm-mmore"));
+        var post = (ms.moments || []).filter(function (x) { return Number(x.id) === id; })[0];
+        if (post) openMomentMenu(post, allowDelete, reloadFn);
+      });
+    });
     var sendBtn = document.getElementById("qqm-cm-send");
     if (sendBtn) sendBtn.addEventListener("click", function () {
       var inp = document.getElementById("qqm-cm-input");
@@ -1739,6 +1775,37 @@
     });
   }
 
+  function openMomentMenu(post, allowDelete, reloadFn) {
+    var h = host();
+    var liked = !!post.liked_by_me;
+    var isMe = post.author_type === "me";
+    openSheet("动态",
+      '<div class="qqm-moment-act-menu">' +
+        '<button type="button" class="qqm-moment-act" data-qqm-mact="like">' + (liked ? "取消赞" : "♡ 赞") + '</button>' +
+        '<button type="button" class="qqm-moment-act" data-qqm-mact="comment">评论</button>' +
+        (allowDelete && isMe ? '<button type="button" class="qqm-moment-act is-danger" data-qqm-mact="delete">删除</button>' : "") +
+      '</div>');
+    Array.prototype.forEach.call(document.querySelectorAll("#qqm-sheet-content [data-qqm-mact]"), function (btn) {
+      btn.addEventListener("click", function () {
+        var act = btn.getAttribute("data-qqm-mact");
+        closeSheet();
+        if (act === "like") {
+          h.api("/api/moments/" + post.id + "/like", { method: "POST" }).then(function () { reloadFn(); }).catch(function () {});
+        } else if (act === "comment") {
+          ms.activeCommentPostId = Number(post.id);
+          ms.activeReplyCommentId = 0;
+          ms.activeReplyName = "";
+          reloadFn(true);
+        } else if (act === "delete") {
+          h.api("/api/moments/" + post.id, { method: "DELETE" }).then(function () {
+            toast("已删除动态");
+            reloadFn();
+          }).catch(function () {});
+        }
+      });
+    });
+  }
+
   function scheduleMomentsReload(loadFn, boxId) {
     if (ms._momentsSeedTimer) clearTimeout(ms._momentsSeedTimer);
     ms._momentsSeedTimer = setTimeout(function () {
@@ -1756,10 +1823,9 @@
     var nick = displayNameOf(u);
 
     container.innerHTML =
-      '<div class="qqm-root"><section class="qqm-screen">' +
+      '<div class="qqm-root qqm-moments-wx"><section class="qqm-screen">' +
         '<header class="qqm-header">' +
           '<div class="qqm-hdr-left">' + meAvatarBtnHTML() + '</div>' +
-          '<div class="qqm-hdr-center"><div class="qqm-hdr-title">动态</div></div>' +
           '<div class="qqm-hdr-actions">' +
             '<button type="button" class="qqm-icon-btn" id="qqm-btn-feed-post" aria-label="发动态">' +
               '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>' +
@@ -1821,13 +1887,22 @@
     setShellClasses(true, true);
     var h = host();
     var p = ((h && h.getPersonas ? h.getPersonas() : []) || []).filter(function (x) { return Number(x.id) === Number(pid); })[0] || { id: pid, name: "角色" };
-    container.innerHTML = '<div class="qqm-root"><section class="qqm-screen"><div class="qqm-moments-scroll" id="qqm-pm-scroll"></div></section></div>';
+    container.innerHTML = '<div class="qqm-root qqm-moments-wx"><section class="qqm-screen"><div class="qqm-moments-scroll qqm-moments-album" id="qqm-pm-scroll"></div></section></div>';
+    ms.momentAuto = null;
+    var coverStyle = p.background_image
+      ? "background-image:url('" + String(p.background_image).replace(/'/g, "%27") + "');background-size:cover;background-position:center"
+      : "background:" + gradFor(p.name);
     var load = function (noFetch) {
       var box = document.getElementById("qqm-pm-scroll");
       if (!box) return;
       var paint = function (items) {
+        var auto = ms.momentAuto || null;
+        var autoLine = auto
+          ? ("按 TA 的人设自动发朋友圈 · 约每 " + auto.cadence_hours + " 小时一条" +
+             (auto.next_at ? " · 下次 " + futureTimeText(auto.next_at) : ""))
+          : "按 TA 的人设自动发朋友圈";
         box.innerHTML =
-          '<div class="qqm-moments-cover" style="background:' + gradFor(p.name) + '">' +
+          '<div class="qqm-moments-cover" style="' + coverStyle + '">' +
             '<button type="button" class="qqm-cover-btn" id="qqm-pm-back" aria-label="返回资料卡">' +
               '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg></button>' +
             '<button type="button" class="qqm-cover-btn" id="qqm-pm-post" aria-label="发动态">' +
@@ -1839,10 +1914,11 @@
           '</div>' +
           '<div class="qqm-moments-spacer"></div>' +
           '<div class="qqm-moment-ai-bar">' +
+            '<div class="qqm-moment-auto-line" id="qqm-pm-auto">' + esc(autoLine) + '</div>' +
             '<button type="button" class="qqm-btn-sec" id="qqm-pm-ai">让 TA 发一条</button>' +
             '<label class="qqm-moment-ai-chk"><input type="checkbox" id="qqm-pm-ai-img"><span>配图</span></label>' +
           '</div>' +
-          '<div>' + (items.length ? items.map(function (it) { return momentPostHTML(it, false); }).join("") : '<div class="qqm-empty"><p class="qqm-empty-desc">' + (ms.momentsSeeding ? "TA 正在发动态… 稍等一下" : "暂时还没有动态，点右上角相机发一条吧") + '</p></div>') + '</div>';
+          '<div>' + (items.length ? items.map(function (it) { return momentPostHTML(it, false, Number(pid)); }).join("") : '<div class="qqm-empty"><p class="qqm-empty-desc">' + (ms.momentsSeeding ? "TA 正在发动态… 稍等一下" : "暂时还没有动态，点右上角相机发一条吧") + '</p></div>') + '</div>';
         document.getElementById("qqm-pm-back").addEventListener("click", function () { location.hash = "#/profile/" + pid; });
         document.getElementById("qqm-pm-post").addEventListener("click", function () {
           openPublishMomentSheet("发布后将出现在「" + p.name + "的动态」中，TA 与关联角色都能看到并互动。", pid, function () { load(); });
@@ -1866,7 +1942,7 @@
             toast((err && err.message) || "TA 这次没想好，稍后再试", 4200);
           });
         });
-        wireMomentPosts(box, load);
+        wireMomentPosts(box, load, false);
         var inp = document.getElementById("qqm-cm-input");
         if (inp) inp.focus();
       };
@@ -1874,6 +1950,7 @@
       h.api("/api/moments?persona_id=" + pid).then(function (d) {
         ms.moments = (d && d.items) || [];
         ms.momentsSeeding = !!(d && d.seeding);
+        ms.momentAuto = (d && d.auto) || null;
         paint(ms.moments);
         if (ms.momentsSeeding) scheduleMomentsReload(load, "qqm-pm-scroll");
         else if ((ms.moments || []).some(function (x) { return x && (x.reaction_pending || x.comment_reply_pending); })) scheduleMomentsReload(load, "qqm-pm-scroll");
@@ -1887,7 +1964,7 @@
     setShellClasses(true, true);
     var h = host();
     var u = (h && h.getUser ? h.getUser() : null) || {};
-    container.innerHTML = '<div class="qqm-root"><section class="qqm-screen"><div class="qqm-moments-scroll" id="qqm-mm-scroll"></div></section></div>';
+    container.innerHTML = '<div class="qqm-root qqm-moments-wx"><section class="qqm-screen"><div class="qqm-moments-scroll qqm-moments-album" id="qqm-mm-scroll"></div></section></div>';
     var load = function (noFetch) {
       var box = document.getElementById("qqm-mm-scroll");
       if (!box) return;
@@ -1904,7 +1981,7 @@
             '</div>' +
           '</div>' +
           '<div class="qqm-moments-spacer"></div>' +
-          '<div>' + (items.length ? items.map(function (it) { return momentPostHTML(it, true); }).join("") :
+          '<div>' + (items.length ? items.map(function (it) { return momentPostHTML(it, true, true); }).join("") :
             '<div class="qqm-empty"><h3 class="qqm-empty-title">还没有发过动态</h3><p class="qqm-empty-desc">记录此刻的想法或配图，好友角色都能看到并互动</p>' +
             '<button type="button" class="qqm-btn-primary" id="qqm-mm-empty-post">发布第一条动态</button></div>') + '</div>';
         document.getElementById("qqm-mm-back").addEventListener("click", function () { location.hash = "#/feed"; });
@@ -1914,7 +1991,7 @@
         document.getElementById("qqm-mm-post").addEventListener("click", doPost);
         var eb = document.getElementById("qqm-mm-empty-post");
         if (eb) eb.addEventListener("click", doPost);
-        wireMomentPosts(box, load);
+        wireMomentPosts(box, load, true);
         var inp = document.getElementById("qqm-cm-input");
         if (inp) inp.focus();
       };

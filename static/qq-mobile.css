@@ -1622,6 +1622,161 @@
     font-family: inherit;
   }
 
+  /* -------------------- 0.12.196 朋友圈（图二 · 微信相册风，固定深色） -------------------- */
+  .qqm-moments-wx {
+    --qqm-surface: #0e0f11;
+    --qqm-surface-soft: #17191d;
+    --qqm-canvas: #0b0c0e;
+    --qqm-line: #202226;
+    --qqm-line-strong: #2d3036;
+    --qqm-ink: #eef0f3;
+    --qqm-ink-2: #a8adb5;
+    --qqm-ink-3: #7a818c;
+    --qqm-blue: #4c9aff;
+    --qqm-blue-soft: rgba(76, 154, 255, 0.16);
+  }
+
+  .qqm-moments-wx .qqm-moments-scroll { background: var(--qqm-canvas); }
+
+  /* 动态 tab：原来的 48px 顶栏改成盖在封面上的透明栏（左：我，右：相机）。 */
+  .qqm-moments-wx .qqm-header {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: calc(calc(52 * var(--qqm-k)) + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) calc(12 * var(--qqm-k)) 0;
+    background: linear-gradient(to bottom, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0));
+    border-bottom: 0;
+    pointer-events: none;
+    z-index: 30;
+  }
+
+  .qqm-moments-wx .qqm-header .qqm-hdr-left,
+  .qqm-moments-wx .qqm-header .qqm-hdr-actions { pointer-events: auto; }
+  .qqm-moments-wx .qqm-header .qqm-icon-btn { color: #fff; text-shadow: 0 1px calc(5 * var(--qqm-k)) rgba(0, 0, 0, 0.45); }
+  .qqm-moments-wx .qqm-header .qqm-avatar-btn { box-shadow: 0 0 0 calc(1.5 * var(--qqm-k)) rgba(255, 255, 255, 0.78); border-radius: 50%; }
+
+  /* 大封面：图二的比例（手机宽度的约 64% / 视口高 34%），下面的头像压住封面底边。 */
+  .qqm-moments-wx .qqm-moments-cover,
+  .qqm-moments-wx .qqm-moments-cover.is-tab-cover {
+    height: min(64vw, 34vh);
+    min-height: calc(208 * var(--qqm-k));
+    padding-top: calc(calc(9 * var(--qqm-k)) + env(safe-area-inset-top, 0px));
+    background-color: #202124;
+  }
+
+  .qqm-moments-wx .qqm-moments-cover-info { top: auto; right: calc(14 * var(--qqm-k)); bottom: calc(-22 * var(--qqm-k)); }
+  .qqm-moments-wx .qqm-moments-cover-name { font-size: calc(17 * var(--qqm-k)); font-weight: 600; }
+  .qqm-moments-wx .qqm-moments-cover-avatar {
+    width: calc(62 * var(--qqm-k));
+    height: calc(62 * var(--qqm-k));
+    border-radius: calc(11 * var(--qqm-k));
+    border: calc(2 * var(--qqm-k)) solid var(--qqm-canvas);
+    box-shadow: none;
+  }
+
+  .qqm-moments-wx .qqm-moments-cover > .qqm-cover-btn {
+    width: calc(40 * var(--qqm-k));
+    height: calc(40 * var(--qqm-k));
+    padding: 0;
+    background: transparent;
+    border-radius: 0;
+    filter: drop-shadow(0 1px calc(3 * var(--qqm-k)) rgba(0, 0, 0, 0.55));
+    color: #fff;
+  }
+
+  .qqm-moments-wx .qqm-moments-spacer {
+    height: calc(31 * var(--qqm-k));
+    background: var(--qqm-canvas);
+    border-bottom: 0;
+  }
+
+  .qqm-moments-wx .qqm-moment-post {
+    gap: calc(10 * var(--qqm-k));
+    padding: calc(13 * var(--qqm-k)) calc(16 * var(--qqm-k)) calc(17 * var(--qqm-k));
+    border-bottom: 1px solid var(--qqm-line);
+    background: var(--qqm-canvas);
+  }
+
+  /* 个人相册（TA 的动态 / 我的动态）：头像和名字只放封面，帖子里不重复。 */
+  .qqm-moments-album .qqm-moment-post { padding-top: calc(15 * var(--qqm-k)); }
+  .qqm-moment-is-album { display: block; }
+  .qqm-moments-wx .qqm-moment-author { color: #7cb7ff; }
+  .qqm-moments-wx .qqm-moment-text {
+    color: var(--qqm-ink);
+    font-size: calc(14.5 * var(--qqm-k));
+    line-height: 1.62;
+    margin-bottom: calc(9 * var(--qqm-k));
+  }
+
+  .qqm-moments-wx .qqm-moment-img-single,
+  .qqm-moments-wx .qqm-moment-img-grid img {
+    border: 0;
+    border-radius: calc(3 * var(--qqm-k));
+  }
+  .qqm-moments-wx .qqm-moment-img-single { margin-bottom: calc(2 * var(--qqm-k)); }
+
+  .qqm-moments-album .qqm-moment-meta-album {
+    margin-top: calc(7 * var(--qqm-k));
+    margin-bottom: calc(8 * var(--qqm-k));
+    justify-content: space-between;
+  }
+  .qqm-moment-when { font-size: calc(12 * var(--qqm-k)); color: var(--qqm-ink-3); }
+  .qqm-moment-more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(36 * var(--qqm-k));
+    height: calc(24 * var(--qqm-k));
+    padding: 0;
+    border: none;
+    border-radius: calc(4 * var(--qqm-k));
+    background: var(--qqm-surface-soft);
+    color: var(--qqm-ink-2);
+    font-size: calc(15 * var(--qqm-k));
+    letter-spacing: 1px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .qqm-moments-wx .qqm-moment-social { background: var(--qqm-surface-soft); border-radius: calc(4 * var(--qqm-k)); }
+  .qqm-moments-wx .qqm-moment-likes,
+  .qqm-moments-wx .qqm-moment-comment strong { color: #7cb7ff; }
+  .qqm-moments-wx .qqm-moment-comment { align-items: flex-start; gap: calc(6 * var(--qqm-k)); }
+  .qqm-moment-comment-avatar {
+    width: calc(24 * var(--qqm-k));
+    height: calc(24 * var(--qqm-k));
+    flex: 0 0 auto;
+    border-radius: calc(4 * var(--qqm-k));
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #333944;
+    color: #fff;
+    font-size: calc(10 * var(--qqm-k));
+    font-weight: 600;
+  }
+  .qqm-moment-comment-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  .qqm-moments-wx .qqm-moment-ai-bar { flex-wrap: wrap; background: var(--qqm-canvas); border-bottom: 1px solid var(--qqm-line); }
+  .qqm-moment-auto-line { flex: 0 0 100%; width: 100%; font-size: calc(12 * var(--qqm-k)); color: var(--qqm-ink-3); }
+
+  .qqm-moment-act-menu { display: flex; flex-direction: column; gap: calc(8 * var(--qqm-k)); }
+  .qqm-moment-act {
+    width: 100%;
+    height: calc(44 * var(--qqm-k));
+    border: 1px solid var(--qqm-line);
+    border-radius: calc(8 * var(--qqm-k));
+    background: var(--qqm-surface);
+    color: var(--qqm-ink);
+    font-family: inherit;
+    font-size: calc(14 * var(--qqm-k));
+    cursor: pointer;
+  }
+  .qqm-moment-act.is-danger { color: #ff6b6b; }
+
   /* -------------------- 1v1 聊天页 QQ9 覆写 -------------------- */
   .sq-app.is-chat {
     height: 100dvh;
