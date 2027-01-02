@@ -98,7 +98,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
 )
 
 # 0.12.178：跨年只给玩家自添且聊过的角色；文案用最便宜 DeepSeek Flash；不再生成新图。
-BUILD = "0.12.187-2027-01-02"
+BUILD = "0.12.188-2027-01-02"
 # 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
 NEWYEAR_2027_AT = 1798732800
 # 0.12.178：跨年文案改用最便宜的 DeepSeek Flash（比 Gemini 3.8 Flash 便宜），
@@ -229,6 +229,10 @@ DISABLED_CHAT_MODELS = {
     "gemini-3.8-flash", "gemini-4-neon", "gpt-6-astra", "claude-sonnet-5-5",
     "gemini-4-hydrogen", "mimo-v2.6-pro", "gpt-6.3-astra", "kimi-k3.1-pro",
     "glm-5.3", "deepseek-flash", "deepseek-v4-pro",
+    # 2027-01-02：这几个是代码审查 / 机器人专用模型，不是聊天陪伴向，
+    # 先在测试环境从聊天模型列表下掉（不删记录，不再可选）。
+    "codex-auto-review", "codex-auto-review-ultrafast",
+    "gemini-robotics-er-2-preview-per-call",
 }
 if CHAT_MODEL in DISABLED_CHAT_MODELS:
     # 旧 app.env 可能还写着已经下架的 claude-sonnet-5-5；不能让它变成“默认不可用”。
