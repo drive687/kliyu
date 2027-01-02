@@ -95,7 +95,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
 )
 
 # 0.12.178：跨年只给玩家自添且聊过的角色；文案用最便宜 DeepSeek Flash；不再生成新图。
-BUILD = "0.12.185-2027-01-02"
+BUILD = "0.12.186-2027-01-02"
 # 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
 NEWYEAR_2027_AT = 1798732800
 # 0.12.178：跨年文案改用最便宜的 DeepSeek Flash（比 Gemini 3.8 Flash 便宜），
@@ -228,10 +228,10 @@ DISABLED_CHAT_MODELS = {
     "glm-5.3", "deepseek-flash", "deepseek-v4-pro",
     # 2027-01-02 15:xx 可用性巡检后先在测试环境下架（生产未动）。
     # gemini-4-argon 真实长提示词 thinking 耗尽 4096 max_tokens 返回空；
-    # claude-sonnet-5 真实提示词连续两次 2400 max_tokens 用尽仍无正文；
-    # grok-4.6/4.7 presencePenalty 400；kimi-k3-1-pro 只允许 top_p=.95。
-    "gemini-4-argon", "grok-4.6", "grok-4.7", "claude-sonnet-5",
-    "kimi-k3-1-pro-261024",
+    # claude-sonnet-5 真实提示词连续两次 2400 max_tokens 用尽仍无正文。
+    # grok-4.6/4.7 和 kimi-k3-1-pro 已按模型覆盖采样参数并重新启用，
+    # 见 CHAT_MODEL_SAMPLING_OVERRIDES。
+    "gemini-4-argon", "claude-sonnet-5",
 }
 if CHAT_MODEL in DISABLED_CHAT_MODELS:
     # 旧 app.env 可能还写着已经下架的 claude-sonnet-5-5；不能让它变成“默认不可用”。
@@ -2210,6 +2210,21 @@ CHAT_POOL_SAMPLING = {
     "B": {"temperature": 0.90, "top_p": 0.92, "frequency_penalty": 0.15, "presence_penalty": 0.10},
     "C": {"temperature": 0.85, "top_p": 0.92},
 }
+# MOJO 个别模型对采样参数有限制：None 表示请求里不要带这个参数。
+CHAT_MODEL_SAMPLING_OVERRIDES = {
+    "grok-4.6": {"frequency_penalty": None, "presence_penalty": None},
+    "grok-4.7": {"frequency_penalty": None, "presence_penalty": None},
+    "kimi-k3-1-pro-261024": {
+        "top_p": 0.95, "frequency_penalty": 0.0, "presence_penalty": 0.0,
+    },
+}
+
+
+def chat_sampling_for(model: str) -> Dict[str, Any]:
+    """聊天请求实际使用的采样参数：模型池默认值 + 该型号的参数兼容覆盖。"""
+    values = dict(CHAT_POOL_SAMPLING[chat_model_pool(model)])
+    values.update(CHAT_MODEL_SAMPLING_OVERRIDES.get(str(model or "").lower(), {}))
+    return values
 CHAT_SLIDING_NOTE_MESSAGE = (
     "[校准：按“角色名→省主语→代词”交替，禁连用“他/她”；感官落“你”，"
     "禁写玩家为“她/他”且绝不替“你”反应；禁跨场景职业硬比喻，合乎物理常识，留白收尾无总结。]"
@@ -7582,7 +7597,7 @@ class Handler(BaseHTTPRequestHandler):
                         max_tokens=max_tokens,
                         stream=True,
                         timeout=CHAT_STREAM_TIMEOUT,
-                        **CHAT_POOL_SAMPLING[chat_model_pool(model)],
+                        **chat_sampling_for(model),
                     )
                 except Exception as e:
                     last_error = str(e)[:200]
