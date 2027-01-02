@@ -103,7 +103,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
 # 0.12.198：669 人奖励余额 ¥0.40 + 更新公告 / 奖励余额账本标签。
 # 0.12.199：JS/CSS 静态资源改由 OSS 传输加速域名提供。
 # 0.12.200：取消注册人数上限；新用户赠送 + 1 次整理人设免单 3 天未使用过期。
-BUILD = "0.12.200-2027-01-02"
+# 0.12.201：修 302 响应缺 Content-Length: 0 导致头像/图片请求一直挂起。
+BUILD = "0.12.201-2027-01-02"
 # 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
 NEWYEAR_2027_AT = 1798732800
 # 0.12.178：跨年文案改用最便宜的 DeepSeek Flash（比 Gemini 3.8 Flash 便宜），
@@ -5132,6 +5133,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", str(data_url))
             self.send_header("Cache-Control", "private, max-age=31536000, immutable")
             self.send_header("Vary", "Cookie")
+            self.send_header("Content-Length", "0")
             if self.close_connection:
                 self.send_header("Connection", "close")
             self.end_headers()
