@@ -2126,3 +2126,12 @@ kuayulingyu/
 - 发放（2027-01-02 19:41:14，单事务 669 笔）：`ledger.kind='reward'`、`amount_cents=40`、`detail='奖励余额 ¥0.40'`、`ref='reward-20270102-040'`、`created_at=1798890074`；合计 26,760 分 = ¥267.60。备份 `/opt/kliyu/data/kuayulingyu.db.pre-reward-669-20270102-1945.db`（sqlite backup API，quick_check ok）。
 - 账本 labels 加 `reward: "奖励余额"`；`UPDATE_NOTICE_ID` → `2027-01-02-reward-040`，更新公告改为「奖励余额已到账」的说明（两类用户 / 669 人 / ¥0.40 / 我的→账单）。
 - 版本：`BUILD = "0.12.198-2027-01-02"` / `FRONTEND_VERSION = "0.12.198"` / index 12 处 `?v=0.12.198`。
+
+## 0.12.200（2027-01-02）：取消注册人数上限；新用户赠送 + 整理免单 3 天未使用过期
+
+- 0.12.198 的奖励公告撤下：`UPDATE_NOTICE_ID` / `UPDATE_NOTICE_TEXT` 恢复上一版 `2027-01-02-model-intros-badges`（5 条模型更新文案）。`reward` 账本标签保留。
+- 注册赠送取消人数上限：`REGISTER_BONUS_MAX_USERS` 不再生效（`max_users=0` 不限），`register_bonus_status` 返回 `expire_days=3`；新用户验证邮箱后送 ¥0.20 + 1 次整理人设免单 + 9 个示例角色，3 天内未使用过期。
+- 新字段：`users.gift_expires_at / gift_expired_at / gift_expired_cents / parse_free_expires_at / parse_free_expired_at`。回填：赠送到期 = 最早一笔 bonus/gift 入账 + 3 天；免单到期 = created_at + 3 天；`settings.new_user_expiry_v1` 只回填一次。
+- 过期规则：到期且 ledger 无任何负数（累计消费 = 0）→ 收回未用赠送（bonus+gift），写 `ledger(kind='gift_expire')` 负数、`users.gift_expired_cents`，`balance_cents` 同步扣减；消费过则把 `gift_expires_at` 置 0（不再过期）。免单到期且 `parse_free_used=0` → `parse_free_expired_at=now`；`free_parse_available` 要求 `parse_free_expires_at > now` 且未过期。`current_user()` 按需即时处理；`init_db()` 启动全量跑一次；后台 `new-user-expiry` 线程每 60 秒。
+- 前端：钱包 / 我的 余额下标注「余额已过期：赠送 ¥x 已过期并收回（时间）」及「新用户福利 · 整理人设免单已过期」；注册/验证文案改成「¥0.20 余额 + 1 次整理人设免单 + 9 个示例角色（3 天内未使用会过期）」；管理员页不限人数；新用户福利 hint；账单 labels 加 `gift_expire: "赠送过期"`。
+- 版本：`BUILD = "0.12.200-2027-01-02"` / `FRONTEND_VERSION = "0.12.200"` / index 12 处 `?v=0.12.200`。

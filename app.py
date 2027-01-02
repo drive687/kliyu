@@ -101,7 +101,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
 # 0.12.196（仅 staging）：朋友圈 UI 改版 + 角色按人设自动发朋友圈。
 # 0.12.197：kliyu 图片改存 OSS（wuxian-media/kliyu/）。
 # 0.12.198：669 人奖励余额 ¥0.40 + 更新公告 / 奖励余额账本标签。
-BUILD = "0.12.198-2027-01-02"
+# 0.12.200：取消注册人数上限；新用户赠送 + 1 次整理人设免单 3 天未使用过期。
+BUILD = "0.12.200-2027-01-02"
 # 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
 NEWYEAR_2027_AT = 1798732800
 # 0.12.178：跨年文案改用最便宜的 DeepSeek Flash（比 Gemini 3.8 Flash 便宜），
@@ -544,12 +545,14 @@ try:
     REGISTER_BONUS_CENTS = int(os.environ.get("KY_REGISTER_BONUS_CENTS") or "20")
 except ValueError:
     REGISTER_BONUS_CENTS = 20
-try:
-    REGISTER_BONUS_MAX_USERS = int(os.environ.get("KY_REGISTER_BONUS_MAX_USERS") or "1500")
-except ValueError:
-    REGISTER_BONUS_MAX_USERS = 1500
+# 0.12.200：取消注册人数上限（KY_REGISTER_BONUS_MAX_USERS 不再生效）。
+# 新用户赠送 + 1 次整理人设免单，都是 3 天未使用就过期。
+REGISTER_BONUS_MAX_USERS = 0
+NEW_USER_GIFT_TTL_DAYS = 3
+NEW_USER_GIFT_TTL_SECONDS = NEW_USER_GIFT_TTL_DAYS * 24 * 3600
 
 # 0.12.89：限时活动「整理人设免单」一次。users.parse_free_used 记录是否用过；
+# 0.12.200：并入新用户福利，同样 3 天未使用过期（parse_free_expires_at / parse_free_expired_at）。
 # 关活动时把 KY_FREE_PARSE_ENABLED 设为 0（新老用户已领的也不再生效）。
 FREE_PARSE_ENABLED = (os.environ.get("KY_FREE_PARSE_ENABLED") or "1").strip().lower() not in (
     "0", "false", "no", "off",
@@ -1040,8 +1043,16 @@ def user_payload(row: sqlite3.Row) -> Dict[str, Any]:
         "hide_other_avatar": bool(row["hide_other_avatar"]),
         "language_conversion_disabled": bool(row["language_conversion_disabled"]),
         "free_parse_available": bool(
-            FREE_PARSE_ENABLED and not int(row["parse_free_used"] or 0)
+            FREE_PARSE_ENABLED
+            and not int(row["parse_free_used"] or 0)
+            and not int(row["parse_free_expired_at"] or 0)
+            and int(row["parse_free_expires_at"] or 0) > now_ts()
         ),
+        "gift_expires_at": int(row["gift_expires_at"] or 0),
+        "gift_expired_at": int(row["gift_expired_at"] or 0),
+        "gift_expired_cents": int(row["gift_expired_cents"] or 0),
+        "parse_free_expires_at": int(row["parse_free_expires_at"] or 0),
+        "parse_free_expired_at": int(row["parse_free_expired_at"] or 0),
     }
 
 
@@ -1165,7 +1176,12 @@ CREATE TABLE IF NOT EXISTS users (
     hide_other_avatar INTEGER NOT NULL DEFAULT 0,
     translation_lang TEXT NOT NULL DEFAULT '',
     language_conversion_disabled INTEGER NOT NULL DEFAULT 0,
-    parse_free_used INTEGER NOT NULL DEFAULT 0
+    parse_free_used INTEGER NOT NULL DEFAULT 0,
+    gift_expires_at INTEGER NOT NULL DEFAULT 0,
+    gift_expired_at INTEGER NOT NULL DEFAULT 0,
+    gift_expired_cents INTEGER NOT NULL DEFAULT 0,
+    parse_free_expires_at INTEGER NOT NULL DEFAULT 0,
+    parse_free_expired_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS personas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1370,27 +1386,24 @@ def db() -> Iterator[sqlite3.Connection]:
 
 
 def register_bonus_status(conn: sqlite3.Connection) -> Dict[str, Any]:
-    """新用户赠送是否还开着：按 users 表总人数（含未验证）达到上限后关闭。"""
+    """0.12.200：取消注册人数上限；新用户赠送 3 天未使用过期。"""
     user_count = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
-    active = int(REGISTER_BONUS_CENTS) > 0 and (
-        int(REGISTER_BONUS_MAX_USERS) <= 0 or user_count < int(REGISTER_BONUS_MAX_USERS)
-    )
+    active = int(REGISTER_BONUS_CENTS) > 0
     return {
         "active": active,
         "cents": int(REGISTER_BONUS_CENTS if active else 0),
-        "max_users": int(REGISTER_BONUS_MAX_USERS),
+        "max_users": 0,  # 0 = 不限人数
         "user_count": user_count,
+        "expire_days": NEW_USER_GIFT_TTL_DAYS,
     }
 
 
 def register_bonus_offer(conn: sqlite3.Connection) -> str:
-    """验证邮件/页面用：当前还有赠送时写出金额和上限，关闭后只写示例角色。"""
+    """验证邮件/页面用：金额 + 一次免单 + 3 天未使用过期；关闭后只写示例角色。"""
     info = register_bonus_status(conn)
     if info["active"]:
-        if info["max_users"] <= 0:
-            return "¥%.2f 余额和 9 个示例角色" % (info["cents"] / 100.0)
-        return "¥%.2f 余额和 9 个示例角色（注册用户达到 %d 人后停止赠送）" % (
-            info["cents"] / 100.0, info["max_users"])
+        return "¥%.2f 余额、1 次整理人设免单和 9 个示例角色（%d 天内未使用会过期）" % (
+            info["cents"] / 100.0, info["expire_days"])
     return "9 个示例角色"
 
 
@@ -1483,6 +1496,13 @@ def init_db() -> None:
             ("language_conversion_disabled",
              "ALTER TABLE users ADD COLUMN language_conversion_disabled INTEGER NOT NULL DEFAULT 0"),
             ("parse_free_used", "ALTER TABLE users ADD COLUMN parse_free_used INTEGER NOT NULL DEFAULT 0"),
+            ("gift_expires_at", "ALTER TABLE users ADD COLUMN gift_expires_at INTEGER NOT NULL DEFAULT 0"),
+            ("gift_expired_at", "ALTER TABLE users ADD COLUMN gift_expired_at INTEGER NOT NULL DEFAULT 0"),
+            ("gift_expired_cents", "ALTER TABLE users ADD COLUMN gift_expired_cents INTEGER NOT NULL DEFAULT 0"),
+            ("parse_free_expires_at",
+             "ALTER TABLE users ADD COLUMN parse_free_expires_at INTEGER NOT NULL DEFAULT 0"),
+            ("parse_free_expired_at",
+             "ALTER TABLE users ADD COLUMN parse_free_expired_at INTEGER NOT NULL DEFAULT 0"),
         ):
             if col not in ucols:
                 conn.execute(ddl)
@@ -1567,11 +1587,15 @@ def init_db() -> None:
                 except sqlite3.OperationalError:
                     pass
         seed_admin(conn)
+        # 0.12.200：老用户补到期时间，并立刻处理已经过期的赠送 / 免单。
+        backfill_new_user_expiry(conn)
+        expire_due_new_user_benefits(conn)
         conn.commit()
         conn.execute("PRAGMA journal_mode = WAL")
     _ensure_phone_reaper_thread()
     _ensure_proactive_scheduler_thread()
     _ensure_newyear_2027_thread()
+    _ensure_new_user_expiry_thread()
 
 
 def seed_admin(conn: sqlite3.Connection) -> None:
@@ -1605,6 +1629,100 @@ def add_ledger(conn: sqlite3.Connection, user_id: int, kind: str, amount_cents: 
         "VALUES (?, ?, ?, ?, ?, ?, ?)",
         (user_id, kind, amount_cents, balance_cents, detail[:200], ref[:80], now_ts()),
     )
+
+
+def _new_user_gift_credit_cents(conn: sqlite3.Connection, user_id: int) -> int:
+    row = conn.execute(
+        "SELECT COALESCE(SUM(amount_cents), 0) FROM ledger "
+        "WHERE user_id = ? AND kind IN ('bonus', 'gift') AND amount_cents > 0",
+        (user_id,),
+    ).fetchone()
+    return int(row[0] or 0)
+
+
+def backfill_new_user_expiry(conn: sqlite3.Connection) -> None:
+    """0.12.200 老用户一次性补到期时间。
+
+    赠送余额（bonus + gift）到期 = 最早一笔赠送入账 + 3 天；
+    整理人设免单（parse_free_used=0）到期 = 注册时间 + 3 天。
+    用 settings.new_user_expiry_v1 保证只补一次（新用户之后在验证时写入）。
+    """
+    if (get_setting(conn, "new_user_expiry_v1", "0") or "").strip() == "1":
+        return
+    for row in conn.execute(
+        "SELECT user_id, MIN(created_at) AS t FROM ledger "
+        "WHERE kind IN ('bonus', 'gift') AND amount_cents > 0 GROUP BY user_id"
+    ).fetchall():
+        conn.execute(
+            "UPDATE users SET gift_expires_at = ? WHERE id = ? AND gift_expires_at = 0",
+            (int(row["t"] or 0) + NEW_USER_GIFT_TTL_SECONDS, int(row["user_id"])),
+        )
+    conn.execute(
+        "UPDATE users SET parse_free_expires_at = created_at + ? "
+        "WHERE parse_free_used = 0 AND parse_free_expires_at = 0",
+        (NEW_USER_GIFT_TTL_SECONDS,),
+    )
+    set_setting(conn, "new_user_expiry_v1", "1")
+
+
+def expire_due_new_user_benefits(
+    conn: sqlite3.Connection, now: Optional[int] = None, user_id: Optional[int] = None
+) -> tuple:
+    """到期且累计消费=0 → 收回全部未用赠送（bonus+gift）并标过期；免单到期也标过期。
+
+    返回 (收回人数, 收回分数)。消费过的人视为已使用，不再过期。
+    """
+    now = int(now or now_ts())
+    sql = (
+        "SELECT * FROM users WHERE gift_expires_at > 0 AND gift_expires_at <= ? "
+        "AND gift_expired_at = 0"
+    )
+    args: List[Any] = [now]
+    if user_id is not None:
+        sql += " AND id = ?"
+        args.append(int(user_id))
+    expired_n = 0
+    expired_cents = 0
+    for u in conn.execute(sql, args).fetchall():
+        uid = int(u["id"])
+        spent = conn.execute(
+            "SELECT 1 FROM ledger WHERE user_id = ? AND amount_cents < 0 LIMIT 1", (uid,)
+        ).fetchone()
+        if spent is not None:
+            # 已经用过（累计消费 > 0）：不再适用“未使用过期”
+            conn.execute("UPDATE users SET gift_expires_at = 0 WHERE id = ?", (uid,))
+            continue
+        amt = _new_user_gift_credit_cents(conn, uid)
+        bal = int(u["balance_cents"] or 0)
+        amt = min(amt, bal)
+        if amt <= 0:
+            conn.execute("UPDATE users SET gift_expires_at = 0 WHERE id = ?", (uid,))
+            continue
+        new_bal = bal - amt
+        conn.execute(
+            "UPDATE users SET balance_cents = ?, gift_expired_at = ?, "
+            "gift_expired_cents = gift_expired_cents + ? WHERE id = ?",
+            (new_bal, now, amt, uid),
+        )
+        add_ledger(conn, uid, "gift_expire", -amt, new_bal,
+                   "赠送余额过期收回（3 天未使用）", "gift-expire-%d" % uid)
+        expired_n += 1
+        expired_cents += amt
+
+    psql = (
+        "SELECT id FROM users WHERE parse_free_used = 0 AND parse_free_expired_at = 0 "
+        "AND parse_free_expires_at > 0 AND parse_free_expires_at <= ?"
+    )
+    pargs: List[Any] = [now]
+    if user_id is not None:
+        psql += " AND id = ?"
+        pargs.append(int(user_id))
+    for row in conn.execute(psql, pargs).fetchall():
+        conn.execute(
+            "UPDATE users SET parse_free_expired_at = ? WHERE id = ? AND parse_free_used = 0",
+            (now, int(row["id"])),
+        )
+    return expired_n, expired_cents
 
 
 # ---------------------------------------------------------------------------
@@ -5322,7 +5440,8 @@ class Handler(BaseHTTPRequestHandler):
         uid = self._session_user_id()
         if not uid:
             return None
-        with db() as conn:
+        with _db_lock, db() as conn:
+            expire_due_new_user_benefits(conn, user_id=int(uid))
             return conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
 
     def require_user(self) -> sqlite3.Row:
@@ -6024,11 +6143,14 @@ class Handler(BaseHTTPRequestHandler):
                 bonus_info = register_bonus_status(conn)
                 bonus = 0 if same_ip_used or not bonus_info["active"] else REGISTER_BONUS_CENTS
                 bal_after = int(u["balance_cents"] or 0) + bonus
+                expires_at = now_ts() + NEW_USER_GIFT_TTL_SECONDS
                 conn.execute(
                     "UPDATE users SET verified = 1, verify_token = '', verify_expires = 0, "
-                    "verify_attempts = 0, bonus_cents = ?, balance_cents = balance_cents + ? "
+                    "verify_attempts = 0, bonus_cents = ?, balance_cents = balance_cents + ?, "
+                    "gift_expires_at = ?, gift_expired_at = 0, gift_expired_cents = 0, "
+                    "parse_free_expires_at = ?, parse_free_expired_at = 0 "
                     "WHERE id = ?",
-                    (bonus, bonus, u["id"]),
+                    (bonus, bonus, expires_at if bonus else 0, expires_at, u["id"]),
                 )
                 if bonus:
                     add_ledger(conn, int(u["id"]), "bonus", bonus, bal_after,
@@ -6704,14 +6826,16 @@ class Handler(BaseHTTPRequestHandler):
             PARSE_MAX_TOKENS,
         )
 
-        # 0.12.89 限时活动：每个用户一次「整理人设」免单（整理 + 创意补全一起免）。
+        # 0.12.200：新用户福利，每个用户一次「整理人设」免单（整理 + 创意补全一起免），3 天未使用过期。
         # 先原子占住名额（parse_free_used 0→1），防止并发两次都免单；整理失败才退回名额。
         free_parse = False
         with _db_lock, db() as conn:
             if FREE_PARSE_ENABLED:
                 cur = conn.execute(
-                    "UPDATE users SET parse_free_used = 1 WHERE id = ? AND parse_free_used = 0",
-                    (uid,),
+                    "UPDATE users SET parse_free_used = 1 WHERE id = ? AND parse_free_used = 0 "
+                    "AND parse_free_expired_at = 0 "
+                    "AND (parse_free_expires_at = 0 OR parse_free_expires_at > ?)",
+                    (uid, now_ts()),
                 )
                 free_parse = cur.rowcount == 1
             if not free_parse:
@@ -11241,6 +11365,35 @@ def _ensure_newyear_2027_thread() -> None:
                 time.sleep(0.05)
 
     threading.Thread(target=_loop, name="newyear-2027-delivery", daemon=True).start()
+
+
+_new_user_expiry_thread_started = False
+_new_user_expiry_thread_lock = threading.Lock()
+
+
+def _ensure_new_user_expiry_thread() -> None:
+    """0.12.200：后台每分钟把到期的赠送余额 / 免费整理人设标为过期。"""
+    global _new_user_expiry_thread_started
+    if os.environ.get("KY_NEW_USER_EXPIRY_SCHEDULER", "1").strip().lower() in (
+        "0", "false", "no", "off",
+    ):
+        return
+    with _new_user_expiry_thread_lock:
+        if _new_user_expiry_thread_started:
+            return
+        _new_user_expiry_thread_started = True
+
+    def _loop() -> None:
+        time.sleep(30)
+        while True:
+            try:
+                with _db_lock, db() as conn:
+                    expire_due_new_user_benefits(conn)
+            except Exception:
+                traceback.print_exc()
+            time.sleep(60)
+
+    threading.Thread(target=_loop, name="new-user-expiry", daemon=True).start()
 
 
 def main() -> None:
