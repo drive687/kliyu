@@ -3,8 +3,8 @@
 """跨领域 0.12.112 服务器侧巡检（香港主机 cron，每 10 分钟）。
 
 和本地 DSH 会话里的检查不同：这台脚本跑在服务器上，不依赖站长电脑联网。
-发现问题直接调用服务器上现有的 health_check._send_via_wuxian()，走无限主机
-notify.py → 同一个企业微信机器人；告警正文带【跨领域】前缀。
+发现问题直接调用服务器上 health_check._send_via_bot()，由香港本机 wecom_bot
+企业微信长连接发送；告警正文带【跨领域】前缀。
 
 检查（**只看最近 60 分钟**，更早的历史错误不再反复算）：
 - 最近出现“连续两条相同用户消息”（前端发后不见/重发 bug 回归）；
@@ -143,11 +143,11 @@ def _save_state(s: dict) -> None:
 
 
 def _notify(text: str) -> bool:
-    # 和现有 health_check 共用无限这台主机上的 notify.py / 企业微信机器人。
+    # 和现有 health_check 共用香港本机 wecom_bot / 企业微信机器人。
     import sys
     sys.path.insert(0, str(HERE))
     import health_check  # noqa: E402
-    return bool(health_check._send_via_wuxian(text))
+    return bool(health_check._send_via_bot(text))
 
 
 def _message(issues: list[str], stats: dict) -> str:

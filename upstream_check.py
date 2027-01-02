@@ -13,8 +13,8 @@
      用 新售价=ceil(旧售价×新成本/锚点成本) 自动改 chat_prices.json 并轮转
      baseline（下一次请求就生效，不用重启、不用人拉价格表）。
 
-告警走和 health_check.py 同一条路：SSH 到无限主机调 notify.py → 同一个
-企业微信机器人；标题与正文都带「跨领域」。不依赖站长电脑 / DSH 会话。
+告警走和 health_check.py 同一条路：香港本机 notify.py → 同一个企业微信
+机器人；标题与正文都带「跨领域」。不依赖站长电脑 / DSH 会话。
 
 同一问题 6 小时内只推一次，恢复后清掉状态、下次再犯立刻推。
 利润预警同一模型同一成本 24 小时最多提醒一次；上游涨价/降价会在下一次
@@ -45,7 +45,6 @@ import json
 import math
 import os
 import re
-import subprocess
 import sys
 import time
 import urllib.error
@@ -1231,30 +1230,13 @@ def _cooldown_h(issue: Dict[str, str]) -> float:
 
 
 def _send_notice(text: str) -> bool:
-    """走无限主机的 notify.py → 同一个企业微信机器人。"""
-    script = (
-        "import sys\n"
-        "sys.path.insert(0, '/opt/new-api')\n"
-        "import notify\n"
-        "notify.load_env(notify.ENV_PATH)\n"
-        "text = " + repr(text) + "\n"
-        "rc = notify.send(text, '跨领域 · 上游体检')\n"
-        "raise SystemExit(0 if rc == 0 else 1)\n"
-    )
+    """走香港本机 wecom_bot 企业微信长连接。"""
     try:
-        r = subprocess.run(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-             "wuxian-cn", "/usr/bin/python3", "-"],
-            input=script.encode("utf-8"), capture_output=True, timeout=45,
-        )
+        import notify
+        return notify.send(text, "跨领域 · 上游体检") == 0
     except Exception as e:
-        print("notify ssh failed:", str(e)[:160], flush=True)
+        print("notify failed:", str(e)[:160], flush=True)
         return False
-    if r.returncode != 0:
-        tail = (r.stderr or r.stdout or b"").decode("utf-8", "replace").strip()
-        print("notify failed rc=%s: %s" % (r.returncode, tail[-200:]), flush=True)
-        return False
-    return True
 
 
 def _summary_line(report: Dict[str, Any]) -> str:

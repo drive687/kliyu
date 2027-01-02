@@ -1,0 +1,17 @@
+[Unit]
+Description=Kliyu WeCom bot long connection (notification channel)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/kliyu
+Environment=APP_ENV=/opt/kliyu/wecom.env
+Environment=WECOM_CHAT_FILE=/opt/kliyu/data/wecom_chat.json
+Environment=WECOM_NOTIFY_ONLY=1
+ExecStart=/opt/wecom/bin/python /opt/kliyu/wecom_bot.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

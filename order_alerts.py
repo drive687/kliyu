@@ -8,8 +8,8 @@
 汇总一次（有新增才发），按 users.id 增量。
 
 去重状态：data/order_alerts_state.json
-推送：SSH 到无限主机调 notify.py → 和无限共用同一个企业微信机器人，
-正文都带【跨领域】前缀。
+推送：香港本机 notify.py → 同一个企业微信机器人（长连接由
+kliyu-wecom-bot.service 维护），正文都带【跨领域】前缀。
 """
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ import argparse
 import json
 import os
 import sqlite3
-import subprocess
 import time
 from pathlib import Path
 from typing import Any, Dict, List
@@ -67,36 +66,14 @@ def _age_seconds(value: str) -> float:
         return 1e12
 
 
-def _send_via_wuxian(text: str) -> bool:
-    """走无限主机的 notify.py → 同一个企业微信机器人（正文带【跨领域】）。"""
-    script = (
-        "import sys\n"
-        "sys.path.insert(0, '/opt/new-api')\n"
-        "import notify\n"
-        "notify.load_env(notify.ENV_PATH)\n"
-        "text = " + repr(text) + "\n"
-        "rc = notify.send(text, '跨领域 · 充值订单')\n"
-        "raise SystemExit(0 if rc == 0 else 1)\n"
-    )
+def _send_via_bot(text: str) -> bool:
+    """走香港本机 wecom_bot 企业微信长连接（订单/用户汇总发群）。"""
     try:
-        r = subprocess.run(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "wuxian-cn",
-             "/usr/bin/python3", "-"],
-            input=script.encode("utf-8"),
-            capture_output=True,
-            timeout=45,
-        )
+        import notify
+        return notify.send(text, "跨领域 · 充值订单") == 0
     except Exception as e:
-        log("notify ssh failed:", str(e)[:160])
+        log("notify failed:", str(e)[:160])
         return False
-    if r.returncode != 0:
-        tail = (r.stderr or r.stdout or b"").decode("utf-8", "replace").strip()
-        log("notify failed rc=%s: %s" % (r.returncode, tail[-200:]))
-        return False
-    out = (r.stdout or b"").decode("utf-8", "replace").strip()
-    if out:
-        log("notify ok:", out[-120:])
-    return True
 
 
 def _paid_text(row: sqlite3.Row) -> str:
@@ -146,7 +123,7 @@ def _push(text: str, dry_run: bool) -> bool:
     if dry_run:
         log("[dry-run]", text.replace("\n", " | ")[:600])
         return True
-    return _send_via_wuxian(text)
+    return _send_via_bot(text)
 
 
 def send_user_summary(dry_run: bool) -> int:

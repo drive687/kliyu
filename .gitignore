@@ -1,6 +1,7 @@
 # 密钥与配置（绝不入库）
 app.env
 .env
+wecom.env
 app.env.*
 *.env.bak*
 .kliyu_upstream_key

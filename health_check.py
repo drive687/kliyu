@@ -9,8 +9,8 @@
 检查：/api/health、首页与静态资源、模型目录、角色接口、HTTPS 证书、
 systemd 服务、磁盘 / 可用内存、SQLite 可读性。
 
-和无限一样：同一问题 6 小时内只告警一次。告警通过 SSH 调用无限主机上的
-notify.py，走同一个企业微信机器人；每条跨领域消息开头都带【跨领域】。
+同一问题 6 小时内只告警一次。告警由香港本机 wecom_bot 企业微信机器人发送；
+每条跨领域消息开头都带【跨领域】。
 也仍支持 KY_ALERT_WEBHOOK（企业微信群机器人 webhook）。
 """
 import datetime
@@ -238,26 +238,13 @@ def check():
     return issues
 
 
-def _send_via_wuxian(text):
-    """走无限主机的 notify.py → 同一个企业微信机器人（消息正文带【跨领域】）。"""
-    script = (
-        "import sys\n"
-        "sys.path.insert(0, '/opt/new-api')\n"
-        "import notify\n"
-        "notify.load_env(notify.ENV_PATH)\n"
-        "text = " + repr(text) + "\n"
-        "rc = notify.send(text, '跨领域 · 站点体检')\n"
-        "raise SystemExit(0 if rc == 0 else 1)\n"
-    )
+def _send_via_bot(text):
+    """走香港本机的 wecom_bot 企业微信长连接（消息正文带【跨领域】）。"""
     try:
-        r = subprocess.run(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "wuxian-cn", "/usr/bin/python3 -"],
-            input=script.encode("utf-8"),
-            capture_output=True,
-            timeout=45,
-        )
-        return r.returncode == 0
-    except Exception:
+        import notify
+        return notify.send(text, "跨领域 · 站点体检") == 0
+    except Exception as e:
+        print("notify failed:", str(e)[:160], flush=True)
         return False
 
 
@@ -275,7 +262,7 @@ def _send_alert(text):
                 return True
         except Exception:
             pass
-    return _send_via_wuxian(text)
+    return _send_via_bot(text)
 
 
 def main():

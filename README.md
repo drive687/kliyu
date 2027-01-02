@@ -1743,7 +1743,7 @@ python3 app.py
 # → http://127.0.0.1:8781
 ```
 
-或者直接 `bash run.sh`：没设 `KY_ZL_KEY` 时会从 `wuxian-cn` 的 `/opt/new-api/app.env` 里读 `ZL_KEY`（用 SSH，不落盘）。
+或者直接 `bash run.sh`：没设 `KY_ZL_KEY` 时会从香港服务器的 `/opt/kliyu/app.env` 里读 `ZL_KEY`（用 SSH，不落盘）。
 
 可选环境变量：
 
@@ -1778,14 +1778,18 @@ python3 health_check.py          # 写日志式：OK 或打印问题（同一 ke
 
 香港服务器已装 cron：`*/5 * * * * /usr/bin/python3 /opt/kliyu/health_check.py >> /var/log/kliyu_health.log 2>&1`。
 检查内容：`/api/health`（ok / upstream_configured / build 与本地 app.py 一致）、首页与静态资源、`/api/models`、`/api/personas`、HTTPS 证书（<14 天告警）、`kliyu.service`、磁盘、可用内存、SQLite `quick_check`。
-告警通过 SSH 调无限主机的 `notify.py`，**和无限共用同一个企业微信机器人**；跨领域消息首行始终带 `【跨领域】` 前缀，不会和无限的消息混。`KY_ALERT_WEBHOOK` 仍可作备用。
-香港 root 的 `~/.ssh/config` 里有 `Host wuxian-cn` → `8.148.252.221`（key `id_ed25519_cn`）；`health_check.py` 用它执行远端 `notify.send`。
+告警走香港本机 `notify.py` → 企业微信机器人，跨领域消息首行始终带 `【跨领域】`。
+`KY_ALERT_WEBHOOK` 仍可作备用。**2027-01-02 起不再 SSH 大陆机。**
+长连接由 `kliyu-wecom-bot.service` 保持（`wecom_bot.py`，`WECOM_NOTIFY_ONLY=1`，
+只做通知，不接收/回复聊天）；配置在 `/opt/kliyu/wecom.env`（600，不进 git），
+路由在 `/opt/kliyu/data/wecom_routes.json`（600，不进 git）。服务模板见
+`deploy/kliyu-wecom-bot.service`。
 
 **0.12.112 上线后的聊天一致性巡检**（`site_watch.py`，服务器侧，不依赖站长电脑联网）：
 ```
 */10 * * * * flock -n /tmp/kliyu-site-watch.lock /usr/bin/python3 /opt/kliyu/site_watch.py >> /var/log/kliyu_site_watch.log 2>&1
 ```
-每 10 分钟在服务器本机查 SQLite + journal：0.12.112 上线后有没有「连续两条相同用户消息」（0.12.110 的聊天显示/重发 bug 回归）或业务 5xx（外网扫描器的 `Unsupported method 501` 会过滤，不算）；有问题直接调 `health_check._send_via_wuxian()`，与站点体检共用无限主机的企业微信机器人，正文带 `【跨领域】`；同一组问题 6 小时只推一次，恢复后清状态。`health_check.py` 的 5 分钟 cron 仍负责站点/服务/证书/磁盘等通用健康检查。
+每 10 分钟在服务器本机查 SQLite + journal：0.12.112 上线后有没有「连续两条相同用户消息」（0.12.110 的聊天显示/重发 bug 回归）或业务 5xx（外网扫描器的 `Unsupported method 501` 会过滤，不算）；有问题直接调 `health_check._send_via_bot()`，经香港本机企业微信机器人发送，正文带 `【跨领域】`；同一组问题 6 小时只推一次，恢复后清状态。`health_check.py` 的 5 分钟 cron 仍负责站点/服务/证书/磁盘等通用健康检查。
 
 充值订单提醒另跑一条 cron（每分钟）：
 ```
