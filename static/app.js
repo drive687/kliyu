@@ -17,14 +17,14 @@
   var TOP_NOTICE_TEXT = "本站仅限成年人参与。所有角色均须明确设定为已满 18 周岁的成年人。禁止涉及未成年人的恋爱、性暗示、亲密行为或其他成人化内容；不得将未成年人设为恋爱或亲密关系对象。一经发现直接封号，概不退款，解释权归制作组所有。";
   var THEME_KEY = "ky_theme";
   var ANNOUNCEMENT_SEEN_KEY = "ky_announcement_seen_v1";
-  var ACTIVITY_NOTICE_ID = "2027-01-02-mojo-image-models";
-  var UPDATE_NOTICE_ID = "2027-01-02-mojo-chat-models";
+  var ACTIVITY_NOTICE_ID = "2027-01-02-mojo-image-models-6";
+  var UPDATE_NOTICE_ID = "2027-01-02-model-intros-badges";
   var UPDATE_NOTICE_TEXT = [
-    "本次更新：① 模型渠道升级为 MOJO，聊天模型重新整理为 45 个：保留你常用的 7 个旧模型，4 个主力换成 MOJO，新增 34 个 MOJO 型号。每个模型都带中文介绍，并更新了「¥10 约算」。",
-    "② 默认聊天模型改为 GPT-6.2 Sol；原默认 Claude Sonnet 5.5 等 11 个没有 MOJO 同名的旧模型下架。原来用这些模型的角色会自动换到 GPT-6.2 Sol，人设、聊天记录和余额不变。",
-    "③ 新增模型覆盖 GPT、Claude、Gemini、豆包、GLM、Grok、Kimi 等；原来的聊天备选、整理、记忆、识图模型也一起切换，避免再调用已下架的旧模型。",
-    "④ 聊天模型售价会随上游成本自动跟价，「¥10 约算」同步更新；每个模型的介绍会写明它是什么、能做什么、有什么优点。",
-    "⑤ 图片模型也全部换成 MOJO：在「生成插画」里可以选择 7 个型号，默认 GPT Image 2.6 · 1K；旧的 GPT Image 2.5 下架。图片模型只在生成图片入口出现，不会混进聊天模型列表。"
+    "本次更新：① 42 个对话模型和 6 个图片模型的中文介绍全部换新，更像朋友介绍一样告诉你它是什么、适合聊什么。",
+    "② 模型列表整理：3 个非聊天向模型已移除，徽章只留 4 个「主推」：千问 3.8 Flash、GLM 5.3 Flash 无审查版、DeepSeek V4.1 Flash 破甲版、Gemini 3.8 Flash（按次）；另有「默认」GPT-6.2 Sol 和「按次」Gemini 4 Argon。",
+    "③ 已修复并恢复 Gemini 4 Argon、Claude Sonnet 5，Grok 4.6 / 4.7、Kimi K3.1 Pro 也恢复可选。",
+    "④ 图片模型当前 6 个：Seedream 5.5 暂时下架，其余在「生成插画」里可选，价格按所选档位实时显示，默认 GPT Image 2.6 · 1K。",
+    "⑤ 每个模型仍带「¥10 约算」并随上游成本自动跟价；默认聊天模型仍是 GPT-6.2 Sol，原有角色、聊天记录和余额不变。"
   ].join("\n");
   var ANNOUNCEMENT_IDS = [ACTIVITY_NOTICE_ID, UPDATE_NOTICE_ID];
 
@@ -616,7 +616,7 @@
     "</section>" +
     '<section class="site-notice activity-notice" role="note" aria-label="活动公告">' +
       '<span class="notice-tag">活动公告' + (activityUnread ? announcementDotHTML(ACTIVITY_NOTICE_ID) : "") + "</span>" +
-      "<p>图片模型也换成 MOJO 了：点右上角「生成插画」，可以在 7 个图片型号里选，价格按你选的档位实时显示；旧的 GPT Image 2.5 已下架。欢迎到站内 " +
+      "<p>图片模型也换成 MOJO 了：点右上角「生成插画」，可以在 6 个图片型号里选（Seedream 5.5 暂时下架），价格按你选的档位实时显示；旧的 GPT Image 2.5 已下架。欢迎到站内 " +
         '<a class="notice-link" href="#/feedback">意见收集箱</a>' +
         " 或 QQ 群 467086608 留言。" +
         (activityUnread
@@ -5052,6 +5052,7 @@
   function priceRowsHTML(pr) {
     var chat = (pr && pr.chat) || {};
     var ids = Object.keys(chat);
+    var imageCount = ((pr && pr.images && pr.images.models) || []).length;
     if (!ids.length) return '<p class="muted">价格表还没载入。</p>';
     var changes = (pr && pr.price_changes) || {};
     var since = "";
@@ -5089,7 +5090,7 @@
       '<p class="muted small">按 token 的计价 = 输入 token × 输入价 + 输出 token × 输出价，按百万 token 折算；每次调用最低 1 分。</p>' +
       '<p class="muted small">按次计费（如 Gemini 4 Argon）：每次扣一次标价；「非缓存输入 + 缓存读 / 20」超过 100K token 按长上下文价。思考 token 计入输出额度（按 token 模型照常计费）。</p>' +
       '<p class="muted small">聊天里 TA 发图：自动用默认 GPT Image 2.6 · 1K，按「¥10 约算」上方同一张实价扣费，失败退回。</p>' +
-      '<p class="muted small">右上角手动「生成插画」：可选下面 7 个图片模型，确认后才扣，失败退回。文档导出与图纸渲染不收费。</p>' +
+      '<p class="muted small">右上角手动「生成插画」：可选下面 ' + imageCount + ' 个图片模型，确认后才扣，失败退回。文档导出与图纸渲染不收费。</p>' +
       imagePriceRowsHTML(pr.images);
   }
 
