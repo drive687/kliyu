@@ -12,6 +12,9 @@
 >
 > 下面较早的段落（例如「22 个模型」「Claude 5.5 默认」「43 分/张」）是历史记录，现行配置以本节、`chat_prices.json`、`image_models.json`、`pricing_policy.json` 为准。
 
+> **2027-01-02 · 0.12.192 当前在售：42 个对话模型 + 6 个图片模型。**
+> 0.12.185–0.12.191 的变化：移除 3 个非聊天向模型；徽章只留 4 个「主推」+「默认」`gpt-6.2-sol` +「按次」`gemini-4-argon`；42 个对话 / 6 个图片的 `note` 换成口语版介绍；`gemini-4-argon`、`claude-sonnet-5`、`grok-4.6`、`grok-4.7`、`kimi-k3-1-pro-261024` 已修复恢复；`seedream-5.5` 暂时下架。上方 0.12.184 段的 45 / 7 是当次上线记录。
+
 不挂在无限里，用自己的前端、自己的库、自己的数据表；直接调用领域 API 的上游模型渠道。
 
 ## 模型分工
@@ -20,8 +23,8 @@
 |---|---|---|
 | 整理 | GPT 6.2 Sol（`gpt-6.2-sol`，MOJO） | 从原文中提取事实：名字、年龄、性格、口吻、背景……没写的就留空 |
 | 创意 | GPT 6.2 Sol（`gpt-6.2-sol`，MOJO） | 只补空字段：一句话、开场白、当前场景、示例对话 |
-| 聊天（默认） | GPT 6.2 Sol（`gpt-6.2-sol`，MOJO） | 扮演角色，流式回复；**玩家可以给每个角色在 45 个模型里另选** |
-| 角色发图 | GPT Image 2.6 · 1K（`gpt-image-2.6`，MOJO） | 自动出 1K 图，**23 分/张**；手动「生成插画」可选 7 个图片模型 / 16 个 SKU |
+| 聊天（默认） | GPT 6.2 Sol（`gpt-6.2-sol`，MOJO） | 扮演角色，流式回复；**玩家可以给每个角色在 42 个模型里另选** |
+| 角色发图 | GPT Image 2.6 · 1K（`gpt-image-2.6`，MOJO） | 自动出 1K 图，**23 分/张**；手动「生成插画」当前可选 6 个图片模型（`seedream-5.5` 暂时下架） |
 | 备选 | GPT 6 Sol → Claude Sonnet 5.6 → Gemini 3.8 Flash per-call → …（8 个） | 玩家选的模型打不开或空回复时按顺序自动顶上 |
 | 长期记忆整理 | GPT 6.2 Sol（`gpt-6.2-sol`，MOJO） | 把旧记忆 + 新对话合并成 summary / state / facts；旧记忆整理失败会自动换 `gpt-6-sol`（可用 `KY_MEMORY_MODEL` 覆盖） |
 
@@ -93,6 +96,16 @@
 - **自动备选**：选中的模型（或 Claude / Gemini / GPT 主模型）没回上来，换 DeepSeek Flash
 - **角色卡**：聊天里点顶部名字，看完整角色卡（性格、口吻、背景、原始设定……）
 - **删除角色**（连同对话）
+
+## 0.12.192 更新公告对齐当前模型目录（42 对话 / 6 图片）· 已上线
+
+- 0.12.184 的「更新公告」还是当时的 45 个对话模型 / 7 个图片模型；0.12.185–0.12.191 之后当前在售是 **42 个对话模型 + 6 个图片模型**（3 个非聊天向模型移除；`seedream-5.5` 暂时下架）。本次只改公告，不动模型目录、价格或计费。
+- `static/app.js` 的 `UPDATE_NOTICE_TEXT`（登录页公告区、侧栏「公告」、手机「站内公告」共用）换成：**本次更新：① 42 个对话模型和 6 个图片模型的中文介绍全部换新，更像朋友介绍一样告诉你它是什么、适合聊什么。② 模型列表整理：3 个非聊天向模型已移除，徽章只留 4 个「主推」：千问 3.8 Flash、GLM 5.3 Flash 无审查版、DeepSeek V4.1 Flash 破甲版、Gemini 3.8 Flash（按次）；另有「默认」GPT-6.2 Sol 和「按次」Gemini 4 Argon。③ 已修复并恢复 Gemini 4 Argon、Claude Sonnet 5，Grok 4.6 / 4.7、Kimi K3.1 Pro 也恢复可选。④ 图片模型当前 6 个：Seedream 5.5 暂时下架，其余在「生成插画」里可选，价格按所选档位实时显示，默认 GPT Image 2.6 · 1K。⑤ 每个模型仍带「¥10 约算」并随上游成本自动跟价；默认聊天模型仍是 GPT-6.2 Sol，原有角色、聊天记录和余额不变。**
+- 未读 ID：`UPDATE_NOTICE_ID` → `2027-01-02-model-intros-badges`；`ACTIVITY_NOTICE_ID` → `2027-01-02-mojo-image-models-6`（活动公告从 7 个图片型号改成 6 个并注明 Seedream 5.5 暂时下架）。读过上一版 MOJO 公告的用户也会重新看到两个红点。
+- 另外把价格表里写死的「可选下面 7 个图片模型」改成 `pr.images.models.length` 动态数量（当前显示 6），避免下次增减图片模型又对不上。
+- 版本：`BUILD = 0.12.192-2027-01-02`、index 12 处 `?v=0.12.192`、SW `kliyu-v113-model-intro-notice`（上一版 frontend 是 0.12.185，前端换版会让打开中的页面弹「页面需要刷新一下」）。
+- 验证：`_test/test_012192_notice_update.py` 33 项 PASS；`_test/browser/check-012192-notice-update.mjs` **31 项 PASS**（4 张公告卡、5 条新文案与 `<br>`、新 ID、旧读者重新未读、已阅只清一张、侧栏展开全读、价格表动态 6、390 登录页与手机「站内公告」同文、0 page error）；正式 `_test/browser/check-012192-notice-update-prod.mjs` **17 项 PASS**（1440 / 390 / 登录后侧栏 / 手机公告弹层）。日志 `_test/012192-notice.log`、`_test/012192-notice-prod.log`；截图 `_test/screens/012192-*.png`。
+- 已上线：dev `fb44cbd` → staging `0.12.192`（`/api/health` frontend `0.12.192`，health_check `[]`）→ main `fb44cbd` → 正式 `/opt/kliyu` 重启后 `/api/health` build `0.12.192-2027-01-02` / frontend `0.12.192` / `image_model_count=6`，首页 12 处 `?v=0.12.192`，`app.js` 含新公告与新 ID，`sw.js` v113，`health_check.py --json → []`。
 
 ## 0.12.180–0.12.182 傍晚 502 / 上游体检网络超时：告警去重、恢复后不补报
 
