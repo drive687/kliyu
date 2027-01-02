@@ -75,9 +75,12 @@ AUTO_ZH_MAX_TOKENS = 4096
 AUTO_ZH_EXTRA_TOKENS = 1500
 # 0.12.107：Gemini 4 Argon / Gemini 3.8 Flash 的思考 token 也计在
 # completion_tokens 里，max_tokens 太小会把预算全花在思考上、正文为空但上游
-# 仍然扣费。上游建议 4096 起，这里给这两只模型兜底到 4096（其它模型不动）。
+# 仍然扣费。上游建议 4096 起，这里给这几只模型兜底。
+# 0.12.187：真实长提示词下 Argon 4096 会被 thinking 用尽 → 提到 8192 后实测通过；
+# Claude Sonnet 5 同理，2400 用尽无正文，加 8192 兜底后实测通过。
 MODEL_MAX_TOKENS_FLOOR = {
-    "gemini-4-argon": 4096,
+    "gemini-4-argon": 8192,
+    "claude-sonnet-5": 8192,
     "gemini-3-flash-preview-per-call": 4096,
     "gemini-3.1-flash-lite-per-call": 4096,
     "gemini-3.1-pro-preview-per-call": 4096,
@@ -95,7 +98,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
 )
 
 # 0.12.178：跨年只给玩家自添且聊过的角色；文案用最便宜 DeepSeek Flash；不再生成新图。
-BUILD = "0.12.186-2027-01-02"
+BUILD = "0.12.187-2027-01-02"
 # 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
 NEWYEAR_2027_AT = 1798732800
 # 0.12.178：跨年文案改用最便宜的 DeepSeek Flash（比 Gemini 3.8 Flash 便宜），
@@ -226,12 +229,6 @@ DISABLED_CHAT_MODELS = {
     "gemini-3.8-flash", "gemini-4-neon", "gpt-6-astra", "claude-sonnet-5-5",
     "gemini-4-hydrogen", "mimo-v2.6-pro", "gpt-6.3-astra", "kimi-k3.1-pro",
     "glm-5.3", "deepseek-flash", "deepseek-v4-pro",
-    # 2027-01-02 15:xx 可用性巡检后先在测试环境下架（生产未动）。
-    # gemini-4-argon 真实长提示词 thinking 耗尽 4096 max_tokens 返回空；
-    # claude-sonnet-5 真实提示词连续两次 2400 max_tokens 用尽仍无正文。
-    # grok-4.6/4.7 和 kimi-k3-1-pro 已按模型覆盖采样参数并重新启用，
-    # 见 CHAT_MODEL_SAMPLING_OVERRIDES。
-    "gemini-4-argon", "claude-sonnet-5",
 }
 if CHAT_MODEL in DISABLED_CHAT_MODELS:
     # 旧 app.env 可能还写着已经下架的 claude-sonnet-5-5；不能让它变成“默认不可用”。
@@ -7594,7 +7591,7 @@ class Handler(BaseHTTPRequestHandler):
                     resp = upstream_open(
                         model_payload,
                         model,
-                        max_tokens=max_tokens,
+                        max_tokens=apply_model_max_tokens_floor(model, max_tokens),
                         stream=True,
                         timeout=CHAT_STREAM_TIMEOUT,
                         **chat_sampling_for(model),
