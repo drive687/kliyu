@@ -97,6 +97,74 @@
 - **角色卡**：聊天里点顶部名字，看完整角色卡（性格、口吻、背景、原始设定……）
 - **删除角色**（连同对话）
 
+## 0.12.196 朋友圈改版（图二 · 微信相册风）+ 角色按人设自动发朋友圈 · 仅 staging
+
+**用户给的两张图**：图一是跨领域现在的动态 feed，图二是想要的微信个人相册 UI；同时要求
+角色自动发朋友圈，频率按人设，成本记到跨领域。
+
+### UI（`static/qq-mobile.js` / `qq-mobile.css`）
+
+- 动态 feed / TA 的动态 / 我的动态三个页面换成图二的暗色相册风（固定深色，不用全局主题）：
+  - 封面从 152px → **高约 250px**（`min(64vw, 34vh)`，最小 208px）；动态 tab 的 48px 标题栏
+    改成盖在封面上的**透明栏**（左「我」头像、右相机），中间的「动态」标题去掉；
+  - 我的动态 / TA 的动态保留封面上的返回箭头 + 相机（白色、无圆底）；名字和 62px 头像压在封面右下；
+    TA 的动态封面优先用角色 `appearance.background_image`，没有才用渐变；
+  - 帖子的头像是「一次只放封面」：TA 自己的帖不重复显示头像 / 名字，只留正文、大图、
+    图片下面的「1分钟前」和右侧 **`••`**；点 `••` 打开 赞 / 评论 / 删除 底部菜单；
+    评论操作仍展开原来的 `#qqm-cm-input`；
+  - 评论带 24px 小头像（`comments[].avatar`，角色头像 / 我的头像）；单图 220px 方图、去边框；
+  - **不能把别人的话算到 TA 头上**：TA 的动态页里还有「我」和关联角色（同一世界）的帖子，
+    这些帖子仍显示作者头像+名字，只有 `persona_id === 当前 TA` 的帖才用无头像相册样式；
+  - 动态 feed 仍保留每位作者的头像、地点·时间、原 赞/评论 按钮（0.12.173/0.12.177 的测试仍过）；
+  - TA 的动态在封面下加一行「按 TA 的人设自动发朋友圈 · 约每 N 小时一条 · 下次 X 小时后」；
+  - `list_personas` 增加 `background_image`（只多一个 URL 字段）。
+
+### 自动发朋友圈
+
+- 新表 `persona_moment_schedules`：`cadence_hours / cadence_label / cadence_reason /
+  next_at / last_at / last_post_id`；**只给「已验证用户 + 至少一条玩家消息」的角色排期**
+  （prod 1464 用户 / 17132 角色里只有 854 个聊过——不然会给 1.6 万个没聊过的示例角色白烧 token）。
+  首次 next_at 用 pid 稳定打散；幂等。
+- 按人设算频率：`moment_cadence_for_card()` 从 personality / voice / background / tagline 的
+  外向·爱分享类 vs 话少·慢热·高冷类线索打分，再按 name+id 做稳定抖动：
+  爱分享 **6–10 小时** / 日常 **18–36 小时** / 偶尔发 **48–96 小时**。
+  `generate_persona_moment` 的 prompt 也新增 `cadence_hours`（4–168 的整数）；
+  生成成功后模型估的 cadence 回写，**下次**按它排；`/api/moments?persona_id=` 返回
+  `auto:{cadence_hours, cadence_label, next_at, last_at, daily_cap}` 给前端显示。
+- 调度只在 `main()` 起线程（测试 import app / init_db 不会偷跑）：启动 45s 后每 60s 扫一次；
+  `MOMENT_AUTO_BATCH=6`、**每用户 24h 最多 6 条**（到顶把 next_at 推后 1h）、失败退避 1800s、
+  全局 tick 锁防重；生成的帖 `source='auto'`、`created_at` 用当前时间。
+  每次先读过期表、模型调用在 DB 锁外、写回前再确认 persona 还在。
+- **跨领域成本**：`generate_persona_moment` 现在带 `usage` 取实际 token；
+  每条 moments_posts 记 `source / model / prompt_tokens / completion_tokens / cached_tokens /
+  cost_cents`（seed / manual 也记，自动的 source=auto）。**不扣玩家余额、不写 ledger**；
+  「跨领域成本」直接 `SELECT SUM(cost_cents) FROM moments_posts WHERE source='auto'`。
+  10MB 旧对话导入的 0.12.195 内容没动。
+
+### 验证
+
+- `_test/test_20270102_moments_auto.py` **31 PASS**：三档人设频率、只给聊过的 verified 角色排期、
+  到期生成 / 成本字段 / 不改余额 / 每用户 24h 上限 / 失败退避 / 不重复 / usage/cost/cadence、
+  main 才起线程。
+- `_test/browser/check-012196-moments-ui.mjs` **31 PASS**（本地 390×844 Chrome + 假数据）：
+  feed 透明顶栏+250px 封面+仍有作者头像 / 点封面仍能换封面 / 点昵称仍能改名；
+  TA 相册 250px 封面（角色 background_image）、无重复头像、`••` 菜单、时间在图下、评论小头像、
+  「约每 9 小时一条」；我发的帖仍保留作者（不误算给 TA）；我的动态同款；
+  390×700 也无横向溢出、0 page error。截图 `_test/screens/012196-*.png`。
+- 回归：`test_20270102_import_10mb.py`、`test_012192` / `test_012193` / `test_012194` /
+  `test_20270102_availability_down` 在 0.12.196 版本断言下 PASS。
+- **staging 真模型实拨（19:20 左右）**：临时 uid 19 / pid 177（已清理）——排期初始 9h、
+  强制到期后 21.0s 生成一条 `source='auto'` 朋友圈（gpt-6.2-sol，prompt 5604 /
+  completion 268 / cached 4480 / cost_cents 1），模型估的 cadence 8h 回写、next_at 更新，
+  balance 5000 不变、ledger 0 行。清理后 staging 回到 users 4 / personas 26 /
+  schedules 10（4 偶尔发 + 5 日常 + 1 爱分享）/ 无孤儿。
+  调度在 19:19:37 日志 `moment auto: schedules added 10`。
+- staging 只读 UI smoke（uid 2，不改数据）：feed 7 帖、250px 封面、无横向溢出；
+  `#/moments/50` 显示「约每 8 小时一条 · 下次 1 小时后」，0 page error。
+- 部署：dev `96c0b3e` → origin/dev → `/opt/kliyu-staging`；`/api/health` build
+  `0.12.196-2027-01-02` / frontend `0.12.196`；**main / prod 仍是 0.12.194，未动**。
+  回滚：staging 回 `d975e0c`（或 revert `96c0b3e`）；新表/新列留着不影响旧代码。
+
 ## 0.12.195 旧对话导入支持 10MB 文件：文本上限 1200 万字 + 超长对话分段整理 · 仅 staging
 
 **用户反馈**：导入旧对话文件太大没办法导入，她最高的文件有 10MB。
