@@ -87,7 +87,7 @@
 - **微信支付（0.12.73）**：充值页恢复「微信支付」方式，微信收款码用 `static/wechat-reward.jpg`，并注明 **微信赞赏不用于商业用途**。充值和以前一样建 KY 订单、按精确金额付款、点「我已付款」等站长确认。
 - **速度优化**：HTTP 连接复用（requests Session，失败自动回退 urllib）、服务端关 Nagle、规则文件按 mtime 缓存、前端 SSE 改为 requestAnimationFrame 合并渲染。
 - **首屏提速（0.12.68）**：HTML 一到就并发预取关键 API；Service Worker 的导航改缓存优先（后台更新）；带 `?v=` 的静态资源一年 immutable。
-- **记忆导入（0.12.69/0.12.70）**：长/复杂旧对话导入不再因 DeepSeek Flash 的思考 token 吃满 1600 上限而报「记忆整理失败」；记忆整理改用 GLM 5.3 FlashX，失败会重试一次并记 `data/memory_failures.log`（不含正文）。旧对话单次上限 0.12.70 起为 **24MB 文件 / 50 万字**，同时最多 2 个整理在跑。
+- **记忆导入（0.12.69/0.12.70/0.12.195）**：长/复杂旧对话导入不再因 DeepSeek Flash 的思考 token 吃满 1600 上限而报「记忆整理失败」；失败会重试一次并记 `data/memory_failures.log`（不含正文）。旧对话单次上限：**24MB 文件**；文本 **0.12.195 起 1200 万字**（0.12.70 时 50 万字；超过 50 万字自动分段整理再合并），同时最多 2 个整理在跑。
 - **首页 / 我的角色**：剧情型、陪伴型分成两组，各有位数和一句话说明；新建确认页的类型选项也用同一句说明
 - **新建角色**：粘贴文字或上传 `.txt / .md / .json / .docx` → Claude 整理 + Gemini 补全空缺 → 可以逐项改 → 创建。文本类文件 **2 MB** 上限，原文最多 **2,097,152 字**（另按约 1 汉字=1 token 估算 ≤100 万 token，别顶爆模型 1M 上下文）；`.docx` 用 `POST /api/extract-docx`（登录且验证邮箱后），服务器只读 `word/document.xml` 抽段落文字，**10 MB** 上限，整份文档不分格式只取正文
 - 整理解析容错：`extract_json_object` 可容忍模型回复前后的解释文字、代码围栏、未转义换行和尾逗号；模型回了非 JSON 会先让同一模型再试一次（失败调用不计用户用量），两个模型都失败才 502；失败原文会记到 `data/parse_failures.log` 供排查
@@ -96,6 +96,38 @@
 - **自动备选**：选中的模型（或 Claude / Gemini / GPT 主模型）没回上来，换 DeepSeek Flash
 - **角色卡**：聊天里点顶部名字，看完整角色卡（性格、口吻、背景、原始设定……）
 - **删除角色**（连同对话）
+
+## 0.12.195 旧对话导入支持 10MB 文件：文本上限 1200 万字 + 超长对话分段整理 · 仅 staging
+
+**用户反馈**：导入旧对话文件太大没办法导入，她最高的文件有 10MB。
+
+- **瓶颈不是文件大小**：文件 24MB / 请求体 40MB 0.12.70 起就已设置；当时实际卡的是
+  `MAX_IMPORT_TEXT_CHARS = 500,000`。实测 10MiB 中文 .txt = **3,637,930 字**，在 50 万字处
+  就被 `parse_conversation_export` 拦住（400「对话记录太长了（最多 500000 字）」）。
+  线上 1/1–1/2 有 7 次 `import-conversation` 400（这条上限错误走 400）、同期无 413。
+- **改**：`MAX_IMPORT_TEXT_CHARS` 500,000 → **12,000,000 字**（也够 10MB 英文 JSON
+  过解析前的长度检查）；文件 24MB / 请求 40MB 不变。
+- **超长对话不能一次塞给模型**：`_summarize_memory` 对 >50 万字的 transcript 改成
+  map-reduce —— `_split_memory_transcript` 优先在空行 / 换行切成每段 ≤50 万字；2 个 worker
+  并行，每段只整理本段；再按时间顺序把各段中间记忆卡 + 旧记忆交给模型合并成一张最终卡，
+  state 必须接最后一段。≤50 万字的对话仍走原来的单次 `_summarize_memory_once`（自动记忆
+  整理也适用）；任一段失败就整体 502，不保存半张卡。新增 `MEMORY_CHUNK_CHARS=500_000`、
+  `MEMORY_CHUNK_WORKERS=2`。
+- `POST /api/personas/<id>/import-conversation` 响应多一个 `segments`；前端提示
+  「单个文件 24 MB 以内」「10 MB 的旧对话会自动分段整理，可能要等几分钟，不要关闭页面」，
+  成功 toast 带「分 N 段整理」。
+- 顺手修过期提示：后端文件过大 12 → 24 MB；docx「最大 5 MB」→ 10 MB。
+- **本地测试** `_test/test_20270102_import_10mb.py`：ALL PASS（10MiB 解析 0.27s、106,998 条、
+  3,637,930 字、8 段、HTTP 假上游 200、segments=8、分段失败即中止、小对话仍单次调用）。
+  版本断言改到 0.12.195 后，`test_012192` / `test_012193` / `test_012194` /
+  `test_20270102_availability_down` 回归 PASS。
+- **staging 真模型实拨（18:38–18:40）**：临时账号/角色 uid 18 / pid 176（跑完已清理）。
+  同一份 10MiB 中文 .txt：**HTTP 200、95.7s、imported_messages=106,998、chars=3,851,926、
+  segments=8**；最终 summary / state / facts 已写入 `memories`；无 `memory_failures.log` 记录；
+  清理后 staging users 4 / personas 26、无孤儿 memory。
+- **只上 staging**：dev `841f8c6` → origin/dev + `/opt/kliyu-staging`；staging `/api/health`
+  build `0.12.195-2027-01-02` / frontend `0.12.195`。**main 未合并、prod 仍 0.12.194-2027-01-02。**
+  回滚：staging 回到 `8668bc0`（或 revert `841f8c6`）；数据表未变。
 
 ## 0.12.194 只读接口首屏快照：缓存即出、后台刷新（stale-while-revalidate）· 已上线
 
@@ -1749,7 +1781,7 @@
 
 - 新增 `memories` 表：每个角色一份长期记忆卡，三个区块——`summary`（故事与关系）、`state`（当前状态）、`facts`（长期事实）。每轮聊天都把这份记忆拼进 system prompt。
 - 自动整理：每当有 8 条未整理消息（4 轮）时，后台用 GLM 5.3 FlashX 合并旧记忆 + 新对话，写回记忆卡并推进 `through_message_id`（0.12.69 起；之前是 DeepSeek Flash）。不阻塞当轮回复，不改角色扮演规则。
-- 导入：聊天页顶部「记忆 · 导入其他平台的旧对话 →」/ `#/memory/<id>`；支持 `.txt / .md / .json / .jsonl / .docx / .zip`（普通说话人标签、OpenAI messages 数组、ChatGPT conversations mapping）。只保存整理后的长期记忆，不保存原文件。**单次上限：文件 24MB（base64 JSON 请求 ≤40,000,000 字节），解析后带说话人前缀的对话文本 ≤500,000 字**（0.12.70 起）；同时最多 2 个旧对话在整理，第三个会得到「稍后再试」。
+- 导入：聊天页顶部「记忆 · 导入其他平台的旧对话 →」/ `#/memory/<id>`；支持 `.txt / .md / .json / .jsonl / .docx / .zip`（普通说话人标签、OpenAI messages 数组、ChatGPT conversations mapping）。只保存整理后的长期记忆，不保存原文件。**单次上限：文件 24MB（base64 JSON 请求 ≤40,000,000 字节），解析后带说话人前缀的对话文本 ≤12,000,000 字**（0.12.195 起；0.12.70–0.12.194 为 500,000 字）。超过 50 万字时自动分段整理，可导入 10MB 文件；同时最多 2 个旧对话在整理，第三个会得到「稍后再试」。
 - 设计参考：#1 [OpenClaw Reflect](https://github.com/theprint/openclaw-reflect-skill) 的“立即写入/合并去重/不要把事件堆成清单/不制造内容”，#2 Letta 的“命名 memory blocks 每轮注入 system prompt”，#3 [Generative Agents](https://github.com/joonspk-research/generative_agents) 的反思阈值。详细的采用点见根目录调研笔记。
 - 局限：当前是一层压缩（summary 1600 字 + state 800 字 + facts 24 条），不是向量检索；原文（source_text）仍在 system prompt 里。100 轮是否不丢，取决于后台总结是否成功；失败时未总结消息仍由最近 6000 token 历史兜底。
 
