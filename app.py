@@ -100,7 +100,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
 
 # 0.12.196（仅 staging）：朋友圈 UI 改版 + 角色按人设自动发朋友圈。
 # 0.12.197：kliyu 图片改存 OSS（wuxian-media/kliyu/）。
-BUILD = "0.12.197-2027-01-02"
+# 0.12.198：669 人奖励余额 ¥0.40 + 更新公告 / 奖励余额账本标签。
+BUILD = "0.12.198-2027-01-02"
 # 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
 NEWYEAR_2027_AT = 1798732800
 # 0.12.178：跨年文案改用最便宜的 DeepSeek Flash（比 Gemini 3.8 Flash 便宜），
