@@ -62,6 +62,7 @@ import mojo_channel  # noqa: E402
 import image_models  # noqa: E402
 import oss_media  # noqa: E402
 STATIC_DIR = HERE / "static"
+STATIC_BASE = os.environ.get("KY_STATIC_BASE", "").rstrip("/")
 import proactive_engine  # noqa: E402
 DATA_DIR = HERE / "data"
 SAMPLES_DIR = HERE / "samples"
@@ -100,7 +101,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
 # 0.12.178：跨年只给玩家自添且聊过的角色；文案用最便宜 DeepSeek Flash；不再生成新图。
 # 0.12.197：kliyu 图片改存 OSS（wuxian-media/kliyu/）。
 # 0.12.198：669 人奖励余额 ¥0.40 + 更新公告 / 奖励余额账本标签。
-BUILD = "0.12.198-2027-01-02"
+# 0.12.199：JS/CSS 静态资源改由 OSS 传输加速域名提供。
+BUILD = "0.12.199-2027-01-02"
 # 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
 NEWYEAR_2027_AT = 1798732800
 # 0.12.178：跨年文案改用最便宜的 DeepSeek Flash（比 Gemini 3.8 Flash 便宜），
@@ -202,7 +204,11 @@ def served_index_html() -> bytes:
             return m.group(0)
         return m.group(1) + "?v=" + token
 
-    return _INDEX_ASSET_VERSION_RE.sub(repl, html).encode("utf-8")
+    html = _INDEX_ASSET_VERSION_RE.sub(repl, html)
+    if STATIC_BASE:
+        html = html.replace('"/static/', '"' + STATIC_BASE + "/")
+        html = html.replace("'/static/", "'" + STATIC_BASE + "/")
+    return html.encode("utf-8")
 
 
 def apply_model_max_tokens_floor(model: str, max_tokens: int) -> int:
