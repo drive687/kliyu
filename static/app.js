@@ -18,10 +18,13 @@
   var THEME_KEY = "ky_theme";
   var ANNOUNCEMENT_SEEN_KEY = "ky_announcement_seen_v1";
   var ACTIVITY_NOTICE_ID = "2027-01-02-mojo-image-models-6";
-  var UPDATE_NOTICE_ID = "2027-01-02-reward-040";
+  var UPDATE_NOTICE_ID = "2027-01-02-model-intros-badges";
   var UPDATE_NOTICE_TEXT = [
-    "奖励余额已到账：给「已用完赠送且充值过」和「使用中（已用赠送、未用完）」两类用户共 669 人，每人赠送 ¥0.40 奖励余额。",
-    "可在「我的」→「账单」查看，类型为「奖励余额」。"
+    "本次更新：① 42 个对话模型和 6 个图片模型的中文介绍全部换新，更像朋友介绍一样告诉你它是什么、适合聊什么。",
+    "② 模型列表整理：3 个非聊天向模型已移除，徽章只留 4 个「主推」：千问 3.8 Flash、GLM 5.3 Flash 无审查版、DeepSeek V4.1 Flash 破甲版、Gemini 3.8 Flash（按次）；另有「默认」GPT-6.2 Sol 和「按次」Gemini 4 Argon。",
+    "③ 已修复并恢复 Gemini 4 Argon、Claude Sonnet 5，Grok 4.6 / 4.7、Kimi K3.1 Pro 也恢复可选。",
+    "④ 图片模型当前 6 个：Seedream 5.5 暂时下架，其余在「生成插画」里可选，价格按所选档位实时显示，默认 GPT Image 2.6 · 1K。",
+    "⑤ 每个模型仍带「¥10 约算」并随上游成本自动跟价；默认聊天模型仍是 GPT-6.2 Sol，原有角色、聊天记录和余额不变。"
   ].join("\n");
   var ANNOUNCEMENT_IDS = [ACTIVITY_NOTICE_ID, UPDATE_NOTICE_ID];
 
@@ -133,6 +136,20 @@
 
   function money(cents) {
     return "¥" + (Number(cents || 0) / 100).toFixed(2);
+  }
+
+  function giftExpiryNoteHTML(u) {
+    if (!u) return "";
+    var out = "";
+    if (Number(u.gift_expired_cents) > 0) {
+      out += '<p class="muted small"><b>余额已过期</b>：赠送 ' +
+        esc(money(u.gift_expired_cents)) + " 已过期并收回（" +
+        esc(timeText(u.gift_expired_at)) + "）。</p>";
+    }
+    if (Number(u.parse_free_expired_at) > 0) {
+      out += '<p class="muted small">新用户福利 · 整理人设免单已过期。</p>';
+    }
+    return out;
   }
 
   function isPerCallPrice(p) {
@@ -1495,7 +1512,7 @@
           '<button type="button" id="parse-btn" class="btn btn-ink">让 AI 帮我整理 →</button>' +
           '<span class="free-parse-hint" id="parse-free-hint"' +
             (state.user && state.user.free_parse_available ? "" : " hidden") +
-            '>限时活动 · 本次整理免单</span>' +
+            '>新用户福利 · 本次整理免单（3 天内有效）</span>' +
         "</div>" +
       "</main>" +
     "</div>";
@@ -4973,12 +4990,10 @@
     var b = state.signupBonus;
     if (!b) return "新用户验证邮箱后可领取新人礼。";
     if (b.active && Number(b.cents) > 0) {
-      var cap = Number(b.max_users) > 0
-        ? "；注册用户达到 " + b.max_users + " 人后停止赠送"
-        : "";
+      var days = Number(b.expire_days) || 3;
       return kind === "verify"
-        ? "验证后会送你 " + money(b.cents) + " 余额和 9 个示例角色" + cap + "。"
-        : "新用户验证邮箱后送 " + money(b.cents) + " 余额和 9 个示例角色" + cap + "。";
+        ? "验证后会送你 " + money(b.cents) + " 余额、1 次整理人设免单和 9 个示例角色（" + days + " 天内未使用会过期）。"
+        : "新用户验证邮箱后送 " + money(b.cents) + " 余额、1 次整理人设免单和 9 个示例角色（" + days + " 天内未使用会过期）。";
     }
     return kind === "verify"
       ? "验证后会送你 9 个示例角色。"
@@ -5068,6 +5083,7 @@
               ' <a class="privacy-link" href="#/privacy">隐私说明</a></p></section>' +
           '<section class="wallet-card"><p class="eyebrow">钱包</p>' +
             '<div class="wallet-balance">' + esc(money(u.balance_cents)) + "</div>" +
+            giftExpiryNoteHTML(u) +
             '<div class="wallet-actions"><a class="btn btn-ink" href="#/recharge">充值 / 兑换码</a></div></section>' +
         "</div>" +
         '<section class="wallet-card me-pinned-notice" role="note" aria-label="置顶公告">' +
@@ -5227,7 +5243,7 @@
   }
 
   function ledgerRowsHTML(items) {
-      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", parse_free: "整理免单", image: "生成插画", image_refund: "插画失败退回", phone: "补写角色手机", phone_live: "查手机实时反应", world_parse: "多人世界拆解", world_image: "多人世界空景图", world_image_refund: "空景图失败退回", world_chat: "多人世界群聊", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", gift: "全站赠送", reward: "奖励余额", refund: "计费异常退款", admin_grant: "站长加余额", penalty: "违规扣款" };
+      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", parse_free: "整理免单", image: "生成插画", image_refund: "插画失败退回", phone: "补写角色手机", phone_live: "查手机实时反应", world_parse: "多人世界拆解", world_image: "多人世界空景图", world_image_refund: "空景图失败退回", world_chat: "多人世界群聊", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", gift: "全站赠送", reward: "奖励余额", gift_expire: "赠送过期", refund: "计费异常退款", admin_grant: "站长加余额", penalty: "违规扣款" };
     if (!items || !items.length) return '<div class="empty">还没有账单。</div>';
     return items.map(function (x) {
       var amt = Number(x.amount_cents || 0);
@@ -5352,6 +5368,7 @@
             esc(rechargeClosed ? rechargeNotice : "充值为人工通过，请在白天10:30-23:00充值，以免影响体验，望谅解。由于为人工手动批阅，下单后一定要点已确认付款，以免订单失效。") + '</p>' +
           '<section class="wallet-card wallet-balance-card"><span class="eyebrow">当前余额</span>' +
             '<div class="wallet-balance" id="wallet-balance">' + esc(money(state.user.balance_cents)) + "</div>" +
+            giftExpiryNoteHTML(state.user) +
             '<p class="muted">订单号以 KY- 开头；订单和余额都在这里单独记账。</p></section>' +
           '<section class="wallet-card">' +
             '<div class="wallet-card-head"><h2>扫码充值</h2><span class="muted small">人工确认</span></div>' +
@@ -5678,10 +5695,9 @@
         '<main class="wallet-main">' +
           '<div class="wallet-head"><p class="eyebrow">站长</p><h1>审核与兑换码。</h1>' +
             '<p class="lede">这里只显示跨领域的订单和余额。请核对付款备注里的订单号及实际到账后再点「通过」，余额会马上加到对方账户。</p>' +
-            (bonusInfo ? '<p class="muted small">注册用户 ' + esc(bonusInfo.user_count) + ' / ' +
-              esc(bonusInfo.max_users) + ' · 新用户赠送 ' +
-              (bonusInfo.active ? esc(money(bonusInfo.cents)) + ' 余额' : '已关闭') +
-              (bonusInfo.active ? '（达到上限后关闭）' : '') + '</p>' : '') +
+            (bonusInfo ? '<p class="muted small">注册用户 ' + esc(bonusInfo.user_count) + ' · 新用户赠送 ' +
+              (bonusInfo.active ? esc(money(bonusInfo.cents)) + ' 余额 + 1 次整理人设免单 · 不限人数 · ' +
+                esc(Number(bonusInfo.expire_days) || 3) + ' 天未使用过期' : '已关闭') + '</p>' : '') +
           '</div>' +
           '<section class="wallet-card" id="admin-recharge-switch">' +
             '<div class="wallet-card-head"><h2>充值系统开关</h2>' +
