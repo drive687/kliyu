@@ -18,13 +18,10 @@
   var THEME_KEY = "ky_theme";
   var ANNOUNCEMENT_SEEN_KEY = "ky_announcement_seen_v1";
   var ACTIVITY_NOTICE_ID = "2027-01-02-mojo-image-models-6";
-  var UPDATE_NOTICE_ID = "2027-01-02-model-intros-badges";
+  var UPDATE_NOTICE_ID = "2027-01-02-reward-040";
   var UPDATE_NOTICE_TEXT = [
-    "本次更新：① 42 个对话模型和 6 个图片模型的中文介绍全部换新，更像朋友介绍一样告诉你它是什么、适合聊什么。",
-    "② 模型列表整理：3 个非聊天向模型已移除，徽章只留 4 个「主推」：千问 3.8 Flash、GLM 5.3 Flash 无审查版、DeepSeek V4.1 Flash 破甲版、Gemini 3.8 Flash（按次）；另有「默认」GPT-6.2 Sol 和「按次」Gemini 4 Argon。",
-    "③ 已修复并恢复 Gemini 4 Argon、Claude Sonnet 5，Grok 4.6 / 4.7、Kimi K3.1 Pro 也恢复可选。",
-    "④ 图片模型当前 6 个：Seedream 5.5 暂时下架，其余在「生成插画」里可选，价格按所选档位实时显示，默认 GPT Image 2.6 · 1K。",
-    "⑤ 每个模型仍带「¥10 约算」并随上游成本自动跟价；默认聊天模型仍是 GPT-6.2 Sol，原有角色、聊天记录和余额不变。"
+    "奖励余额已到账：给「已用完赠送且充值过」和「使用中（已用赠送、未用完）」两类用户共 669 人，每人赠送 ¥0.40 奖励余额。",
+    "可在「我的」→「账单」查看，类型为「奖励余额」。"
   ].join("\n");
   var ANNOUNCEMENT_IDS = [ACTIVITY_NOTICE_ID, UPDATE_NOTICE_ID];
 
@@ -5230,7 +5227,7 @@
   }
 
   function ledgerRowsHTML(items) {
-      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", parse_free: "整理免单", image: "生成插画", image_refund: "插画失败退回", phone: "补写角色手机", phone_live: "查手机实时反应", world_parse: "多人世界拆解", world_image: "多人世界空景图", world_image_refund: "空景图失败退回", world_chat: "多人世界群聊", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", gift: "全站赠送", refund: "计费异常退款", admin_grant: "站长加余额", penalty: "违规扣款" };
+      var labels = { chat: "对话", parse: "角色整理", creative: "角色创意", parse_free: "整理免单", image: "生成插画", image_refund: "插画失败退回", phone: "补写角色手机", phone_live: "查手机实时反应", world_parse: "多人世界拆解", world_image: "多人世界空景图", world_image_refund: "空景图失败退回", world_chat: "多人世界群聊", topup: "充值到账", redeem: "兑换码", bonus: "新用户赠送", gift: "全站赠送", reward: "奖励余额", refund: "计费异常退款", admin_grant: "站长加余额", penalty: "违规扣款" };
     if (!items || !items.length) return '<div class="empty">还没有账单。</div>';
     return items.map(function (x) {
       var amt = Number(x.amount_cents || 0);

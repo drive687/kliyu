@@ -2019,3 +2019,10 @@ kuayulingyu/
 - 重复输出：5 次都是 `grok-4.6` 的回复“整段原样两遍”（如 staging 502：284=142×2；prod 28406/28423/35810）。新增 `collapse_duplicate_reply()`：只在整段是同一段的 2/3/4 倍时收成一份；chat 收尾（存消息 / done.content）和 `pick_history` 都过一遍，另记 `data/chat_duplicate_reply.log`。staging 已修掉剩下的 502；旧 504 被用户删了。
 - 版本：`BUILD=0.12.169-2026-12-31` / `?v=0.12.169` / SW `kliyu-v103-role-moments-dedupe`。`0.12.169.1` 把 moment 的 max_tokens 700→2000（粤语/思考型输出会截断 JSON，黄天纵实测）。
 - 15:25 后上游 tk1688 渠道大面积 `401 Invalid token`（gpt-6.2-sol / deepseek-flash / claude / grok-4.6 / 生图…），gemini-3.8-flash 200；**不是本次改动**，要等上游恢复。正式站仍未动。
+
+## 0.12.198（2027-01-02）：669 人奖励余额 ¥0.40 + 更新公告
+
+- 目标：上一份《用户余额名单》里的「已用完赠送且充值过」和「使用中（已用赠送、未用完）」两类，按把兑换码算充值的 669 人口径（= 主名单 668 + uid 3 梨）。2027-01-02 19:39:35 快照复核：B 530 + C 139 = 669，集合与 18:55 快照的 669 完全一致。
+- 发放（2027-01-02 19:41:14，单事务 669 笔）：`ledger.kind='reward'`、`amount_cents=40`、`detail='奖励余额 ¥0.40'`、`ref='reward-20270102-040'`、`created_at=1798890074`；合计 26,760 分 = ¥267.60。备份 `/opt/kliyu/data/kuayulingyu.db.pre-reward-669-20270102-1945.db`（sqlite backup API，quick_check ok）。
+- 账本 labels 加 `reward: "奖励余额"`；`UPDATE_NOTICE_ID` → `2027-01-02-reward-040`，更新公告改为「奖励余额已到账」的说明（两类用户 / 669 人 / ¥0.40 / 我的→账单）。
+- 版本：`BUILD = "0.12.198-2027-01-02"` / `FRONTEND_VERSION = "0.12.198"` / index 12 处 `?v=0.12.198`。
