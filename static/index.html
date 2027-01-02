@@ -10,6 +10,19 @@
     try { if (localStorage.getItem("ky_theme") === "dark") document.documentElement.classList.add("ky-dark"); } catch (e) {}
   })();
   </script>
+  <script>
+  /* 0.12.193 · 一拿到 HTML 就注册 Service Worker，不再等 window.load。
+     load 要等头像/图片都下完，跨境慢时会被拖到十几秒，SW 一直装不上，
+     下次打开还得把整套 CSS/JS 重下一遍。这里提前注册，安装和首屏并行。 */
+  (function () {
+    if (!("serviceWorker" in navigator)) return;
+    try {
+      navigator.serviceWorker.register("/sw.js").then(function (reg) {
+        try { reg.update(); } catch (e) {}
+      }).catch(function () {});
+    } catch (e) {}
+  })();
+  </script>
   <meta name="description" content="跨领域——把你想的那个人，带进来。上传人设，和 TA 聊天。">
   <meta name="application-name" content="跨领域">
   <meta name="mobile-web-app-capable" content="yes">
@@ -74,13 +87,13 @@
     warmRoute();
   })();
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=0.12.192">
-  <link rel="stylesheet" href="/static/square-v3.css?v=0.12.192">
-  <link rel="stylesheet" href="/static/phone.css?v=0.12.192">
-  <link rel="stylesheet" href="/static/proactive.css?v=0.12.192">
-  <link rel="stylesheet" href="/static/world.css?v=0.12.192">
-  <link rel="stylesheet" href="/static/theme-dark.css?v=0.12.192">
-  <link rel="stylesheet" href="/static/qq-mobile.css?v=0.12.192">
+  <link rel="stylesheet" href="/static/styles.css?v=0.12.193">
+  <link rel="stylesheet" href="/static/square-v3.css?v=0.12.193">
+  <link rel="stylesheet" href="/static/phone.css?v=0.12.193">
+  <link rel="stylesheet" href="/static/proactive.css?v=0.12.193">
+  <link rel="stylesheet" href="/static/world.css?v=0.12.193">
+  <link rel="stylesheet" href="/static/theme-dark.css?v=0.12.193">
+  <link rel="stylesheet" href="/static/qq-mobile.css?v=0.12.193">
 </head>
 <body>
   <div id="top-notice" class="top-notice" role="note" aria-label="置顶公告" hidden>
@@ -174,16 +187,27 @@
     <div class="loading">跨领域需要启用 JavaScript 才能使用。</div>
   </noscript>
 
-  <script src="/static/qq-mobile.js?v=0.12.192"></script>
-  <script src="/static/app.js?v=0.12.192"></script>
-  <script src="/static/phone.js?v=0.12.192"></script>
-  <script src="/static/proactive.js?v=0.12.192"></script>
-  <script src="/static/world.js?v=0.12.192"></script>
+  <script src="/static/qq-mobile.js?v=0.12.193"></script>
+  <script src="/static/app.js?v=0.12.193"></script>
+  <script src="/static/phone.js?v=0.12.193"></script>
+  <script src="/static/proactive.js?v=0.12.193"></script>
+  <script src="/static/world.js?v=0.12.193"></script>
   <script>
-    if ("serviceWorker" in navigator) {
+    /* 0.12.193 · 页面 load 后，把这次已经下过的静态资源告诉 SW，
+       SW 从浏览器 HTTP 缓存里搬进 Cache Storage（不再重复走跨境网络）。
+       头一次装 SW 时靠这一步把缓存填好，下次打开就是秒开。 */
+    if ("serviceWorker" in navigator && navigator.serviceWorker.ready) {
       window.addEventListener("load", function () {
-        navigator.serviceWorker.register("/sw.js").then(function (reg) {
-          try { reg.update(); } catch (e) {}
+        navigator.serviceWorker.ready.then(function (reg) {
+          if (!reg || !reg.active) return;
+          var urls = [];
+          try {
+            performance.getEntriesByType("resource").forEach(function (e) {
+              if (e.name.indexOf(location.origin + "/static/") === 0) urls.push(e.name);
+            });
+          } catch (e) {}
+          urls.push(location.origin + "/manifest.webmanifest");
+          if (urls.length) reg.active.postMessage({ type: "kliyu-cache-loaded", urls: urls });
         }).catch(function () {});
       });
     }

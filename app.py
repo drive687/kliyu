@@ -97,7 +97,7 @@ _INLINE_ZH_BLOCK_RE = re.compile(
 )
 
 # 0.12.178：跨年只给玩家自添且聊过的角色；文案用最便宜 DeepSeek Flash；不再生成新图。
-BUILD = "0.12.192-2027-01-02"
+BUILD = "0.12.193-2027-01-02"
 # 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
 NEWYEAR_2027_AT = 1798732800
 # 0.12.178：跨年文案改用最便宜的 DeepSeek Flash（比 Gemini 3.8 Flash 便宜），
@@ -153,6 +153,53 @@ def _frontend_version_from_index() -> str:
 
 
 FRONTEND_VERSION = _frontend_version_from_index()
+
+
+# 0.12.193：静态资源按内容哈希发 URL（app.js 除外，见 served_index_html）。
+# filename -> ((mtime_ns, size), token)
+_ASSET_VERSION_CACHE: Dict[str, Any] = {}
+_INDEX_ASSET_VERSION_RE = re.compile(r'(/static/([A-Za-z0-9_.\-]+))\?v=[^"\'<>\s]+')
+
+
+def _asset_content_version(filename: str) -> str:
+    """按文件内容给 ?v=：只改过的文件换 URL，没改的跨发布继续命中缓存。"""
+    fp = STATIC_DIR / filename
+    try:
+        st = fp.stat()
+    except OSError:
+        return ""
+    key = (st.st_mtime_ns, st.st_size)
+    hit = _ASSET_VERSION_CACHE.get(filename)
+    if hit and hit[0] == key:
+        return hit[1]
+    try:
+        token = hashlib.sha256(fp.read_bytes()).hexdigest()[:12]
+    except OSError:
+        return ""
+    _ASSET_VERSION_CACHE[filename] = (key, token)
+    return token
+
+
+def served_index_html() -> bytes:
+    """对外发的 index：除 app.js 外，静态资源的 ?v= 换成内容哈希。
+
+    app.js 的 ?v= 保持发布版本号 —— 前端靠它和 /api/health 的 frontend_version
+    判断要不要弹更新。其余文件换成内容哈希后，发布时没改的文件 URL 不变，
+    浏览器 / Service Worker 的缓存可以跨版本继续用，只有真改过的文件才重下。
+    这样一次只改 app.js 的发布，用户不用再把整套 250KB 的 CSS/JS 重下一遍。
+    """
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+
+    def repl(m: "re.Match[str]") -> str:
+        name = m.group(2)
+        if name == "app.js":
+            return m.group(0)
+        token = _asset_content_version(name)
+        if not token:
+            return m.group(0)
+        return m.group(1) + "?v=" + token
+
+    return _INDEX_ASSET_VERSION_RE.sub(repl, html).encode("utf-8")
 
 
 def apply_model_max_tokens_floor(model: str, max_tokens: int) -> int:
@@ -4888,7 +4935,9 @@ class Handler(BaseHTTPRequestHandler):
         if not fp.is_file():
             raise ApiError(404, "没有这个文件。")
         self._drain_or_close_unread_body(allow_drain=True)
-        data = fp.read_bytes()
+        # 0.12.193：index 里的静态资源 ?v= 按内容哈希发（app.js 保留发布版本号），
+        # 让没改的文件跨发布继续用旧缓存，不必整套重下。
+        data = served_index_html() if filename == "index.html" else fp.read_bytes()
         ctype = MIME_TYPES.get(fp.suffix.lower(), "application/octet-stream")
         self.send_response(200)
         self.send_header("Content-Type", ctype)

@@ -2786,7 +2786,9 @@
   }
 
   var CHAT_CACHE_TTL = 5 * 60 * 1000;
-  var CHAT_PREFETCH_LIMIT = 6;
+  // 0.12.193：跨境链路慢，后台预热 6 个角色（每个 80 条）会和首屏/发消息抢带宽；
+  // 减到 4 个，弱网时整个跳过。
+  var CHAT_PREFETCH_LIMIT = 4;
   var CHAT_PREFETCH_CONCURRENCY = 2;
   var CHAT_PAGE_SIZE = 80;
   var CHAT_PAGE_FETCH_MAX = 1000;
@@ -2941,6 +2943,8 @@
     if (state.chatWarmRunning) return;
     var conn = navigator.connection || {};
     if (conn.saveData || /(^|-)2g$/.test(conn.effectiveType || "")) return;
+    // 0.12.193：弱网不预热；先让当前聊天流畅。拿不到 downlink 时照旧。
+    if (typeof conn.downlink === "number" && conn.downlink > 0 && conn.downlink < 3) return;
     var ids = (state.personas || []).filter(function (p) {
       return Number(p.id) !== Number(activePid) && !chatCacheEntry(p.id);
     }).slice(0, CHAT_PREFETCH_LIMIT).map(function (p) { return p.id; });
