@@ -61,6 +61,7 @@ import proactive_engine  # noqa: E402
 import world_engine  # noqa: E402
 import mojo_channel  # noqa: E402
 import image_models  # noqa: E402
+import oss_media  # noqa: E402
 STATIC_DIR = HERE / "static"
 import proactive_engine  # noqa: E402
 DATA_DIR = HERE / "data"
@@ -98,7 +99,8 @@ _INLINE_ZH_BLOCK_RE = re.compile(
 )
 
 # 0.12.196（仅 staging）：朋友圈 UI 改版 + 角色按人设自动发朋友圈。
-BUILD = "0.12.196-2027-01-02"
+# 0.12.197：kliyu 图片改存 OSS（wuxian-media/kliyu/）。
+BUILD = "0.12.197-2027-01-02"
 # 2027-01-01 00:00:00 Asia/Shanghai；固定整数，不用服务器本地时区。
 NEWYEAR_2027_AT = 1798732800
 # 0.12.178：跨年文案改用最便宜的 DeepSeek Flash（比 Gemini 3.8 Flash 便宜），
@@ -1011,6 +1013,17 @@ def media_version(data_url: str) -> str:
     return hashlib.sha256(str(data_url or "").encode("utf-8")).hexdigest()[:12]
 
 
+def _oss_store_blob(raw: bytes, mime: str, kind: str) -> Tuple[str, bytes]:
+    """Upload to OSS when configured; on failure keep the old DB fallback so uploads aren't lost."""
+    if not oss_media.configured():
+        return "", raw
+    try:
+        return oss_media.put_image(raw, mime, kind), b""
+    except Exception:
+        traceback.print_exc()
+        return "", raw
+
+
 def user_payload(row: sqlite3.Row) -> Dict[str, Any]:
     avatar = row["avatar"] or ""
     return {
@@ -1440,6 +1453,12 @@ def init_db() -> None:
             conn.execute(
                 "ALTER TABLE generated_images ADD COLUMN upstream_url TEXT NOT NULL DEFAULT ''"
             )
+        for media_table in ("generated_images", "moments_images", "multi_world_images"):
+            media_cols = {r[1] for r in conn.execute("PRAGMA table_info(%s)" % media_table).fetchall()}
+            if "oss_key" not in media_cols:
+                conn.execute(
+                    "ALTER TABLE %s ADD COLUMN oss_key TEXT NOT NULL DEFAULT ''" % media_table
+                )
         ocols = {r[1] for r in conn.execute("PRAGMA table_info(orders)").fetchall()}
         if "pay_ref" not in ocols:
             conn.execute("ALTER TABLE orders ADD COLUMN pay_ref TEXT NOT NULL DEFAULT ''")
@@ -1734,6 +1753,30 @@ def _image_data(value: Any, max_chars: int) -> str:
     except Exception:
         raise ApiError(400, "图片数据不完整，请重新选择。")
     return s
+
+
+def _image_value_to_oss(value: Any, max_chars: int, kind: str) -> str:
+    """Validate a browser image data URL, upload it to OSS, and store only the resulting URL."""
+    raw_value = str(value or "").strip()
+    if not raw_value:
+        return ""
+    if oss_media.configured() and oss_media.is_managed_url(raw_value):
+        return raw_value
+    data = _image_data(raw_value, max_chars)
+    header, b64 = data.split(",", 1)
+    m = re.match(r"data:(image/(?:png|jpeg|webp|gif));base64", header, re.I)
+    if not m:
+        raise ApiError(400, "只能上传 JPG / PNG / WebP / GIF 图片。")
+    mime = m.group(1)
+    raw = base64.b64decode(b64, validate=False)
+    if not oss_media.configured():
+        return data
+    try:
+        key = oss_media.put_image(raw, mime, kind)
+        return oss_media.public_url(key)
+    except Exception:
+        traceback.print_exc()
+        return data
 
 
 def parse_appearance(raw: Any) -> Dict[str, str]:
@@ -4203,11 +4246,12 @@ def auto_character_image(uid: int, pid: int, photo: Dict[str, str]) -> Dict[str,
                 return {"ok": False, "error": "这张图被上游的内容安全规则拒绝了，%d 分已退回。" % cost}
             return {"ok": False, "error": "这张图没发出来，%d 分已退回。" % cost}
         try:
+            oss_key, stored_image = _oss_store_blob(raw, mime, "generated")
             with _db_lock, db() as conn:
                 cur = conn.execute(
-                    "INSERT INTO generated_images(owner_id, persona_id, prompt, model, size, cost_cents, mime, image, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (uid, pid, prompt, IMAGE_MODEL, "1K", cost, mime, sqlite3.Binary(raw), now_ts()),
+                    "INSERT INTO generated_images(owner_id, persona_id, prompt, model, size, cost_cents, mime, image, oss_key, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (uid, pid, prompt, IMAGE_MODEL, "1K", cost, mime, stored_image, oss_key, now_ts()),
                 )
                 return {"ok": True, "image_id": int(cur.lastrowid), "cost": cost}
         except Exception:
@@ -5138,6 +5182,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_image_data(self, data_url: str) -> None:
         """只给当前登录用户返回头像/背景的字节；URL 里带内容版本，可长缓存。"""
+        if str(data_url or "").startswith("https://"):
+            self._drain_or_close_unread_body(allow_drain=True)
+            self.send_response(302)
+            self.send_header("Location", str(data_url))
+            self.send_header("Cache-Control", "private, max-age=31536000, immutable")
+            self.send_header("Vary", "Cookie")
+            if self.close_connection:
+                self.send_header("Connection", "close")
+            self.end_headers()
+            return
         m = re.match(r"^data:image/(png|jpeg|webp|gif);base64,(.*)$", data_url or "", re.S)
         if not m:
             raise ApiError(404, "没有这张图片。")
@@ -5420,6 +5474,7 @@ class Handler(BaseHTTPRequestHandler):
                     "backup_model": BACKUP_MODEL,
                     "roles": model_roles(),
                     "upstream_configured": bool(UPSTREAM_KEY),
+                    "oss_configured": oss_media.configured(),
                     "pojia_configured": bool(POJIA_KEY),
                     "mojo_configured": bool(MOJO_KEY),
                     "mojo_api_base": MOJO_API_BASE,
@@ -6899,7 +6954,7 @@ class Handler(BaseHTTPRequestHandler):
             vals: List[Any] = []
             if "avatar" in body:
                 sets.append("avatar = ?")
-                vals.append(_image_data(body.get("avatar"), MAX_AVATAR_DATA_CHARS))
+                vals.append(_image_value_to_oss(body.get("avatar"), MAX_AVATAR_DATA_CHARS, "avatars"))
             for key in ("hide_own_avatar", "hide_other_avatar"):
                 if key in body:
                     sets.append(key + " = ?")
@@ -6938,12 +6993,16 @@ class Handler(BaseHTTPRequestHandler):
                 if preset:
                     app["background_image"] = ""
             if "background_image" in body:
-                image = _image_data(body.get("background_image"), MAX_BACKGROUND_DATA_CHARS)
+                image = _image_value_to_oss(
+                    body.get("background_image"), MAX_BACKGROUND_DATA_CHARS, "persona-backgrounds"
+                )
                 app["background_image"] = image
                 if image:
                     app["background_preset"] = ""
             if "avatar" in body:
-                app["avatar"] = _image_data(body.get("avatar"), MAX_AVATAR_DATA_CHARS)
+                app["avatar"] = _image_value_to_oss(
+                    body.get("avatar"), MAX_AVATAR_DATA_CHARS, "persona-avatars"
+                )
             conn.execute(
                 "UPDATE personas SET appearance = ? WHERE id = ? AND owner_id = ?",
                 (json.dumps(app, ensure_ascii=False), pid, u["id"]),
@@ -7078,12 +7137,13 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "这张图片读不出来，换一张试试。")
         if not raw or len(raw) > MAX_CHAT_IMAGE_BYTES:
             raise ApiError(400, "图片太大了，请换一张小一点的。")
+        oss_key, stored_image = _oss_store_blob(raw, mime, "generated")
         with _db_lock, db() as conn:
             get_persona(conn, pid, uid)
             cur = conn.execute(
                 "INSERT INTO generated_images(owner_id, persona_id, prompt, model, size, "
-                "cost_cents, mime, image, created_at) VALUES (?, ?, '', 'user-upload', '', 0, ?, ?, ?)",
-                (uid, pid, mime, sqlite3.Binary(raw), now_ts()),
+                "cost_cents, mime, image, oss_key, created_at) VALUES (?, ?, '', 'user-upload', '', 0, ?, ?, ?, ?)",
+                (uid, pid, mime, stored_image, oss_key, now_ts()),
             )
             iid = int(cur.lastrowid)
         return self.send_json(200, {"ok": True, "image_id": iid, "mime": mime, "bytes": len(raw)})
@@ -7225,17 +7285,21 @@ class Handler(BaseHTTPRequestHandler):
             now = now_ts()
             image_ids: List[int] = []
             message_ids: List[int] = []
+            stored_results = [
+                _oss_store_blob(item["raw"], item["mime"], "generated") for item in results
+            ]
             try:
                 with _db_lock, db() as conn:
                     for idx, item in enumerate(results):
                         upstream = "" if str(item.get("url") or "").startswith("data:") else str(item.get("url") or "")
+                        oss_key, stored_image = stored_results[idx]
                         cur = conn.execute(
                             "INSERT INTO generated_images(owner_id, persona_id, prompt, model, size, "
-                            "cost_cents, mime, image, upstream_url, created_at) "
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            "cost_cents, mime, image, oss_key, upstream_url, created_at) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             (uid, pid, prompt, model_id, variant_key,
                              cost if idx == 0 else 0, item["mime"],
-                             sqlite3.Binary(item["raw"]), upstream, now),
+                             stored_image, oss_key, upstream, now),
                         )
                         iid = int(cur.lastrowid)
                         image_ids.append(iid)
@@ -7285,11 +7349,13 @@ class Handler(BaseHTTPRequestHandler):
         u = self.require_user()
         with db() as conn:
             row = conn.execute(
-                "SELECT image, mime FROM generated_images WHERE id = ? AND owner_id = ?",
+                "SELECT image, mime, oss_key FROM generated_images WHERE id = ? AND owner_id = ?",
                 (iid, int(u["id"])),
             ).fetchone()
         if not row:
             raise ApiError(404, "没有这张图。")
+        if row["oss_key"]:
+            return self.send_image_data(oss_media.public_url(row["oss_key"]))
         data = "data:%s;base64,%s" % (row["mime"] or "image/png",
                                       base64.b64encode(row["image"]).decode("ascii"))
         return self.send_image_data(data)
@@ -7616,7 +7682,7 @@ class Handler(BaseHTTPRequestHandler):
             if upload_image_id:
                 with db() as conn:
                     image_row = conn.execute(
-                        "SELECT id, prompt, cost_cents, image, mime FROM generated_images "
+                        "SELECT id, prompt, cost_cents, image, mime, oss_key FROM generated_images "
                         "WHERE id = ? AND owner_id = ? AND persona_id = ? AND model = 'user-upload'",
                         (upload_image_id, uid, pid),
                     ).fetchone()
@@ -7626,8 +7692,10 @@ class Handler(BaseHTTPRequestHandler):
                 vision_cost = int(image_row["cost_cents"] or 0) if upload_desc else 0
                 if not upload_desc:
                     try:
+                        upload_raw = (oss_media.get_bytes(image_row["oss_key"])
+                                      if image_row["oss_key"] else bytes(image_row["image"]))
                         upload_desc, vusage = describe_user_image(
-                            bytes(image_row["image"]), str(image_row["mime"] or ""), text
+                            upload_raw, str(image_row["mime"] or ""), text
                         )
                     except Exception as e:
                         log_upstream_502("describe_image", image_describe_chain(), str(e),
@@ -9187,11 +9255,13 @@ class Handler(BaseHTTPRequestHandler):
         uid = int(u["id"])
         with db() as conn:
             row = conn.execute(
-                "SELECT image, mime FROM multi_world_images WHERE id = ? AND owner_id = ?",
+                "SELECT image, mime, oss_key FROM multi_world_images WHERE id = ? AND owner_id = ?",
                 (img_id, uid),
             ).fetchone()
         if not row:
             raise ApiError(404, "没有这张空景图。")
+        if row["oss_key"]:
+            return self.send_image_data(oss_media.public_url(row["oss_key"]))
         data = "data:%s;base64,%s" % (
             row["mime"] or "image/webp",
             base64.b64encode(row["image"]).decode("ascii"),
@@ -9449,11 +9519,12 @@ class Handler(BaseHTTPRequestHandler):
                     # 是生成后再裁比例，同价，跟全站插画用同一个默认 IMAGE_MODEL + 价格。
                     raw_bytes, mime = generate_image(full_prompt, "1K")
                     raw_bytes, mime = world_engine.crop_image_to_ratio(raw_bytes, mime, aspect_ratio)
+                    oss_key, stored_image = _oss_store_blob(raw_bytes, mime, "world-images")
                     with _db_lock, db() as conn:
                         cur = conn.execute(
-                            "INSERT INTO multi_world_images(world_id, owner_id, scene_id, aspect_ratio, prompt, model, cost_cents, mime, image, created_at) "
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                            (wid, uid, sc_id, aspect_ratio, full_prompt[:1000], IMAGE_MODEL, unit_cost, mime, sqlite3.Binary(raw_bytes), now_ts()),
+                            "INSERT INTO multi_world_images(world_id, owner_id, scene_id, aspect_ratio, prompt, model, cost_cents, mime, image, oss_key, created_at) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (wid, uid, sc_id, aspect_ratio, full_prompt[:1000], IMAGE_MODEL, unit_cost, mime, stored_image, oss_key, now_ts()),
                         )
                         img_id = int(cur.lastrowid)
                     sc["generated"] = True
@@ -9781,7 +9852,7 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 val = body.get(k)
                 if k in ("custom_theme_img", "feed_cover_img"):
-                    prefs[k] = _image_data(val, 4_000_000) if val else ""
+                    prefs[k] = _image_value_to_oss(val, 4_000_000, "ui-prefs") if val else ""
                 elif k == "custom_theme_scrim":
                     try:
                         prefs[k] = max(0, min(80, int(val)))
@@ -9906,9 +9977,10 @@ class Handler(BaseHTTPRequestHandler):
             mime = "image/webp"
         except Exception:
             pass
+        oss_key, stored_image = _oss_store_blob(raw, mime, "moments")
         cur = conn.execute(
-            "INSERT INTO moments_images(user_id, mime, image, created_at) VALUES (?, ?, ?, ?)",
-            (uid, mime, sqlite3.Binary(raw), now_ts()),
+            "INSERT INTO moments_images(user_id, mime, image, oss_key, created_at) VALUES (?, ?, ?, ?, ?)",
+            (uid, mime, stored_image, oss_key, now_ts()),
         )
         return "/api/moments/images/%d" % int(cur.lastrowid)
 
@@ -10553,11 +10625,13 @@ class Handler(BaseHTTPRequestHandler):
         uid = int(u["id"])
         with db() as conn:
             row = conn.execute(
-                "SELECT image, mime FROM moments_images WHERE id = ? AND user_id = ?",
+                "SELECT image, mime, oss_key FROM moments_images WHERE id = ? AND user_id = ?",
                 (img_id, uid),
             ).fetchone()
         if not row:
             raise ApiError(404, "图片不存在。")
+        if row["oss_key"]:
+            return self.send_image_data(oss_media.public_url(row["oss_key"]))
         raw = bytes(row["image"] or b"")
         mime = row["mime"] or "image/jpeg"
         self.send_response(200)
