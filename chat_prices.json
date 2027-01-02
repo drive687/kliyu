@@ -72,14 +72,6 @@
       "in": 168,
       "out": 840
     },
-    "codex-auto-review": {
-      "in": 315,
-      "out": 1890
-    },
-    "codex-auto-review-ultrafast": {
-      "in": 18,
-      "out": 102
-    },
     "claude-sonnet-5-6": {
       "in": 1095,
       "out": 5475
@@ -163,12 +155,6 @@
       "long_context_threshold": 100000
     },
     "gemini-flash-lite-latest-per-call": {
-      "mode": "per_call",
-      "per_call": 6,
-      "per_call_long": 6,
-      "long_context_threshold": 100000
-    },
-    "gemini-robotics-er-2-preview-per-call": {
       "mode": "per_call",
       "per_call": 6,
       "per_call_long": 6,

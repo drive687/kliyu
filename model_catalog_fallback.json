@@ -119,20 +119,6 @@
     "badge": ""
   },
   {
-    "id": "codex-auto-review",
-    "name": "Codex 自动审查",
-    "group": "GPT / Codex",
-    "note": "OpenAI Codex 代码自动审查专用模型：能读代码、找问题并给修改建议；适合审查代码、排查 bug，不用于角色聊天。",
-    "badge": ""
-  },
-  {
-    "id": "codex-auto-review-ultrafast",
-    "name": "Codex 自动审查 极速",
-    "group": "GPT / Codex",
-    "note": "Codex 代码审查的极速通道：能快速扫描代码问题并给修改意见；适合大批量或赶时间的自动审查，单位成本更低。",
-    "badge": ""
-  },
-  {
     "id": "claude-sonnet-5-6",
     "name": "Claude Sonnet 5.6",
     "group": "Claude",
@@ -249,13 +235,6 @@
     "name": "Gemini Flash Lite 最新版（按次）",
     "group": "Gemini（按次）",
     "note": "Gemini Flash Lite 最新版：超轻量快速模型；适合批量简单任务和短问答，价格低、按次计费。",
-    "badge": ""
-  },
-  {
-    "id": "gemini-robotics-er-2-preview-per-call",
-    "name": "Gemini Robotics ER 2 预览（按次）",
-    "group": "Gemini（按次）",
-    "note": "Gemini Robotics ER 2 预览版：面向机器人/具身推理与空间任务规划；细分专业模型，按次收费、长短同价。",
     "badge": ""
   },
   {

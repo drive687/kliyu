@@ -122,20 +122,6 @@
         "out": 3.36
       }
     },
-    "codex-auto-review": {
-      "kind": "token",
-      "cost": {
-        "in": 1.26,
-        "out": 7.56
-      }
-    },
-    "codex-auto-review-ultrafast": {
-      "kind": "token",
-      "cost": {
-        "in": 0.072,
-        "out": 0.408
-      }
-    },
     "claude-sonnet-5-6": {
       "kind": "token",
       "cost": {
@@ -249,13 +235,6 @@
       }
     },
     "gemini-flash-lite-latest-per-call": {
-      "kind": "per_call",
-      "cost": {
-        "standard": 0.024,
-        "long": 0.024
-      }
-    },
-    "gemini-robotics-er-2-preview-per-call": {
       "kind": "per_call",
       "cost": {
         "standard": 0.024,

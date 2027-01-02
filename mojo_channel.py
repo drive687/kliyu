@@ -63,8 +63,6 @@ CHAT_MODEL_GROUPS: Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...] = (
         ("gpt-6.2-astra", "复杂推理、长任务、难题攻关"),
         ("gpt-6.2-astra-ultrafast", "同款模型的加速线路，响应更快、单价更高"),
         ("gpt-6.2-sol-ultrafast", "同款模型的加速线路，响应更快、单价更高"),
-        ("codex-auto-review", "代码自动审查专用"),
-        ("codex-auto-review-ultrafast", "代码自动审查专用"),
     )),
     ("Claude", (
         ("claude-sonnet-5-6", "日常对话、写作、编程主力"),
@@ -86,7 +84,6 @@ CHAT_MODEL_GROUPS: Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...] = (
         ("gemini-4-neon-per-call", "按请求次数计费，长短一个价"),
         ("gemini-flash-latest-per-call", "按请求次数计费，长短一个价"),
         ("gemini-flash-lite-latest-per-call", "按请求次数计费，长短一个价"),
-        ("gemini-robotics-er-2-preview-per-call", "按请求次数计费，长短一个价"),
         ("gemma-4-26b-a4b-it-per-call", "按请求次数计费，长短一个价"),
         ("gemma-4-31b-it-per-call", "按请求次数计费，长短一个价"),
     )),
