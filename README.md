@@ -97,6 +97,30 @@
 - **角色卡**：聊天里点顶部名字，看完整角色卡（性格、口吻、背景、原始设定……）
 - **删除角色**（连同对话）
 
+## 0.12.193 PWA 打开提速：静态资源跨发布复用缓存 + 提前注册 SW · 已上线
+
+**用户反馈：打开 PWA 还要卡十几秒到半分钟。** 2027-01-02 17:20–17:55 实测定位 + 修复。
+
+- **根因（都是传输/缓存，不是服务端 CPU 或数据库）**：Mac→香港链路 RTT 250ms、丢包 5–20%（同一时段到 223.5.5.5/百度 0%）；服务器 TCP 还是 cubic。首包的 250KB CSS/JS 在丢包链路上要十几到几十秒。
+- **SW 之前几乎没起作用**：截至 17:00 的 1 小时访问日志里 77 次页面加载、73 次 `/static/app.js`（≈95% 都没吃到缓存）。原因：① `index.html` 在 `window.load` 后才注册 SW，load 要等头像/图片，跨境慢时被拖到十几秒，SW 一直装不上；② 每次发布改 SW `VERSION` + 清空旧缓存 + index 里 12 个 `?v=` 全换，没改的 CSS/JS 也要整套重下（安装时还 `cache:"reload"` 强制绕 HTTP 缓存）；③ 静态资源缓存命中后仍在后台重拉一遍；④ SW 注册前，首页背景还会预热 6 个配角各 80 条消息，抢带宽。
+- **改了什么**
+  - `app.py`：`served_index_html()` 对外发的 index 里，除 app.js 外的 11 个静态资源 `?v=` 改为 **内容 sha256 前 12 位**（`_asset_content_version`，按 mtime/size 缓存）。没改的文件 URL 不变 → 浏览器/SW 缓存跨发布继续用；只有真改过的文件才换 URL。app.js 的 `?v=` 仍是发布版本号（更新弹窗靠它和 `/api/health` 的 `frontend_version` 比较，`FRONTEND_VERSION` 不变）。
+  - `static/sw.js`：`VERSION` 固定为 `kliyu-shell-hash-v1`（不再随发布清空）；安装时已有旧壳 → 只补缓存里没有的 URL（`cacheMissingAssets`），第一次装 → 只存 index，等页面 `load` 后由页面把已下载的 `/static/*` 发来（`kliyu-cache-loaded`）从 HTTP 缓存搬进 Cache Storage；导航时若还在用旧壳，顺手把新 index 里缺的新哈希资源预取（用户点「立即刷新」时新 app.js 已就位）；静态资源缓存命中直接返回，不再后台重拉；卸载响应里不再用 ignoreSearch 误配旧版本。
+  - `static/index.html`：SW 注册提到 `<head>`（拿到 HTML 就注册，不等 load）；底部改为 load 后 `postMessage` 回传本次已下载的静态 URL。
+  - `static/app.js`：`CHAT_PREFETCH_LIMIT` 6→4；`navigator.connection.downlink < 3`（Mbps）或 saveData 时跳过聊天预热（弱网不和首屏抢带宽）。
+  - Caddy（kliyu.cn vhost，`/opt/gacc-forum/Caddyfile`，备份 `.bak.20270102-zstd`）：`encode zstd gzip` → `encode { zstd best gzip 9 }`。app.js 91,087→80,057 B（-12.1%）；首屏静态合计 252,902→223,959 B（-11.4%）。
+  - 服务器内核：开 BBR + fq（`tcp_available_congestion_control` 里有 bbr；`/etc/sysctl.conf` + `/etc/sysctl.d/99-kliyu-bbr.conf` 持久化，sysctl --system 后仍是 bbr/fq）。同一条连接下 92KB（gzip）的 app.js：开前 10.35s → 开后 7.1–8.4s。
+  - 版本：`BUILD = 0.12.193-2027-01-02`，frontend `0.12.193`，index 12 处 `?v=0.12.193`；SW `kliyu-shell-hash-v1`。
+- **实测（prod，同一支 Mac Chrome，真实跨境）**
+  - 改动前（17:26 前后）：桌面首页首开 16,150ms → 刷新 3,374 → 再开 1,382；桌面聊天首开 10,447 → 刷新 2,800 → 再开 **13,138（sw=false，SW 没装上）**；手机首页首开 8,280 → 刷新 1,611（sw=false）→ 再开 1,673。
+  - 改动后（17:53，网络仍在抖）：桌面首页首开 13,801 → 刷新 **1,909（静态 xfer 0）** → 再开 4,956；桌面聊天 7,952 → 1,892 → 2,911；手机 再开 2,394（首开那次 `ERR_CONNECTION_CLOSED`，同一时段链路抖动）。所有成功流程 `navigator.serviceWorker.controller` 都是 true（改前聊天流长 `sw=false`）。
+  - 刷新后 13–14 个 `/static/*` 全是 `transferSize 0`（SW 缓存）；首屏静态 223,959 B（改前 252,902 B）。
+  - 发布模拟（本地 Chrome 真 SW）：改 app.js + styles.css 并 +1 版本 → 旧壳下重新打开，服务器只收到 `styles.css?v=<新哈希>` 和 `app.js?v=0.12.194` 两个静态请求（其它 10 个不再重下）→ 下一次刷新新壳生效、静态全缓存。
+  - 上线后 12 分钟访问日志：34 次页面加载只 14 次 `/static/app.js`（改前 77 次加载 73 次）；`/api/*` 仍不缓存（余额/消息必须实时）。
+- **验证**：`_test/test_012193_pwa_cache_speed.py` **26 PASS**；`_test/browser/check-012193-pwa-cache.mjs` **9 PASS**（本地，真 Chrome + SW：首开缓存填满 → 刷新 → 新页静态 xfer 全 0）；`_test/browser/check-012193-pwa-release.mjs` **6 PASS**（发布模拟：只下载改过的两个文件）。原 `test_20270101_perf_payload.py` 仍全 PASS；`test_012192_notice_update.py`、`test_20270102_availability_down.py` 的版本号已更到 0.12.193。
+- **上线**：dev `9bfed9c`（+ `1a58cca` SW 预取）→ staging → main → 正式；`/api/health` build `0.12.193-2027-01-02` / frontend `0.12.193`；首页哈希 `styles.css?v=3e03bfc50f3f`、`app.js?v=0.12.193`；prod `sw.js` 含 `cacheMissingAssets`。回滚：revert `9bfed9c` + `1a58cca` 即回 0.12.192（同时把 Caddyfile 备份、sysctl 改回 cubic/fq_codel 即回原网络设置）。
+- **还是慢在哪**：跨境链路的 RTT/丢包没有变（本机到香港 250ms、5–20% 丢包，到国内 0%）。现在只省掉重复下载；首开仍要走网络（本次 8–14s），重开/刷新 1.9–5s 主要是 `/api/me`、`/api/personas`… 那 4 个并发接口的一个 RTT。要再快需要国内中转/CDN，或给这些只读接口做「缓存即出、后台刷新」（本次没做，怕余额/未读显示旧）。
+
 ## 0.12.192 更新公告对齐当前模型目录（42 对话 / 6 图片）· 已上线
 
 - 0.12.184 的「更新公告」还是当时的 45 个对话模型 / 7 个图片模型；0.12.185–0.12.191 之后当前在售是 **42 个对话模型 + 6 个图片模型**（3 个非聊天向模型移除；`seedream-5.5` 暂时下架）。本次只改公告，不动模型目录、价格或计费。
