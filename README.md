@@ -97,6 +97,46 @@
 - **角色卡**：聊天里点顶部名字，看完整角色卡（性格、口吻、背景、原始设定……）
 - **删除角色**（连同对话）
 
+## 0.12.194 只读接口首屏快照：缓存即出、后台刷新（stale-while-revalidate）· 已上线
+
+**用户要的**：网页和 PWA 打开首页 / 信息页 / 聊天都快。0.12.193 把静态资源缓存做完了，
+这一版把首屏还要等的 4–6 个只读接口也改成「先用上次快照立刻画、后台再拉实时数据」。
+
+- **做法（`static/app.js`）**：`api()` 对白名单里的只读 GET JSON 写 localStorage 快照
+  （`ky_snap_v1:<path>`，`{t,d}`）。每次页面加载，每条路径第一次请求先用快照立即返回
+  （同步 → 微任务就渲染），同时后台拉实时数据；回来更新快照并悄悄重绘界面。
+  **每条路径每次页面加载只用一次快照**（`snapshotUsed`），之后的刷新/轮询照常走网络；
+  `snapshotRevalidate` 会复用 index 预取已在路上的那个请求，不重复发。
+- **白名单（只读）**：`/api/me`、`/api/me/ui-prefs`、`/api/models`、`/api/pricing`、
+  `/api/image-models`、`/api/personas`、`/api/worlds`、`/api/favorites`、
+  `/api/worlds/<id>`、`/api/moments`、`/api/personas/<id>(?query)`（含 `light=1`、
+  `message_limit=80&omit_source=1`）、`/api/personas/<id>/{phone*,proactive,moments}`。
+  **不含** `/api/health`、`/api/orders`、`/api/ledger`、`/api/qr`、`/api/admin`。
+- **后台刷新后的悄悄更新**（`snapshotFreshApply`）：`/api/me` → `state.user` +
+  页面上的钱包文字（`.top-balance`、`.sq-user-link small`、`.qqm-balance-val`、`#wallet-balance`）；
+  `/api/personas`、`/api/worlds` → 桌面 roster（`renderRosterArea`）/ 手机消息列表
+  （`renderMessages`）/ 联系人列表（`renderContacts`）；聊天详情 → `applyChatSnapshot`
+  （`chat.streaming` 或 `state.chatSending` 时跳过，不动输入框；`rememberActiveChat` 回写内存缓存）。
+- **防串 / 防旧**：快照 24h 过期；单条 >400KB 不存；总量 >2.5MB 按时间丢最旧到 1.5MB；
+  登出/登录/改密 `resetChatCache()` → `snapshotClearAll()`；后台 401/403 → 清空并回登录；
+  **任何写操作成功之后本页 `snapshotLocked = true`**，后面的 GET 不再拿快照当先手。
+- **实测（prod Chrome，同 0.12.193 的测法）**：
+  - 桌面首页 刷新 **1,909→117ms**、再开 **4,956→113ms**
+  - 桌面聊天 刷新 **1,892→121ms**、再开 **2,911→105ms**
+  - 手机首页 刷新 22,056→**111ms**、再开 2,394→**85ms**（改前那次刷新正赶上链路抖）
+  - 首开仍是 5.2–9.0s（要跨境拉一次实时数据 + 写快照）；之后全部 85–121ms 出内容。
+  - 刷新后的 `/api/*` 请求仍在（10ms 发出、约 1.3s 回来）——那是后台刷新，不挡首屏。
+- **本地验证（API 人为延迟 900ms，`KY_TEST_API_DELAY=0.9`）**：
+  `_test/browser/check-012194-snapshot-swr.mjs` **13 PASS**：冷加载 1,903ms → 快照刷新 **47ms**
+  出首屏（旧消息/旧余额）→ 后台刷新回来补上新消息、钱包 ¥500→¥623.45；手机消息列表 44ms；
+  0 page error。`_test/test_012194_snapshot_swr.py` **42 PASS**。
+  0.12.193 回归仍 PASS：`test_012193_pwa_cache_speed.py` 26、`check-012193-pwa-cache.mjs` 9、
+  `check-012193-pwa-release.mjs` 6（版本断言更新到 0.12.194 / 0.12.195 的模拟发布）。
+- **上线**：dev `74f6eec` → staging → main → prod；`/api/health` build `0.12.194-2027-01-02` /
+  frontend `0.12.194`；index 12 处 `?v=0.12.194`；SW 缓存名仍是 `kliyu-shell-hash-v1`
+  （没变，静态缓存继续有效，只有 app.js 换了 URL）；`health_check.py --json → []`、无 5xx。
+  回滚：revert `74f6eec`（快照 key 留在浏览器里不影响旧代码——旧代码不读它）。
+
 ## 0.12.193 PWA 打开提速：静态资源跨发布复用缓存 + 提前注册 SW · 已上线
 
 **用户反馈：打开 PWA 还要卡十几秒到半分钟。** 2027-01-02 17:20–17:55 实测定位 + 修复。
